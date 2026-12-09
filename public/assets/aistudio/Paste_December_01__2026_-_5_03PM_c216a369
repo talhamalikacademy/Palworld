@@ -1,0 +1,2125 @@
+i am proiding you pokemon data extract deeply when its level of pokemon is 0 and when is 1 or level increase of that pokemon how its defeating and other level how much increases check deeply and add inside game
+to ai studiPalworld AI Studio Master Plan Series — Part 01C: Fresh New Game Reset, Base Land Choice & Raids, and Multi-Biome Open World
+This document details architectural standards and implementation specifications to resolve state persistence bugs, enable free-form base building, prevent infinite combat loops, and construct an expansive multi-biome environment.
+Executive Summary: Fixing Broken New-Game Resets, Base Placement & Non-Stop Fighting
+Current prototypes exhibit three core failure modes that degrade gameplay flow, ruin progression pacing, and corrupt state management:
+New Game Reset Bug (State Leakage)
+Clicking "New Game" fails to flush local storage, active entity memory, and world engine states. The engine attempts to instantiate a "new session" while retaining existing runtime values: player spatial coordinates, party arrays, active combat target references, base structures, and world tick counters. As a result, players spawn directly into late-game combat zones with partially wiped inventories, corrupted quest tracking, or mixed health values.
+Rigid Pre-Set Base & Campfires/Pillars (Forced Layouts)
+The current build forces players to build their primary base at a hardcoded coordinate (often around a pre-placed campfire or marker pillar). This prevents organic exploration, terrain evaluation, and custom land development. Player agency requires the ability to scout open terrain—evaluating flat grass plains, water features, coastal islands, or cold regions—and manually deploy a Palbox Terminal ([B] Build Menu) to dynamically establish their base boundary, fast-travel hub, and automation perimeter.
+Constant Fighting & Camp-Camping Monsters (Broken Aggro & Raids)
+Wild entities spawn continuously on top of the player's position regardless of zone safety parameters, producing an endless combat loop. Additionally, raiding or wild aggressive entities that cross into the player base perimeter trigger permanent agression states. They remain stuck inside the base boundary indefinitely, attacking structures and workers endlessly without disengaging or despawning.
++-----------------------------------------------------------------------------------+
+| SYSTEM FAILURE COMPARISON |
+|---|+---------------------------------------+-------------------------------------------+
+| BROKEN BEHAVIOR (CURRENT PROTO) | SYSTEM TARGET SPECIFICATION (PART 01C) |
++---------------------------------------+-------------------------------------------+
+| • "New Game" leaks active entity data | • Clean purge pipeline flushes all memory |
+| • Fixed, pre-set base placement zone | • Dynamic Palbox base area placement |
+| • Endless monster spawns on player | • Balanced exploration (70/30 Rule) |
+| • Base invaders squat indefinitely | • Structured raids with exit/retreat rules|
++---------------------------------------+-------------------------------------------+
+Clean New-Game State Reset & Save-Slot Architecture
+Memory Leakage Analysis
+When triggering a standard state reset, shallow resets frequently leave persistent objects in memory. The diagram below illustrates how old runtime memory leaks into a new session if unpurged:
+Code
+OLD RUNTIME MEMORY LEAKAGE INTO NEW GAME (BROKEN)
++---------------------+ +---------------------+ +---------------------+
+| localStorage | | Active Entities | | World Timers |
+| (saveSlot_1 Data) | | (Wild Pals/Raid) | | (Day/Night Cycle) |
++----------+----------+ +----------+----------+ +----------+----------+
+| | |
++--------------------+ | +--------------------+
+v v v
++----------------------------------+
+| UNPURGED NEW GAME INITIALIZATION |
++-----------------+----------------+
+|
+v
++------------------------------------+
+| Player spawns at old coordinates |
+| with corrupted inventory & active |
+| enemy aggro lingering in scene. |
++------------------------------------+
+Mandatory startNewGame() Reset Pipeline
+To guarantee a clean slate, the initialization engine must execute a strict sequence across five dedicated layers.
+Code
+CLEAN ENGINE PURGE PIPELINE (PART 01C)
++------------------+ Purge localStorage keys, memory pointers,
+| 1. STORAGE PURGE | --> active session tokens, and cached chunk
++--------+---------+ manifests.
+|
+v
++------------------+ Destroy all active scene entities: wild Pals,
+| 2. ENTITY PURGE | --> projectiles, loot drops, active raid nodes,
++--------+---------+ and combat event listeners.
+|
+v
++------------------+ Re-initialize Level 1 stats: 100 HP, 100 Stamina,
+| 3. PLAYER RESET | --> 100 Hunger, empty inventory slots, 0 Party Pals,
++--------+---------+ 0 Palbox storage entries.
+|
+v
++------------------+ Rebuild terrain chunks, clear player-placed
+| 4. WORLD SEEDING | --> structures, reset node respawn timers, set time
++--------+---------+ to 08:00 AM (Dawn).
+|
+v
++------------------+ Place player transform at Starter Overlook
+| 5. SPAWN ANCHOR | --> coordinates with clean camera orientation facing
++------------------+ the Grassland Meadows.
+Pipeline Step
+Target Component
+Clean State Output
+Validation Criteria
+Storage Purge
+localStorage / IndexedDB
+saveSlot_1 reset to initial state
+Key array length = 0 for active game key
+Entity Purge
+Scene Graph / Entity Manager
+Entities.length = 0
+Garbage collection confirmed; 0 lingering objects
+Player Reset
+PlayerState Singleton
+Level 1, Full Stats, Empty Gear/Pals
+Inventory count = 0, Active Pals = 0
+World Seeding
+World Engine
+Fresh Seed, Terrain rebuild
+Clean mesh state; 0 structures registered
+Spawn Anchor
+Transform / Camera Controller
+Starter Overlook Vector3(x, y, z)
+Camera aligned with initial spawn point
+Free Base Land Choice, Palbox Placement & Rare Base Raids
+Dynamic Base Placement Mechanism
+Instead of restricting base construction to static locations, players can deploy a Palbox Terminal via the build menu ([B]). This action defines the central node for base operations.
+Code
+PALBOX TERMINAL PLACEMENT LOGIC
+              
+  [ Player Presses 'B' -> Selects Palbox Terminal ]
+                         |
+                         v
+        +----------------------------------+
+        | Raycast checks terrain slope     |
+        | and collision boundary clearance |
+        +----------------+-----------------+
+                         |
+            +------------+------------+
+            |                         |
+        [ VALID ]                 [ INVALID ]
+            |                         |
+            v                         v
++-----------------------+   +-------------------+
+| Renders Green Outline |   | Renders Red Mesh  |
+| Allows Placement      |   | Blocks Placement  |
++-----------+-----------+   +-------------------+
+            |
+            v
++-----------------------+
+| Player Confirms Place |
++-----------+-----------+
+            |
+            v
++--------------------------------------------------+
+| • Establishes 35m Base Protection Radius |
+| • Activates Base Worker Assignment Grid |
+| • Registers Node as Fast-Travel Anchor |
++--------------------------------------------------+
+Placement requires meeting four core terrain criteria:
+Slope Angle: Max incline 
+ across a 35-meter radius.
+Clearance Area: Zero intersecting world geometry or non-harvestable obstacles.
+Biome Permission: Valid placement on Grass, Coastal, Ocean/Islands, or Snow terrain (excludes deep ocean water).
+Structure Density: Minimum distance of 100 meters from existing bases or boss arenas.
+Base Raid System & The "Exit/Retreat" Rule
+Base operations prioritize construction, resource processing, and Pal management. Raids serve as rare, structured combat encounters rather than constant disruptions.
+Code
+BASE RAID LIFECYCLE & RETREAT TIMELINE
++----------------------+
+| PEACEFUL BASE STATE | Base operational; workers harvesting.
++----------+-----------+
+|
+| Raid Cooldown Expires (15-25 min active play)
+| AND Base Level >= 4
+v
++----------------------+
+| WARNING PHASE | On-screen banner: "Hostile Squad Approaching!"
+| (30 Seconds) | 30-second preparation timer begins.
++----------+-----------+
+|
+v
++----------------------+
+| ACTIVE RAID PHASE | Aggressors breach perimeter; target structures/defenders.
+| (45 - 90 Seconds) | Max Raid Duration: 90 Seconds.
++----------+-----------+
+|
++-------------------------+-------------------------+
+| | |
+v v v
+[ ALL INVADERS DEFEATED ] [ TIMER EXPIRES (90s) ] [ TARGET DESTROYED ]
+| | |
++-------------------------+-------------------------+
+|
+v
++------------------------------+
+| RETREAT & DESPAWN PHASE |
+| • Aggro drops immediately |
+| • Invaders turn & run away |
+| • Despawn 50m outside base |
++------------------------------+
+Key Raid Rules:
+Cooldown Interval: 15–25 minutes of active in-game movement between raid events.
+Duration Cap: Raids last a maximum of 90 seconds.
+Retreat Rule (No Permanent Invaders): If raiding entities are not defeated within the duration window, or if their targeted structure is destroyed, their AI switches to RETREAT mode. They drop all aggro, run toward the base perimeter, and despawn 50 meters past the boundary. No invaders may linger indefinitely inside the base.
+Multi-Biome World Exploration (70/30 Exploration Balance)
+The game world balances open exploration with tactical combat encounters, targeting a 70% exploration and development to 30% intentional combat ratio.
+Code
+MULTI-BIOME MAP LAYOUT
+                    
+            +-----------------------------------+
+            |         FROSTBITE PEAKS           |
+            |      (High-Level Ice Tundra)      |
+            +-----------------+-----------------+
+                              |
+                              v
+            +-----------------------------------+
+            |       VERDANT MEADOWS             |
+            |     (Grassland Base Zone)         |
+            +-----------------+-----------------+
+                              |
+                              v
+            +-----------------------------------+
+            |       AZURE ARCHIPELAGO           |
+            |   (Coastal Water & Islands)       |
+            +-----------------------------------+
+Biome Specifications & Design Principles
++-----------------------------------------------------------------------------------+
+| BIOME SPECIFICATIONS |
++-----------------+------------------+-------------------+--------------------------+
+| BIOME ZONE | TERRAIN & FLORA | FAUNA & RESOURCES | EXPLORATION MECHANICS |
++-----------------+------------------+-------------------+--------------------------+
+| Verdant Meadows | Rolling hills, | Starter Pals, | • Safe building zones |
+| (Grassland) | wildflowers, | Paldium fragments,| • Rich farm terrain |
+| | oak forests | wood, stone | • Mild climate |
+| | | | |
+| Azure | Ocean bays, | Water/Coastal Pals| • Swimming & gliding |
+| Archipelago | rivers, sandy | Ore deposits, | • Island bases |
+| (Water/Isles) | coastal islands | pearls, kelp | • Water mounts |
+| | | | |
+| Frostbite Peaks | Snowy mountains, | Ice Pals, | • Cold temperature gauge |
+| (Ice & Snow) | ice formations, | Pure quartz, | • Insulated gear required|
+| | frozen lakes | high-tier ore | • Warmth structures |
++-----------------+------------------+-------------------+--------------------------+
+Copy-Paste Google AI Studio Prompt (Part 01C Upgrade Patch)
+Copy and paste the prompt block below into Google AI Studio to implement these changes:
+You are an expert game architect and engine developer. Upgrade the current Palworld prototype by implementing the Part 01C architectural patch.
+CRITICAL SYSTEM REQUIREMENTS TO IMPLEMENT:
+COMPREHENSIVE NEW GAME RESET (startNewGame()):
+Completely wipe all persistent state (localStorage, session keys, saved coordinates).
+Purge all runtime entities from memory (wild entities, active raid squads, dropped items, active projectiles).
+Reset Player State to Level 1: 100/100 HP, 100/100 Stamina, 100/100 Hunger, empty inventory, 0 Party Pals, 0 Palbox storage entries, 0 placed base markers.
+Reset world seed and time clock to Day 1, 08:00 AM (Dawn).
+Spawn player at the fixed "Starter Overlook" coordinates in the Grassland Meadows with clean camera alignment.
+Ensure "Continue Game" correctly loads saved state, but "New Game" ALWAYS executes this complete purge.
+FREE-FORM BASE PLACEMENT & PALBOX SYSTEM:
+Remove all hardcoded base locations, pre-placed campfires, and static pillars.
+Implement dynamic Palbox Terminal placement via the Build Menu ([B]).
+Validate land slope (<= 15 deg incline) and collision clearance before permitting placement.
+Upon placement, create a 35m protection radius, activate the Base Worker assignment grid, and register a fast-travel node.
+RARE BASE RAIDS & RETREAT MECHANIC:
+Establish a raid cooldown timer of 15-25 minutes of active play.
+Trigger raids only when Base Level >= 4, displaying a 30-second warning banner prior to enemy arrival.
+STRICT ENFORCEMENT - LEAVE AFTER ATTACK RULE: Raiding monsters must NEVER squat or linger permanently inside the base. Set a maximum raid duration of 90 seconds. When the timer expires, the target structure is destroyed, or invaders take critical damage, raiding entities MUST drop aggro, enter RETREAT status, move toward the boundary, and despawn 50m outside the base.
+MULTI-BIOME OPEN WORLD GENERATION:
+Generate three interconnected exploration biomes:
+a) Verdant Meadows (Grassland): Rolling hills, lush greenery, starter resources, peaceful base land.
+b) Azure Archipelago (Water/Islands): Ocean bays, rivers, islands reachable via swimming/flying, aquatic Pals.
+c) Frostbite Peaks (Ice/Snow): Cold mountain tundra, snow terrain, freezing temperature mechanic, high-tier resources.
+Enforce a global pacing ratio of 70% Exploration/Building to 30% Intentional Combat.
+Provide the full updated code, clean, modular, fully integrated, and ready to execute without missing references or placeholders.Palworld AI Studio Master Plan Series — Part 01B
+Clean Minimalist HUD Architecture, Feeding vs. Healing Mechanics, and Exact Size-Tier & Level-Gap Combat Math
+This technical architecture document establishes three core systems for the Palworld WebGL/Three.js engine prototype: converting cluttered prototype UIs into a clean, viewport-first HUD layout; strictly separating Satiety (Hunger) from Health (HP) recovery; and implementing exact mathematical scaling for creature size-tiers, mass differences, and level-gap damage calculations.
+
+
+1. Executive Diagnosis: Why Prototype UIs Fail vs. True Palworld Clean Screen
+Standard web-based action-RPG prototypes frequently fall into the trap of over-indexing on persistent UI widgets. Prototype screen real estate is often dominated by heavy, opaque dark panels: giant minimaps in top corners, always-on keybinding cards, persistent quest/tutorial banners across the header, and multi-stacked player/party health bars anchored across the main screen area. In typical browser prototypes, these UI elements consume up to 40% of the active viewport area, creating visual noise that obscures environmental traversal, creature combat animations, and targeting feedback.
+
+===================================================================================
+FAILING PROTOTYPE UI (40% Viewport Occlusion — Visual Noise & Distraction)
+===================================================================================
+[TOP BANNER: "TUTORIAL: CRAFT A STONE AXE BY PRESSING B AND GATHERING 5 WOOD"]
++-------------------+---------------------------------------+---------------------+
+
+| [MAP: ACTIVE RADAR|                                       | [KEYS: MOVE WASD    |
+|---|---|---|
+|  ZONE: MEADOWS]   |        (OCCLUDED & DISTRACTED)        |  E INTERACT, B BUILD|
++-------------------+                                       |  1-4 WEAPON CYCLE]  |
+| [PARTY STATUS]    |                                       +---------------------+
+| - Lamball (100%)  |                                       | [QUEST OBJECTIVES]  |
+| - Cattiva ( 82%)  |                                       | - Build Camp (1/1)  |
+| - Lifmunk ( 12%)  |                                       | - Feed Pal (0/1)    |
++-------------------+---------------------------------------+---------------------+
+| [PLAYER VITALS BOX]                                       | [WEAPON & SPHERE]   |
+| HP [==========] STA [========] HUNGER [=======]           | SLOT 1: Bow (12/12) |
++===========================================================+=====================+
+
+===================================================================================
+AUTHENTIC PALWORLD HUD ARCHITECTURE (90%+ Open Viewport — Zero Permanent Clutter)
+===================================================================================
+                  [-- W ----- NW ----- N ----- NE ----- E --]
+                     (Thin, Borderless Floating Compass Strip)
+
+
+
+
+                                3D WORLD VIEWPORT
+                     (Unobstructed Scenic & Combat Horizon)
+
+
+                                                                [Lv. 14] Nitewing
+                                                                [==========     ]
+                                                                (Contextual 25m)
+
+
+[ (P) ] [E] Summon
+  === (HP)
+[1140/1140 HP] ====================                           [ 089 ] Sphere (V)
+[Stamina     ] --------------------  (Temp Gauge)             [7/28 ] Shotgun (1)
++---------------------------------------------------------------------------------+
+
+Authentic Palworld gameplay utilizes a Viewport-First Minimalist HUD Strategy. Over 90% of the screen remains completely unoccluded. HUD components are rendered using borderless, highly translucent visual elements anchored strictly to screen edges or rendered dynamically in world-space. Information is presented contextually: keybinding hints appear only when an actionable entity is within raycast interaction range or during active mounting states, and boss gauge bars render only when an active combat trigger zone is engaged.
+Core HUD Architecture Principles
+Zero Permanent Center/Side Cards: No static dark backgrounds for keybinds, mini-maps, or active quest logs during normal field exploration.
+Contextual Visibility Rules: Render action prompts (e.g., [F] Ride, [Space] Rise, [Ctrl] Descend) only during state-specific triggers (e.g., while actively mounted on a flying or ground Pal).
+World-Space Dynamic Elements: Target health bars and level indicators float near creatures in 3D world space and only render within line-of-sight raycasting (<25 meters) or active aggression radius.
+Edge-Anchored Edge-Gradients: Fixed HUD elements (HP, Stamina, Selected Sphere, Equipped Weapon) use translucent PNG or SVG layer masks positioned directly against viewport border pixels.
+
+
+2. Clean HUD & Screen Zone Specification
+To ensure exact implementation within WebGL/Three.js overlay layers (HTML5 CSS Canvas overlays or React Three GUI overlays), screen dimensions are split into five dedicated, non-overlapping interaction regions.
+
++---------------------------------------------------------------------------------+
+|                                 ZONE 1: TOP EDGE                                |
+|                   (Thin Borderless Compass Strip + Dynamic Boss Bar)            |
++---------------------------------------------------------------------------------+
+|                                                                                 |
+|                                                                                 |
+| ZONE 4: LEFT FLANK                                         ZONE 5: RIGHT FLANK  |
+| (Clean World View)                                         (Clean World View)   |
+|                                  ZONE 3: CENTER                                 |
+|                              (Dynamic Crosshair &                               |
+|                               World-Space Targets)                              |
+|                                                                                 |
+|                                                                                 |
++---------------------------------------------------------------------------------+
+| ZONE 2A: BOTTOM-LEFT                                     ZONE 2B: BOTTOM-RIGHT  |
+| (Player Vitals + Active Pal Dial)                       (Sphere & Weapon Slots) |
++---------------------------------------------------------------------------------+
+Zone Specification Budget & Layout Rules
++------------------+---------------+--------------------+---------------------------------------------------+
+| Region Zone      | Vertical Size | Horizontal Span    | Permitted UI Elements & Visibility Rules          |
++------------------+---------------+--------------------+---------------------------------------------------+
+| Zone 1: Top      | 24px - 60px   | Center 40% Width   | Compass Strip (Always) + Alpha Boss Bar (In-Combat|
+| Zone 2A: Bot-Left| 120px         | Left 25% Width     | Player HP/Stamina + Pal Circular Dial + Temp Gauge|
+| Zone 2B: Bot-Right| 100px        | Right 20% Width    | Equipped Pal Sphere Icon + Active Weapon / Ammo   |
+| Zone 3: Center   | Dynamic       | Center Screen      | Minimalist Reticle + World-Space Target Nameplate |
+| Zone 4/5: Flanks | Full Height   | Left/Right 15% Edge| CLEAN VIEWPORT EDGE. Zero persistent HUD panels.   |
++------------------+---------------+--------------------+---------------------------------------------------+
+Zone Breakdown Details
+Zone 1: Top Edge (Ultra-Slim Floating Navigation)
+Compass Bar: A thin (height: 24px), background-less horizontal compass bar centered at top: 8px. Displays ordinal markers (N, NE, E, SE, S, SW, W, NW) with precise degree ticks and small icon markers for active waypoints or discovered fast-travel points.
+Alpha/Mega Boss Bar: When player enters combat engagement with an Alpha or Mega Boss (<45 meters distance), a sleek boss bar fades in at top: 40px displaying creature title, boss icon, level tag, and full-width color-coded health gauge. Fades out smoothly over 1.5s when leaving combat range.
+Zone 2A: Bottom-Left Corner (Player Vitals & Active Pal Cluster)
+Active Pal Dial: Positioned directly above player vitals. Consists of a circular portrait frame showing the active summonable Pal, flanked by subtle cycle indicators ([1] Previous, [3] Next) and an action badge ([E] Summon / Recall). A micro-thin 4px health bar is rendered directly below the circular dial.
+Player Vitals Stack:
+Primary Health Bar: High-contrast Teal/Green horizontal bar (#10B981) displaying numeric fraction (1140 / 1140).
+Stamina / Hunger Bar: Slim secondary Orange horizontal bar (#F97316) rendered immediately under the HP bar.
+Environment Temperature Gauge: A small circular thermometer widget next to player bars with a sliding indicator showing Cold (Blue), Neutral (Green), and Heat (Red) regions.
+Contextual Build Prompt: A tiny floating text badge [B] Build appears adjacent to the vitals cluster only when player position vector rests within a valid Base Radius circle.
+Zone 2B: Bottom-Right Corner (Weapon & Pal Sphere Indicators)
+Pal Sphere Quick Slot: Translucent square card anchored at bottom: 16px, right: 120px. Displays active Sphere 3D model/icon, exact remaining inventory quantity (e.g., 089), and keybind hint ([V] or [Scroll]).
+Equipped Weapon Slot: Translucent square card anchored at bottom: 16px, right: 16px. Displays active weapon icon, current loaded magazine counter, and total reserve ammo (7 / 28), with keybind hint ([1-4]).
+Contextual Ride / Mount Prompts: When riding a terrestrial or flying Pal, a minimal floating control guide aligns horizontally above the bottom center screen ([Space] Rise, [Ctrl] Descend, [F] Dismount, alongside three skill cooldown slots [CT 1-3]). Suppressed completely when dismounted.
+Zone 3, 4, 5: Center & Lateral Viewport (Maximum World Render)
+Reticle: Subdued semi-transparent dot or crosshair at center viewport (50% X, 50% Y). Scales outward dynamically on weapon recoil or sphere throw aiming.
+Target Floating Nameplates: Wild Pals and enemies show zero HUD clutter at distance. Hovering crosshairs within 25m or drawing combat agro instantly projects a 3D world-space billboard element anchored above the target mesh ([Lv. 14] Nitewing + thin health bar).
+
+
+3. Separate Feeding vs. Healing & Recovery System
+A critical design failure in basic action-RPGs is granting instant HP recovery upon food item consumption. In Palworld mechanics, Satiety (Hunger) and Health (HP) are entirely decoupled. Consuming raw or cooked ingredients refills Satiety (and Sanity for base workers), but provides zero direct combat HP healing.
+
++-----------------------------------------------------------------------------------+
+|                        FOOD CONSUMPTION (Berries / Meals)                         |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
+                         +---------------------------------+
+                         |   Fills Hunger Bar (Satiety)    |
+                         |   Restores Sanity (SAN)         |
+                         +---------------------------------+
+                                          |
+                        (Does NOT direct heal Combat HP!)
+                                          v
++-----------------------------------------------------------------------------------+
+|                           HEALTH (HP) RECOVERY PATHWAYS                           |
++-----------------------------------------------------------------------------------+
+          |                               |                               |
+          v                               v                               v
++-------------------+           +-------------------+           +-------------------+
+| OUT-OF-COMBAT REST|           |  BASE PAL BED REST|           | MEDICAL SUPPLIES  |
+| (Sphere / Field)  |           | (Straw/Fluffy Bed)|           | (Medicine Bench)  |
++-------------------+           +-------------------+           +-------------------+
+| 1%–2% Max HP per  |           | 5% Max HP per     |           | Instantly cures   |
+| 10s (8–15 mins)   |           | 10s (~3 mins)     |           | status/trauma     |
++-------------------+           +-------------------+           +-------------------+
+
+                                 SPECIAL CASE
++-----------------------------------------------------------------------------------+
+|                   INCAPACITATED PAL (0 HP Knocked Out in Battle)                  |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
+                         +---------------------------------+
+                         |  Locked in Knocked-Out State   |
+                         |  Cannot be summoned or fed!     |
+                         +---------------------------------+
+                                          |
+                                          v
+                         +---------------------------------+
+                         | Must deposit into Palbox        |
+                         | 10-Minute (600s) Revival Timer  |
+                         +---------------------------------+
+1. Satiety (Hunger) Mechanics
+Hunger Pool (0 – 100%): Every Pal and Player possesses a Hunger gauge. Hunger depletes based on active exertion rates:
+Base Passive Decay: -0.05% Satiety per second.
+Work / Sprint Exertion: -0.15% Satiety per second.
+Combat Exertion (Attacks/Dodge): -0.30% Satiety per second.
+Starvation State (0% Hunger):
+Movement speed reduced by 50%.
+Attack power reduced by 50%.
+Sustains continuous true damage equal to 0.5% Max HP per second.
+Automatic health regeneration is completely disabled.
+Satiated Threshold (>50% Hunger): Unlocks natural HP regeneration mechanics and removes all combat debuffs.
+2. HP Recovery Pathways
++---------------------------+------------------------+------------------------------------+--------------------------------+
+| Recovery Method           | State Requirement      | HP Regeneration Rate               | Full Heal Time (0% to 100%)    |
++---------------------------+------------------------+------------------------------------+--------------------------------+
+| Out-of-Combat Natural     | Unsummoned in Sphere   | 1.0% Max HP / 10 sec               | 16.6 Minutes (1,000s)          |
+| Field Resting             | Active, Satiated > 50% | 2.0% Max HP / 10 sec               | 8.3 Minutes (500s)             |
+| Base Straw Pal Bed        | Assigned Base Worker   | 5.0% Max HP / 10 sec               | 3.3 Minutes (200s)             |
+| Base Fluffy Pal Bed       | Assigned Base Worker   | 10.0% Max HP / 10 sec              | 1.6 Minutes (100s)             |
+| Palbox Revival Slot       | Incapacitated (0 HP)   | Locked until 600s timer expires    | 10.0 Minutes (600s cooldown)   |
++---------------------------+------------------------+------------------------------------+--------------------------------+
+3. Medical Interventions vs Medical Status Effects
+Injuries sustained in battle or overworking (Fractures, Ulcers, Weakness, Depressed State) cannot be healed by rest or food.
+
+Low Grade Medical Supplies: Crafted at Medieval Medicine Workbench. Removes Colds and Sprains.
+Medical Supplies: Clears Fractures and Ulcers.
+High Grade Medical Supplies: Clears Weakness and Depressed states.
+
+
+4. Exact Size-Tier, Mass & Level-Gap Combat Damage Matrix
+To maintain game balance, combat mechanics enforce explicit size-tier scaling, mass-based momentum/knockback physical responses, and level-gap suppression multipliers. Small starter Pals cannot defeat massive high-level Alpha or Titan creatures without deliberate player strategy, elemental advantage, and tactical evasion.
+1. Creature Size & Mass Tiers
++--------+------------------+------------------+-----------------+---------------+------------+--------------------+
+| Tier   | Designation      | Visual Scale     | Weight Mass     | Base HP Range | Base Armor | Flat Damage Reduc. |
++--------+------------------+------------------+-----------------+---------------+------------+--------------------+
+| Tier 1 | Small            | 1.0x (0.7m-1.1m) | 15 - 40 kg      | 150 - 450     | 10         | 0%                 |
+| Tier 2 | Medium           | 2.0x (1.4m-2.0m) | 120 - 300 kg    | 600 - 1,400   | 35         | 0%                 |
+| Tier 3 | Large / Alpha    | 4.0x (2.5m-3.8m) | 600 - 1,500 kg  | 2,200 - 5,500 | 85         | 25%                |
+| Tier 4 | Mega Boss / Titan| 10.0x (5.0m-9.0m+)| 4000 - 12000+ kg| 15000 - 35000+| 200        | 70%                |
++--------+------------------+------------------+-----------------+---------------+------------+--------------------+
+2. Size-Difference Damage & Knockback Multiplier Matrix
+This matrix defines interactions when a Tier 1 (Small 1x) Pal engages larger targets.
+
++-------------------------------+-----------------------+-----------------------+------------------------------------------+
+| Defender Size Target          | Outgoing Dmg Multiplier| Incoming Dmg Multiplier| Stagger & Knockback Physics Response     |
++-------------------------------+-----------------------+-----------------------+------------------------------------------+
+| Tier 1 Target (1x Small)      | 1.00x (100%)          | 1.00x (100%)          | Standard Knockback (1.0m push)           |
+| Tier 2 Target (2x-3x Medium)  | 0.65x (65%)           | 1.50x (150%)          | Medium Knockback (3.0m launch)           |
+| Tier 3 Target (4x-5x Large)   | 0.35x (35%)           | 2.40x (240%)          | Heavy Launch (6.0m + 1.5s Stagger)       |
+| Tier 4 Target (10x Titan Boss)| 0.05x (5% Chip Dmg)   | 5.00x (500% Lethal)   | IMMUNE TO STAGGER. Small Pal Launched 12m|
++-------------------------------+-----------------------+-----------------------+------------------------------------------+
+3. Comprehensive Damage Formula & Calculation Rules
+The final damage ($D_{\text{final}}$) delivered by an attacking entity to a defending target is derived using the following formula:
+
+$$D_{\text{final}} = \max\left(1, \left[ \frac{\text{Atk}{\text{attacker}}}{\text{Def}{\text{defender}}} \times \text{Power}{\text{move}} \times S{\text{multiplier}} \times L_{\text{gap}} \times E_{\text{type}} \right] \times (1 - R_{\text{flat}})\right)$$
+
+Where:
+
+$\text{Atk}_{\text{attacker}}$ = Attacker total base attack + skill scale.
+$\text{Def}_{\text{defender}}$ = Target Defense ($1 + \frac{\text{Base Armor}}{100}$).
+$\text{Power}_{\text{move}}$ = Skill move base potency coefficient.
+$S_{\text{multiplier}}$ = Size-Tier Multiplier (from matrix above).
+$L_{\text{gap}}$ = Level Gap Suppression factor defined by:
+
+$$L_{\text{gap}} = \begin{cases}
+1.0 + (\text{Lv}{\text{attacker}} - \text{Lv}{\text{defender}}) \times 0.05, & \text{if } \text{Lv}{\text{attacker}} \ge \text{Lv}{\text{defender}} \
+\max\left(0.10, 1.0 - (\text{Lv}{\text{defender}} - \text{Lv}{\text{attacker}}) \times 0.15\right), & \text{if } \text{Lv}{\text{attacker}} < \text{Lv}{\text{defender}}
+\end{cases}$$
+
+$E_{\text{type}}$ = Elemental Type Advantage (2.0x Super Effective, 1.0x Neutral, 0.5x Resisted).
+$R_{\text{flat}}$ = Flat Boss Damage Reduction (0.25 for Large, 0.70 for Mega Boss).
+
+
+Worked Combat Examples
+Example A: Balanced Equal Fight
+Attacker: Lv. 5 Lamball (Tier 1 Small, Atk = 55)
+Defender: Lv. 5 Cattiva (Tier 1 Small, Def Armor = 10 -> Def Mod = 1.10, HP = 210)
+Skill: Ranged Power Shot ($\text{Power} = 30$)
+Calculation:
+$L_{\text{gap}} = 1.0$ (Equal level)
+$S_{\text{multiplier}} = 1.0$ (Small vs Small)
+$E_{\text{type}} = 1.0$ (Neutral)
+$R_{\text{flat}} = 0.0$
+$D_{\text{final}} = \left( \frac{55}{1.10} \times 30 \times 1.0 \times 1.0 \times 1.0 \right) / 50 = 30 \text{ damage}$
+Outcome: Clean, fair engagement dealing ~30 HP per hit (~7 hits to KO).
+Example B: Mismatched Scale & Level Fight
+Attacker: Lv. 14 Cattiva (Tier 1 Small, Atk = 110)
+Defender: Lv. 24 Penking (Tier 3 Large Boss, Base Armor = 85 -> Def Mod = 1.85, HP = 3,800)
+Skill: Punch ($\text{Power} = 40$)
+Calculation:
+Level Difference = 10 levels below target $\rightarrow L_{\text{gap}} = \max(0.10, 1.0 - (10 \times 0.15)) = 0.10$
+$S_{\text{multiplier}} = 0.35$ (Small vs Large)
+$E_{\text{type}} = 1.0$ (Neutral)
+$R_{\text{flat}} = 0.25$ (25% Alpha Boss flat reduction)
+Raw Damage = $\frac{110}{1.85} \times 40 \times 0.35 \times 0.10 \times 1.0 = 83.24 / 50 = 1.66$
+Applying $R_{\text{flat}}$: $1.66 \times (1 - 0.25) = 1.25 \rightarrow \mathbf{2 \text{ chip damage}}$
+Counter-Attack from Penking to Cattiva:
+Penking Atk = 340, Cattiva Def Mod = 1.10
+$L_{\text{gap}} = 1.0 + (10 \times 0.05) = 1.50$
+$S_{\text{multiplier}} = 2.40$ (Large attacking Small)
+Raw Damage = $\left(\frac{340}{1.10} \times 50 \times 2.40 \times 1.50\right) / 50 = 1,112 \text{ damage}$
+Outcome: Cattiva's attacks deal 2 chip damage against a 3,800 HP pool. Penking's counter-attack inflicts 1,112 damage, instantly knocking out Cattiva (Max HP 420) in a single blow.
+Example C: Mega Boss / Titan Raid Fight
+Attacker: Lv. 15 Lifmunk (Tier 1 Small) attacking Lv. 30 Mammorest (Tier 4 Titan, HP = 25,000, Armor = 200).
+Calculation Summary: With level gap suppression capped at $0.10$, size multiplier at $0.05$, and flat boss mitigation at $0.70$, Lifmunk deals the minimum floor threshold of 1 to 3 damage per tick.
+Required Player Tactical Solution: To defeat the Tier 4 Titan, players cannot rely on low-tier summons. The player must:
+Summon a Level-Matched Tier 3/4 Pal (e.g., Lv. 28+ Fire-Type Arsox/Bushi).
+Exploit Elemental Super-Effectiveness (2.0x) using Fire attacks against Grass-type Mammorest.
+Engage using higher-tier crafted weaponry (Crossbow / Fire Bow) targeting critical weak points (headshot 2.0x multiplier).
+Perform active dodge-rolling and manual Pal recalls ([E]) to clear high-impact AoE attacks.
+
+
+5. Copy-Paste Google AI Studio Prompt (Part 01B Upgrade Patch)
+Below is the structured technical prompt patch ready for insertion into Google AI Studio. It implements the minimalist HUD overlay layout, the decoupled Satiety/HP engine, and the mathematical combat size-tier script into the WebGL codebase.
+
+### PALWORLD AI STUDIO MASTER PLAN PATCH 01B
+### TARGET: WebGL Engine Overlay, Vitals Engine, Combat Math Subsystem
+
+INSTRUCTIONS:
+Update the current prototype codebase with the three core architectural modules specified below. Ensure no raw bracketed markup remains in rendering engines, and adhere strictly to Palworld's minimalist HUD design standards.
+
+===================================================================================
+MODULE 1: VIEWPORT-FIRST MINIMALIST HUD ARCHITECTURE (CSS/HTML Overlay / Three.js)
+===================================================================================
+1. REMOVE ALL PERMANENT CARD BOXES:
+   - Completely clear opaque backgrounds from top/side panels.
+   - Delete permanent top tutorial cards, keybinding lists, minimap boxes, and persistent party stacks.
+
+2. IMPLEMENT TOP COMPASS STRIP (Zone 1):
+   - Position: Horizontal center `top: 8px`, height `24px`.
+   - Visual Style: Transparent background, white tick marks for cardinal directions (N, NE, E, SE, S, SW, W, NW).
+   - Render Boss Bar ONLY when combat distance to Alpha/Mega Boss is < 45m (`#EF4444` fill bar with dynamic title and dynamic HP readout).
+
+3. IMPLEMENT BOTTOM-LEFT CLUSTER (Zone 2A):
+   - Active Pal Dial: Compact circular portrait with `[1]` and `[3]` cycle indicators and `[E]` keybadge. Include a 4px health bar directly below the circle.
+   - Player Vitals: 
+     * HP Bar: Green/Teal (`#10B981`), height `10px`, displaying numeric fraction (e.g. `1140 / 1140`).
+     * Stamina/Hunger Bar: Orange (`#F97316`), height `6px`, aligned below HP bar.
+     * Temperature Gauge: Micro circular thermometer widget placed adjacent to bars.
+   - Contextual Build Hint: Render `[B] Build` text badge ONLY when `player.isInsideBaseRadius === true`.
+
+4. IMPLEMENT BOTTOM-RIGHT CLUSTER (Zone 2B):
+   - Sphere Slot: Translucent square card at `bottom: 16px, right: 120px` showing Sphere icon + quantity counter (e.g., `089`), keybind `[V]`.
+   - Weapon Slot: Translucent square card at `bottom: 16px, right: 16px` showing weapon icon + ammo counter (e.g., `7 / 28`), keybind `[1-4]`.
+   - Contextual Mount Prompts: When `player.isMounted === true`, display bottom-center floating prompts: `[Space]` Rise, `[Ctrl]` Descend, `[F]` Dismount. Hide when dismounted.
+
+5. WORLD-SPACE TARGET INDICATORS (Zone 3):
+   - Render enemy nameplate (`[Lv. XX] Name` + HP bar) as a 3D world billboard object anchored above target mesh ONLY when target is within crosshair raycast (<25m) or active combat agro state.
+
+===================================================================================
+MODULE 2: DECOUPLED SATIETY (HUNGER) & RECOVERY ENGINE
+===================================================================================
+1. SATIETY ENGINE:
+   - Satiety scale: 0.0 to 100.0%.
+   - Food consumption adds directly to Satiety (and SAN for base workers). FOOD DOES NOT DIRECTLY INCREASE COMBAT HP!
+   - Passive Hunger drain: -0.05%/s (Field), -0.15%/s (Work/Sprint), -0.30%/s (Combat).
+   - Starvation (Satiety === 0%): Applies -50% movement speed, -50% attack power, and applies continuous true damage of 0.5% Max HP per second. Disables passive HP regen.
+
+2. HP RECOVERY SYSTEM:
+   - Out-of-Combat Natural Regen: If Satiety > 50% and out of combat, regenerate 1.0% Max HP / 10s (unsummoned in Sphere) or 2.0% Max HP / 10s (active field).
+   - Base Bed Recovery: Assigned base workers resting in Straw Pal Beds recover 5.0% Max HP / 10s. Fluffy Pal Beds recover 10.0% Max HP / 10s.
+   - Incapacitated State (0 HP): Pal cannot be summoned or fed. Placing in Palbox initiates a mandatory 600-second (10-minute) revival cooldown timer.
+
+===================================================================================
+MODULE 3: SIZE-TIER, MASS & LEVEL-GAP COMBAT MATH
+===================================================================================
+1. DATA STRUCTURE DEFINITIONS:
+   - Tier 1 (Small): Scale 1.0x, Mass 15-40kg, Base Armor 10, Flat Reduc 0.0
+   - Tier 2 (Medium): Scale 2.0x, Mass 120-300kg, Base Armor 35, Flat Reduc 0.0
+   - Tier 3 (Large/Alpha): Scale 4.0x, Mass 600-1500kg, Base Armor 85, Flat Reduc 0.25
+   - Tier 4 (Titan/Mega Boss): Scale 10.0x, Mass 4000-12000kg, Base Armor 200, Flat Reduc 0.70
+
+2. MULTIPLIER MATRIX (Small Pal Attacking Target):
+   - vs Tier 1: Outgoing Dmg = 1.00x, Incoming Dmg = 1.00x, Knockback = 1.0m
+   - vs Tier 2: Outgoing Dmg = 0.65x, Incoming Dmg = 1.50x, Knockback = 3.0m
+   - vs Tier 3: Outgoing Dmg = 0.35x, Incoming Dmg = 2.40x, Knockback = 6.0m + 1.5s Stagger
+   - vs Tier 4: Outgoing Dmg = 0.05x, Incoming Dmg = 5.00x, Stagger Immune (Target)
+
+3. CALCULATION SCRIPT IMPLEMENTATION:
+   function calculateFinalDamage(attacker, defender, skillPower, elementalMod) {
+       const atkMod = attacker.attack;
+       const defMod = 1.0 + (defender.armor / 100.0);
+       
+       // Level Gap Logic
+       let levelGap = 1.0;
+       if (attacker.level >= defender.level) {
+           levelGap = 1.0 + ((attacker.level - defender.level) * 0.05);
+       } else {
+           levelGap = Math.max(0.10, 1.0 - ((defender.level - attacker.level) * 0.15));
+       }
+       
+       // Size Tier Multiplier
+       const sizeMult = getSizeMultiplier(attacker.tier, defender.tier);
+       
+       // Flat Boss Reduction
+       const flatReduc = defender.flatReduction || 0.0;
+       
+       // Calculate Raw Base Damage
+       let rawDmg = (atkMod / defMod) * skillPower * sizeMult * levelGap * elementalMod / 50.0;
+       
+       // Apply Flat Boss Mitigation
+       let finalDmg = Math.floor(rawDmg * (1.0 - flatReduc));
+       
+       return Math.max(1, finalDmg); // Minimum 1 chip damage
+   }
+
+Skip to main content
+palworld 1.0
+Gemini
+Gemini 4 Hydrogen
+Ran for 8m 37s
+
+Action history
+Here are key actions taken for the app:
+
+Edited 11 files
+src/types/aether.ts
+src/services/SaveSystem.ts
+src/engine/BaseBuilder.ts
+src/engine/Archipelago.ts
+src/engine/PhysicsWorld.ts
+src/engine/PlayerController.ts
+src/engine/PalAI.ts
+src/engine/AetherGameEngine.ts
+src/components/BuildCraftModals.tsx
+src/components/GameHud.tsx
+src/App.tsx
+Built
+All gameplay, physics, world-building, and companion updates are now live and verified. You can explore an open-air starter camp with working camera collision inside buildings and three explorable caves, swaying grass, curated wild and Lv. 50 island spawns, strict proximity crafting at workbenches, level-scaled combat, and multi-companion squad deployment as you level up. Raid warnings, Star Boost confirmation, and faster star-ranked camp workers are also ready to test.
+Checkpoint
+Looking closely at your screenshot (image_407440.jpg), you are right—there are 4 exact UI overlaps and clutter bugs happening on screen right now:
+Bottom-Right Overlap (EXPLORING KEYS vs. Resources / Balls Box): The right-side EXPLORING KEYS panel extends too far down and gets covered by the bottom-right Resources & Capture Balls box (Pet Orders [T] is cut right in half!).
+Center-Top Banner Pile-Up: The Compass, Day • Emerald Meadows, Alpha FloraBelle Lv. 24 Boss Bar, "Open Natural Clearing!" banner, AND the target FloraBelle Lv. 2 nameplate are all stacked in the exact middle of the screen, blocking your view of what is right in front of your character.
+Duplicate Party Display: Your party creature (FloraBelle Lv.3) is shown twice—once in the big box on the top-left (Party (1/5)) AND again in the circle wheel on the bottom-left ([E] Back).
+Top-Right Bar Crowding: Too many separate buttons (M, P, Tab, C, Box, B, K Full, Settings, Pause) sit right above the minimap.
+Below is a dedicated Clean UI File (CleanHudLayout.js + clean-hud.css) and prompt that fixes every single overlap, removes duplicate panels, and leaves the center of your screen wide open so you can see your character and the world clearly.
+Code snippet
+SERIES PART 10: Zero-Overlap Clean UI File (CleanHudLayout.js & clean-hud.css)
+1. Exact Fixes Made to Remove All Screen Clutter
+Fixed Bottom-Right Overlap (Zero Cut-Off Panels):
+The right column (Map + Next Goal + Keys) now uses a strict flex column with max-height spacing above the bottom-right Weapons & Balls dock—so Pet Orders [T] is never covered or cut off.
+Compacted the Keys box into a sleek 2-column mini grid ([LMB] Hit, [Q] Ball, [E] Pet, [T] Order, [B] Build, [ESC] All Keys) that takes half the vertical height.
+Cleared the Center Screen (No Stacked Banners):
+Merged the Compass + Time & Area into one slim top bar (38px tall).
+Moved the Alpha Boss Bar to sit cleanly right under that top bar—and it only appears when you are actually fighting or close to an Alpha, not while walking peacefully at Level 1.
+Moved system tips like "Open Natural Clearing!" into a small temporary Toast Notification at the bottom-center (fades out after 3 seconds) instead of blocking the middle of your screen.
+Removed Duplicate Party UI:
+Kept the Top-Left Party / Camp Tabs (Party 1/5 | Camp 1/10) as the single clean place for creature HP, Hunger, and Feed buttons.
+Simplified the Bottom-Left Box to just your Player Health, Player Energy, and quick Quick-Heal Berry ([H])—making it 40% smaller and cleaner.
+Simplified Top-Right Menu Strip:
+Kept only 4 essential quick icons ([M] Map, [Tab] Bag & All Pals, [B] Build, [ESC] Keys & Settings) plus the [K] Compact HUD toggle.
+2. Copy-Paste Prompt for Gemini 4 Hydrogen (Dedicated UI Cleanup Files)
+Text
+You are a Senior UI/UX & Three.js WebGL Engineer working on "WildKin Isles".
+Look at the attached screenshot (`image_407440.jpg`). Notice how the bottom-right Weapons/Balls panel overlaps the "Exploring Keys" box, the center screen has too many stacked bars blocking the player's view, and the party is duplicated on both top-left and bottom-left.
+
+Create and update ONLY the clean UI files below so the HUD has ZERO overlaps, keeps the center of the screen wide open, and uses simple everyday English:
+
+1. `src/ui/clean-hud.css`:
+   - Enforce strict non-overlapping CSS Grid / Flex zones for the 4 corners (`top-left`, `top-right`, `bottom-left`, `bottom-right`) and a slim `top-center` bar.
+   - **Right Column Safety:** Place `Minimap`, `Next Goal` (1 short line), and a compact 2-column `Quick Keys` card inside a single right-side flex stack positioned above the bottom-right `Tools & Capture Balls` dock with at least `16px` gap so they NEVER collide on any screen size.
+   - **Center Screen Clear:** Keep the center of the screen completely open. System tips (like `"Open Natural Clearing!"`) render as small bottom-center toast pills that fade out automatically after 3 seconds.
+   - **Alpha Boss Bar:** Only show the Alpha Boss bar when an Alpha is within combat range (`<= 35m`), tucked neatly below the top compass pill.
+   - **No Duplicate Party:** Remove the redundant circular party icons from the bottom-left box; keep `Party (1/5) | Camp (1/10)` cleanly in the top-left panel, and keep the bottom-left panel compact (`Health`, `Energy`, `[H] Berry`, and active pet order badge `[T]`).
+   - **HUD Density Toggle (`[K]`):** Pressing `K` toggles between `Clean` (default), `Compact` (hides goal & key hints), and `Minimal` (for screenshots).
+
+2. `src/ui/CleanHudLayout.js`:
+   - Builds and updates the clean, non-overlapping HUD DOM structure, connects live `Keybinds.js` labels so custom shortcut keys always match, handles the 3-second fading toast notifications, and hides/dims side panels automatically when any modal (`[M] Map`, `[Tab] Bag/Roster`, `[C] Craft Bench`, `[ESC] Settings & All Keys`) is open.
+
+3. Update `index.html` and `src/main.js` to load `clean-hud.css` and `CleanHudLayout.js` instead of the old overlapping HUD elements.
+
+Output each file cleanly labeled with its exact file path.
+Screenshot 2026-11-28 200926.png
+Screenshot 2026-11-28 200926.png
+Gemini 4 Hydrogen
+Ran for 6m 14s
+
+Action history
+Here are key actions taken for the app:
+
+Edited 5 files
+src/engine/PalAI.ts
+src/engine/AetherGameEngine.ts
+src/components/GameHud.tsx
+src/services/SettingsManager.ts
+src/components/PaldeckSettingsModals.tsx
+Built
+All four HUD overlap and clutter issues have been fixed. The right column now keeps the simplified top bar, minimap, Next Goal, compact 2-column quick keys, and bottom-right weapons and capture balls dock cleanly separated, while the top-left Party/Camp drawer is the single home for pet cards and the bottom-left box holds only your compact vitals and pet order controls. The compass and location sit in a single slim top bar, system tips appear as 3-second bottom-center toasts, and the Alpha boss bar only shows when you are close to or fighting a boss.
+Checkpoint
+to ai studiPalworld AI Studio Master Plan Series — Part 01C: Fresh New Game Reset, Base Land Choice & Raids, and Multi-Biome Open World
+This document details architectural standards and implementation specifications to resolve state persistence bugs, enable free-form base building, prevent infinite combat loops, and construct an expansive multi-biome environment.
+Executive Summary: Fixing Broken New-Game Resets, Base Placement & Non-Stop Fighting
+Current prototypes exhibit three core failure modes that degrade gameplay flow, ruin progression pacing, and corrupt state management:
+New Game Reset Bug (State Leakage)
+Clicking "New Game" fails to flush local storage, active entity memory, and world engine states. The engine attempts to instantiate a "new session" while retaining existing runtime values: player spatial coordinates, party arrays, active combat target references, base structures, and world tick counters. As a result, players spawn directly into late-game combat zones with partially wiped inventories, corrupted quest tracking, or mixed health values.
+Rigid Pre-Set Base & Campfires/Pillars (Forced Layouts)
+The current build forces players to build their primary base at a hardcoded coordinate (often around a pre-placed campfire or marker pillar). This prevents organic exploration, terrain evaluation, and custom land development. Player agency requires the ability to scout open terrain—evaluating flat grass plains, water features, coastal islands, or cold regions—and manually deploy a Palbox Terminal ([B] Build Menu) to dynamically establish their base boundary, fast-travel hub, and automation perimeter.
+Constant Fighting & Camp-Camping Monsters (Broken Aggro & Raids)
+Wild entities spawn continuously on top of the player's position regardless of zone safety parameters, producing an endless combat loop. Additionally, raiding or wild aggressive entities that cross into the player base perimeter trigger permanent agression states. They remain stuck inside the base boundary indefinitely, attacking structures and workers endlessly without disengaging or despawning.
++-----------------------------------------------------------------------------------+
+| SYSTEM FAILURE COMPARISON |
+|---|+---------------------------------------+-------------------------------------------+
+| BROKEN BEHAVIOR (CURRENT PROTO) | SYSTEM TARGET SPECIFICATION (PART 01C) |
++---------------------------------------+-------------------------------------------+
+| • "New Game" leaks active entity data | • Clean purge pipeline flushes all memory |
+| • Fixed, pre-set base placement zone | • Dynamic Palbox base area placement |
+| • Endless monster spawns on player | • Balanced exploration (70/30 Rule) |
+| • Base invaders squat indefinitely | • Structured raids with exit/retreat rules|
++---------------------------------------+-------------------------------------------+
+Clean New-Game State Reset & Save-Slot Architecture
+Memory Leakage Analysis
+When triggering a standard state reset, shallow resets frequently leave persistent objects in memory. The diagram below illustrates how old runtime memory leaks into a new session if unpurged:
+Code
+OLD RUNTIME MEMORY LEAKAGE INTO NEW GAME (BROKEN)
++---------------------+ +---------------------+ +---------------------+
+| localStorage | | Active Entities | | World Timers |
+| (saveSlot_1 Data) | | (Wild Pals/Raid) | | (Day/Night Cycle) |
++----------+----------+ +----------+----------+ +----------+----------+
+| | |
++--------------------+ | +--------------------+
+v v v
++----------------------------------+
+| UNPURGED NEW GAME INITIALIZATION |
++-----------------+----------------+
+|
+v
++------------------------------------+
+| Player spawns at old coordinates |
+| with corrupted inventory & active |
+| enemy aggro lingering in scene. |
++------------------------------------+
+Mandatory startNewGame() Reset Pipeline
+To guarantee a clean slate, the initialization engine must execute a strict sequence across five dedicated layers.
+Code
+CLEAN ENGINE PURGE PIPELINE (PART 01C)
++------------------+ Purge localStorage keys, memory pointers,
+| 1. STORAGE PURGE | --> active session tokens, and cached chunk
++--------+---------+ manifests.
+|
+v
++------------------+ Destroy all active scene entities: wild Pals,
+| 2. ENTITY PURGE | --> projectiles, loot drops, active raid nodes,
++--------+---------+ and combat event listeners.
+|
+v
++------------------+ Re-initialize Level 1 stats: 100 HP, 100 Stamina,
+| 3. PLAYER RESET | --> 100 Hunger, empty inventory slots, 0 Party Pals,
++--------+---------+ 0 Palbox storage entries.
+|
+v
++------------------+ Rebuild terrain chunks, clear player-placed
+| 4. WORLD SEEDING | --> structures, reset node respawn timers, set time
++--------+---------+ to 08:00 AM (Dawn).
+|
+v
++------------------+ Place player transform at Starter Overlook
+| 5. SPAWN ANCHOR | --> coordinates with clean camera orientation facing
++------------------+ the Grassland Meadows.
+Pipeline Step
+Target Component
+Clean State Output
+Validation Criteria
+Storage Purge
+localStorage / IndexedDB
+saveSlot_1 reset to initial state
+Key array length = 0 for active game key
+Entity Purge
+Scene Graph / Entity Manager
+Entities.length = 0
+Garbage collection confirmed; 0 lingering objects
+Player Reset
+PlayerState Singleton
+Level 1, Full Stats, Empty Gear/Pals
+Inventory count = 0, Active Pals = 0
+World Seeding
+World Engine
+Fresh Seed, Terrain rebuild
+Clean mesh state; 0 structures registered
+Spawn Anchor
+Transform / Camera Controller
+Starter Overlook Vector3(x, y, z)
+Camera aligned with initial spawn point
+Free Base Land Choice, Palbox Placement & Rare Base Raids
+Dynamic Base Placement Mechanism
+Instead of restricting base construction to static locations, players can deploy a Palbox Terminal via the build menu ([B]). This action defines the central node for base operations.
+Code
+PALBOX TERMINAL PLACEMENT LOGIC
+              
+  [ Player Presses 'B' -> Selects Palbox Terminal ]
+                         |
+                         v
+        +----------------------------------+
+        | Raycast checks terrain slope     |
+        | and collision boundary clearance |
+        +----------------+-----------------+
+                         |
+            +------------+------------+
+            |                         |
+        [ VALID ]                 [ INVALID ]
+            |                         |
+            v                         v
++-----------------------+   +-------------------+
+| Renders Green Outline |   | Renders Red Mesh  |
+| Allows Placement      |   | Blocks Placement  |
++-----------+-----------+   +-------------------+
+            |
+            v
++-----------------------+
+| Player Confirms Place |
++-----------+-----------+
+            |
+            v
++--------------------------------------------------+
+| • Establishes 35m Base Protection Radius |
+| • Activates Base Worker Assignment Grid |
+| • Registers Node as Fast-Travel Anchor |
++--------------------------------------------------+
+Placement requires meeting four core terrain criteria:
+Slope Angle: Max incline 
+ across a 35-meter radius.
+Clearance Area: Zero intersecting world geometry or non-harvestable obstacles.
+Biome Permission: Valid placement on Grass, Coastal, Ocean/Islands, or Snow terrain (excludes deep ocean water).
+Structure Density: Minimum distance of 100 meters from existing bases or boss arenas.
+Base Raid System & The "Exit/Retreat" Rule
+Base operations prioritize construction, resource processing, and Pal management. Raids serve as rare, structured combat encounters rather than constant disruptions.
+Code
+BASE RAID LIFECYCLE & RETREAT TIMELINE
++----------------------+
+| PEACEFUL BASE STATE | Base operational; workers harvesting.
++----------+-----------+
+|
+| Raid Cooldown Expires (15-25 min active play)
+| AND Base Level >= 4
+v
++----------------------+
+| WARNING PHASE | On-screen banner: "Hostile Squad Approaching!"
+| (30 Seconds) | 30-second preparation timer begins.
++----------+-----------+
+|
+v
++----------------------+
+| ACTIVE RAID PHASE | Aggressors breach perimeter; target structures/defenders.
+| (45 - 90 Seconds) | Max Raid Duration: 90 Seconds.
++----------+-----------+
+|
++-------------------------+-------------------------+
+| | |
+v v v
+[ ALL INVADERS DEFEATED ] [ TIMER EXPIRES (90s) ] [ TARGET DESTROYED ]
+| | |
++-------------------------+-------------------------+
+|
+v
++------------------------------+
+| RETREAT & DESPAWN PHASE |
+| • Aggro drops immediately |
+| • Invaders turn & run away |
+| • Despawn 50m outside base |
++------------------------------+
+Key Raid Rules:
+Cooldown Interval: 15–25 minutes of active in-game movement between raid events.
+Duration Cap: Raids last a maximum of 90 seconds.
+Retreat Rule (No Permanent Invaders): If raiding entities are not defeated within the duration window, or if their targeted structure is destroyed, their AI switches to RETREAT mode. They drop all aggro, run toward the base perimeter, and despawn 50 meters past the boundary. No invaders may linger indefinitely inside the base.
+Multi-Biome World Exploration (70/30 Exploration Balance)
+The game world balances open exploration with tactical combat encounters, targeting a 70% exploration and development to 30% intentional combat ratio.
+Code
+MULTI-BIOME MAP LAYOUT
+                    
+            +-----------------------------------+
+            |         FROSTBITE PEAKS           |
+            |      (High-Level Ice Tundra)      |
+            +-----------------+-----------------+
+                              |
+                              v
+            +-----------------------------------+
+            |       VERDANT MEADOWS             |
+            |     (Grassland Base Zone)         |
+            +-----------------+-----------------+
+                              |
+                              v
+            +-----------------------------------+
+            |       AZURE ARCHIPELAGO           |
+            |   (Coastal Water & Islands)       |
+            +-----------------------------------+
+Biome Specifications & Design Principles
++-----------------------------------------------------------------------------------+
+| BIOME SPECIFICATIONS |
++-----------------+------------------+-------------------+--------------------------+
+| BIOME ZONE | TERRAIN & FLORA | FAUNA & RESOURCES | EXPLORATION MECHANICS |
++-----------------+------------------+-------------------+--------------------------+
+| Verdant Meadows | Rolling hills, | Starter Pals, | • Safe building zones |
+| (Grassland) | wildflowers, | Paldium fragments,| • Rich farm terrain |
+| | oak forests | wood, stone | • Mild climate |
+| | | | |
+| Azure | Ocean bays, | Water/Coastal Pals| • Swimming & gliding |
+| Archipelago | rivers, sandy | Ore deposits, | • Island bases |
+| (Water/Isles) | coastal islands | pearls, kelp | • Water mounts |
+| | | | |
+| Frostbite Peaks | Snowy mountains, | Ice Pals, | • Cold temperature gauge |
+| (Ice & Snow) | ice formations, | Pure quartz, | • Insulated gear required|
+| | frozen lakes | high-tier ore | • Warmth structures |
++-----------------+------------------+-------------------+--------------------------+
+Copy-Paste Google AI Studio Prompt (Part 01C Upgrade Patch)
+Copy and paste the prompt block below into Google AI Studio to implement these changes:
+You are an expert game architect and engine developer. Upgrade the current Palworld prototype by implementing the Part 01C architectural patch.
+CRITICAL SYSTEM REQUIREMENTS TO IMPLEMENT:
+COMPREHENSIVE NEW GAME RESET (startNewGame()):
+Completely wipe all persistent state (localStorage, session keys, saved coordinates).
+Purge all runtime entities from memory (wild entities, active raid squads, dropped items, active projectiles).
+Reset Player State to Level 1: 100/100 HP, 100/100 Stamina, 100/100 Hunger, empty inventory, 0 Party Pals, 0 Palbox storage entries, 0 placed base markers.
+Reset world seed and time clock to Day 1, 08:00 AM (Dawn).
+Spawn player at the fixed "Starter Overlook" coordinates in the Grassland Meadows with clean camera alignment.
+Ensure "Continue Game" correctly loads saved state, but "New Game" ALWAYS executes this complete purge.
+FREE-FORM BASE PLACEMENT & PALBOX SYSTEM:
+Remove all hardcoded base locations, pre-placed campfires, and static pillars.
+Implement dynamic Palbox Terminal placement via the Build Menu ([B]).
+Validate land slope (<= 15 deg incline) and collision clearance before permitting placement.
+Upon placement, create a 35m protection radius, activate the Base Worker assignment grid, and register a fast-travel node.
+RARE BASE RAIDS & RETREAT MECHANIC:
+Establish a raid cooldown timer of 15-25 minutes of active play.
+Trigger raids only when Base Level >= 4, displaying a 30-second warning banner prior to enemy arrival.
+STRICT ENFORCEMENT - LEAVE AFTER ATTACK RULE: Raiding monsters must NEVER squat or linger permanently inside the base. Set a maximum raid duration of 90 seconds. When the timer expires, the target structure is destroyed, or invaders take critical damage, raiding entities MUST drop aggro, enter RETREAT status, move toward the boundary, and despawn 50m outside the base.
+MULTI-BIOME OPEN WORLD GENERATION:
+Generate three interconnected exploration biomes:
+a) Verdant Meadows (Grassland): Rolling hills, lush greenery, starter resources, peaceful base land.
+b) Azure Archipelago (Water/Islands): Ocean bays, rivers, islands reachable via swimming/flying, aquatic Pals.
+c) Frostbite Peaks (Ice/Snow): Cold mountain tundra, snow terrain, freezing temperature mechanic, high-tier resources.
+Enforce a global pacing ratio of 70% Exploration/Building to 30% Intentional Combat.
+Provide the full updated code, clean, modular, fully integrated, and ready to execute without missing references or placeholders.
+Paste November 28, 2026 - 8:21PM
+Gemini 4 Hydrogen
+Ran for 10m 37s
+
+Action history
+Here are key actions taken for the app:
+
+Edited 10 files
+src/types/aether.ts
+src/services/SaveSystem.ts
+src/engine/Archipelago.ts
+src/engine/BaseBuilder.ts
+src/engine/PalAI.ts
+src/engine/AetherGameEngine.ts
+src/App.tsx
+src/components/WorldMapModal.tsx
+src/components/BuildCraftModals.tsx
+src/components/GameHud.tsx
+Built
+Upgrade to continue your flow
+You’ve reached your daily limit for this model (resets in 3 hours, 43 minutes). You can switch to another model, wait for it to reset, or upgrade to continue and unlock higher limits.
+Checkpoint
+Suggestions
+Make changes, add new features, ask for anything
+
+Palworld AI Studio Master Plan Series — Pal #002 Cattiva & Massive Palpagos Archipelago World Map Blueprint (Every Detail Extracted)
+This master document serves as the definitive reference blueprint for ingesting Pal #002 Cattiva and architectural spatial data into Google AI Studio. It covers complete vision extraction rules across multiple pose configurations, statistical IV matrix mapping, elemental verification, active skill progression, work suitability tiers, breeding calculations, and a complete multi-biome world generation framework modeled after the Palpagos Archipelago.
+
+====================================================================================================
+                        PALPAGOS ARCHIPELAGO SYSTEM ARCHITECTURE & DATA ENGINE
+====================================================================================================
+                                 +--------------------------------+
+
+                                 |  VISION DATA INGESTION SUITE   |
+|---|
+                                 +---------------+----------------+
+                                                 |
+                                                 v
+  +----------------------------------------------+-----------------------------------------------+
+  |                                 PAL #002 CATTIVA DATA CORE                                   |
+  |  +--------------------------+  +--------------------------+  +----------------------------+  |
+  |  |   ANATOMICAL BLUEPRINT   |  |     STATISTICAL MATRIX   |  |   SKILLS & WORK ENGINE     |  |
+  |  | - Coral-Pink Fur         |  | - Base HP / Atk / Def    |  | - Handiwork / Mining Lv.3  |  |
+  |  | - Cream Belly & Paw Pads |  | - Lv.80 IV Scaling Table |  | - 8 Active Skills (Lv.1-70)|  |
+  |  | - Sky-Blue / Closed Eyes |  | - Coward Trait (-10% Atk)|  | - Cat Helper (+100-200 Wt) |  |
+  |  +--------------------------+  +--------------------------+  +----------------------------+  |
+  +----------------------------------------------+-----------------------------------------------+
+                                                 |
+                                                 v
+  +----------------------------------------------+-----------------------------------------------+
+  |                        WORLD ENGINE & BIOME SPAWN ROUTER                                     |
+  |                                                                                              |
+  |  [Astral Mountains]      [Dessicated Dunes]     [Feybreak Island]      [Mount Obsidian]      |
+  |  Ice/Snow Continent      Arid Desert Zone       Dark/Crystalline Zone  Volcanic Zone         |
+  |          |                       |                      |                      |             |
+  |          +-----------------------+----------+-----------+----------------------+             |
+  |                                             |                                                |
+  |                                             v                                                |
+  |                       [Starter & Central Grass Archipelagos]                                 |
+  |                       Dense Cattiva Clusters (Day & Night)                                   |
+  +----------------------------------------------------------------------------------------------+
+====================================================================================================
+
+
+1. Image-by-Image Extraction Guide (What Each Screenshot Shows & How AI Studio Uses It)
+To ensure zero loss of visual, structural, and statistical fidelity during prompt processing, the following matrix establishes how Google AI Studio parses and applies data from all eight reference screenshots.
+
+Image ID
+Source File
+Extracted Visual & Data Elements
+Target System & Animation Mapping
+Image 1
+Screenshot 2026-11-29 090622.png
+Pose A (Closed Eyes / Gentle Smile): Pastel coral-pink fur body, cream-yellow oval belly patch, large pointed cat ears with deep crimson-red inner cavities (#5C0A14), curled head-tuft hair crest with smaller front lock, two pairs of leaf/petal-shaped cheek whiskers per side, closed curved eyelids, tiny dark nose dot, wavy :3 cat mouth, four-toed front paws in working position, short pink tail, four-toed hind feet.
+Idle-Blink, Sleeping, Peaceful Grazing, Handiwork / Crafting base animations. Establishes rest state aesthetics and crafting interactions.
+Image 2
+Screenshot 2026-11-29 090645.png
+Pose B (Open Eyes / Smug Expression / Action Stance): Bright sky-blue eyes with dark pupils and half-lidded smug upper eyelids, raised right paw, dynamic leaping stance, cream-yellow paw pads on soles of hind feet.
+Active Combat, Punch Flurry, Mining / Gathering swings, Smug Idle. Verifies hind-sole pad coloration during motion.
+Image 3
+Screenshot 2026-11-29 090734.jpg
+Full Palpagos Archipelago World Map: Northern Snow/Ice Continent, Northeastern Arid Desert, Central Green Archipelago, Sakura/Pink Groves, Western Mount Obsidian, Southern Pink Peninsula, Southwestern Feybreak (Dark/Crystalline), outer Sanctuaries. Spawn markers (Day & Night, Day, Night) concentrated in Central-Southern Starter Islands and Western-Central Archipelago.
+Global World Spatial Engine. Establishes multi-island oceanic bounds, biome regions, and Cattiva's macro-habitat layer.
+Image 4
+Screenshot 2026-11-29 090926.jpg
+Zoomed Palpagos Spawn Grid: High-resolution green grid of Day & Night (green dot) Cattiva spawn clusters across starter grass islands, southern coasts, central-east rocky meadows, and twin northwestern grass islands. Zero spawns in lava or deep snow.
+Local Mesh Spawn Density Engine. Maps precise coordinate clusters for wild Cattiva encounters and diurnal cycles.
+Image 5
+Screenshot 2026-11-29 090956.png
+Work Suitabilities & Base Stats: Handiwork Lv.3 (140), Gathering Lv.3 (100), Mining Lv.3 (100), Transporting Lv.2 (5). Partner Skill Cat Helper (+100 to +200 carry capacity, non-stacking). Trait Coward (-10% Atk). Base Stats: HP 84, Atk 84, Def 84, Support 100, Work Speed 100, Stamina 100, Food 1, Walk 30. Drop: Red Berries 1 (100%).
+Pal AI Behavior & Stat Core. Establishes early-game base utility, cowardice flee mechanics, and inventory carry buffs.
+Image 6
+Screenshot 2026-11-29 091012.png
+Level 80 IV Scaling & Boss Drops: Lv. 80 (Trust 10, Statue 20, 4★ +20%) IV 0–10 Stat Table (Atk 1,505–1,544; Def 1,409–1,448; HP 11,865–12,169). Alpha Drops: Red Berries 1 (100%), Ancient Civilization Parts 1–2 (100%), Precious Claw 1–2 (100%).
+End-Game Scaling Engine. Maps maximum power ceilings, Individual Value (IV) variances, and Alpha boss drop tables.
+Image 7
+Screenshot 2026-11-29 091025.png
+8 Active Skills Matrix: Punch Flurry (Lv.1), Air Cannon (Lv.7), Bog Blast (Lv.15), Power Shot (Lv.22), Wind Cutter (Lv.30), Seed Machine Gun (Lv.40), Pal Blast (Lv.50), Holy Burst (Lv.70).
+Combat Move-Pool Router. Defines attack animations, elemental coverage, cooldowns (CT), and operational ranges.
+Image 8
+Screenshot 2026-11-29 091037.png
+Breeding Mechanics: Breeding Power 2760, Tie Priority 276000. Verified Parent Combos: Lamball + Kelpsea Ignis, Lamball + Ribbuny Botan, Lamball + Finsider, Cattiva + Cattiva, Cattiva + Celaray.
+Genetic Lineage Engine. Controls breeding calculation formulas and parent-offspring pair resolutions.
+
+
+
+2. Massive Palpagos Archipelago World Expansion & Biome Spawn Engine
+To match the scale of the source map (Screenshot 2026-11-29 090734.jpg & 090926.jpg), the 3D environment must not be modeled as a single isolated terrain mesh. It must be generated as a vast multi-island oceanic world spanning seven distinct biomes separated by deep sea channels.
+
+====================================================================================================
+                             PALPAGOS ARCHIPELAGO REGIONAL BIOME MAP
+====================================================================================================
+
+               [ ASTRAL MOUNTAINS ]                       [ DESSICATED DUNES ]
+             Northern Snow & Ice Peak                   Northeastern Arid Desert
+            (Extreme Cold / Ice Pals)                  (Extreme Heat / Ground Pals)
+                        \                                   /
+                         \                                 /
+                          v                               v
+         [ WESTERN OBSIDIAN ]     [ CENTRAL ARCHIPELAGO ]     [ SAKURA GROVES ]
+         Volcanic Mountain Peak    Starter Grasslands & Coasts   Cherry-Blossom Hills
+         (Lava / Fire Types)      (Cattiva Primary Habitat)     (Mid-Tier Meadows)
+                  \                       |                       /
+                   \                      |                      /
+                    v                     v                     v
+               [ FEYBREAK ISLAND ]  <------------->  [ SANCTUARY ATOLLS ]
+             Southwestern Dark/Crystal              Outer Island Reserves
+             (Late-Game High Levels)               (Protected Rare Species)
+
+====================================================================================================
+Biome Regional Breakdown
+1. Starter Grass Archipelago & Southern Coastal Islands (Primary Cattiva Habitat)
+Geography: Rolling green hills, white sandy beaches, temperate streams, berry patches, and twin northwestern grass islands.
+Environmental Features: Balanced ambient temperature, rich wood/stone node generation.
+Spawn Characteristics: High-density spawn zones (spawnTime: "DAY_AND_NIGHT"). #002 Cattiva spawns continuously in large groups alongside Lamball and Chikipi.
+2. Central & Sakura-Pink Grove Islands
+Geography: Lush mid-tier meadows featuring glowing pink cherry-blossom forests, river deltas, and coastal cliffs.
+Spawn Characteristics: Secondary Cattiva spawn clusters along grassy edges and riverbanks during both day and night cycles.
+3. Western Volcanic Obsidian Island (Mount Obsidian) & Southern Pink Peninsula
+Geography: Igneous basalt crags, flowing lava rivers, toxic ash fields, and high-temperature thermal zones.
+Spawn Characteristics: Fire-type and Dark-type Pals. Zero Cattiva spawns on lava fields; limited activity restricted to the temperate southern coastal peninsula fringe.
+4. Northern Snow & Ice Continent (Astral Mountains)
+Geography: Alpine cliffs, glaciers, frozen lakes, and sub-zero blizzard zones requiring cold-resistant armor.
+Spawn Characteristics: High-level Ice and Dragon-type Pals. Zero Cattiva spawns.
+5. Northeastern Arid Desert Continent (Dessicated Dunes)
+Geography: Wind-swept sand dunes, arid canyons, sandstone arches, and extreme day/night temperature fluctuations.
+Spawn Characteristics: Ground and Fire-type Pals. Zero Cattiva spawns.
+6. Southwestern Dark/Purple & Crystalline Continent (Feybreak)
+Geography: Bioluminescent violet flora, crystalline structures, dark soil, and corrupt ambient atmospheres.
+Spawn Characteristics: High-level late-game Pals. Zero Cattiva spawns.
+7. Outer Ocean Sanctuaries & Small Atolls
+Geography: Artificial concrete and stone sanctuary pillars situated in deep open waters far from the mainland.
+Spawn Characteristics: Rare and protected Pal species. Zero wild Cattiva spawns.
+Diurnal Spawn & Biome Tagging Schema
+{
+  "world_environment": {
+    "world_name": "Palpagos Archipelago",
+    "ocean_system": {
+      "deep_water_swimming_drain_rate": 1.5,
+      "requires_mount_or_stamina": true
+    },
+    "biomes": [
+      {
+        "biome_id": "starter_grasslands",
+        "name": "Starter Grass Archipelago & Southern Coasts",
+        "temperature_range": "TEMPERATE",
+        "pal_spawns": [
+          {
+            "dex_id": 2,
+            "name": "Cattiva",
+            "spawn_time": "DAY_AND_NIGHT",
+            "cluster_size": [2, 5],
+            "spawn_rate_weight": 0.35
+          }
+        ]
+      },
+      {
+        "biome_id": "mount_obsidian",
+        "name": "Western Volcanic Obsidian Island",
+        "temperature_range": "EXTREME_HEAT",
+        "pal_spawns": []
+      },
+      {
+        "biome_id": "astral_mountains",
+        "name": "Northern Snow & Ice Continent",
+        "temperature_range": "EXTREME_COLD",
+        "pal_spawns": []
+      }
+    ]
+  }
+}
+
+
+3. Pal #002 Cattiva Complete Specification
+A. Core Identity & Element Verification
+Dex Identifier: #002
+Name: Cattiva
+Element: Neutral
+Verification Note: Verified via the Neutral grey orb icon on Cattiva's signature active skill Punch Flurry and base stats sheet. While Cattiva naturally unlocks coverage skills (Bog Blast [Ground], Wind Cutter [Grass], Seed Machine Gun [Grass]), its core typing remains pure Neutral.
+Rarity: Common
+Signature Passive Trait: Coward (Attack -10%)
+Behavioral Implementation: Wild Cattiva execute a frantic, arms-flailing flee motion upon taking damage or when ambient combat escalates nearby.
+
+       /\___/\
+      /  o   o \    [ CATTIVA ANATOMICAL LAYOUT ]
+     (  ==  ^ == )   - Fur: Pastel Coral-Pink (#F28B82)
+      )         (    - Belly: Cream-Yellow (#F3E59A)
+     /           \   - Eyes: Sky-Blue / Smug Half-Lidded (Pose B)
+    /  /|     |\  \  - Paw Pads: Cream-Yellow Hind Soles
+   (__(__)- -(__)__) - Ears: Crimson Inner Cavity (#5C0A14)
+B. Multi-Pose & Facial Expression Rigging Rules
+To maintain absolute rendering precision across all animation states, the engine must synthesize features from both primary reference poses:
+
++---------------------------------------------------------------------------------------------------+
+|                                  CATTIVA MULTI-POSE RIGGING RULES                                 |
++---------------------------------------------------+-----------------------------------------------+
+| POSE A: CLOSED-EYE / CRAFTING STATE               | POSE B: OPEN-EYE / COMBAT STATE               |
++---------------------------------------------------+-----------------------------------------------+
+| - Eyes: Downward-curved closed eyelid arcs.       | - Eyes: Sky-blue irises, black pupils, white  |
+| - Expression: Gentle smile, peaceful content.     |   sclera, half-lidded smug upper eyelids.     |
+| - Paws: Held forward in clapping/kneading stance. | - Stance: Dynamic leaping/punching pose.      |
+| - Utility: Used for Blinking, Sleeping, Grazing,  | - Details: Cream-yellow paw pads revealed on  |
+|   and Base Handiwork / Crafting operations.       |   soles of hind feet during aerial motion.    |
++---------------------------------------------------+-----------------------------------------------+
+| SHARED ANATOMICAL CONSTANTS:                                                                      |
+| * Pastel coral-pink fur body (#F28B82)            * Dark crimson inner ears (#5C0A14)             |
+| * Cream-yellow oval belly patch (#F3E59A)         * Two pairs of leaf-shaped cheek whiskers       |
+| * Curled two-tier head hair crest                 * Short pink stubby tail                        |
++---------------------------------------------------------------------------------------------------+
+C. Complete Stats, Work Suitability, Partner Skill, Active Skills, Drops & Breeding
+Work Suitabilities Table
+Work Task
+Base Level
+Max Upgraded Level
+Base Work Speed Value
+Upgraded Work Speed Value
+Handiwork
+ Level 1
+ Level 3
+100
+140
+Gathering
+ Level 1
+ Level 3
+100
+100
+Mining
+ Level 1
+ Level 3
+100
+100
+Transporting
+ Level 1
+ Level 2
+100
+5 (Bulk Capacity Modifier)
+
+Partner Skill Matrix (Cat Helper)
+Effect: Passively increases the player's maximum inventory carrying capacity while Cattiva is in the active party.
+Stacking Rule: Does not stack across multiple active Cattiva. Only the highest rank takes effect.
+
+Condensation Rank
+Star Rating
+Carry Capacity Bonus
+Rank 0
+0★
++100 Weight
+Rank 1
+1★
++120 Weight
+Rank 2
+2★
++140 Weight
+Rank 3
+3★
++160 Weight
+Rank 4
+4★
++200 Weight
+
+Base Stats & Locomotion Profile
+Base Attribute
+Value
+Locomotion Metric
+Value
+Base HP
+84
+Slow Walk Speed
+30
+Base Attack
+84 (Effective 75.6 via Coward -10%)
+Normal Walk Speed
+60
+Melee Attack
+84
+Run Speed
+400
+Base Defense
+84
+Ride Sprint Speed
+550
+Support Scaling
+100
+Maximum Acceleration
+1,000
+Work Speed
+100
+Braking Deceleration
+500
+Stamina Cap
+100
+Food Requirement
+1 Unit
+
+Level 80 IV Scaling Table (Trust 10, Statue 20, 4★ +20%)
+Stat Category
+Minimum Value (IV 0)
+Maximum Value (IV 10)
+Attack Power
+1,505
+1,544
+Defense Rating
+1,409
+1,448
+Health Points (HP)
+11,865
+12,169
+
+Complete 8 Active Skills Matrix
+Level
+Skill Name
+Element Type
+Power Rating
+Charge Time (CT)
+Effective Range
+Skill Description
+Lv. 1
+Punch Flurry
+ Neutral
+40
+2s
+0 – 500
+Cattiva's signature move. Unleashes a rapid sequence of alternating forward punches.
+Lv. 7
+Air Cannon
+ Neutral
+40
+2s
+500 – 4,000
+Fires a high-velocity burst of pressurized air directly forward.
+Lv. 15
+Bog Blast
+ Ground
+40
+2s
+500 – 5,000
+Hurls a clump of mud at high speed, inflicting Ground-type damage.
+Lv. 22
+Power Shot
+ Neutral
+80
+4s
+600 – 3,000
+Charges and releases a focused blast of energy toward the targeted foe.
+Lv. 30
+Wind Cutter
+ Grass
+40
+2s
+500 – 5,000
+Launches a sharp blade of pressurized wind that cuts through targets.
+Lv. 40
+Seed Machine Gun
+ Grass
+80
+4s
+0 – 300
+Fires a burst of hard seeds forward in rapid succession.
+Lv. 50
+Pal Blast
+ Neutral
+450
+20s
+500 – 1,800
+Charges a massive beam of energy, destroying everything in a wide line.
+Lv. 70
+Holy Burst
+ Neutral
+700
+30s
+0 – 5,000
+Triggers a massive radiant explosion that strikes all enemies in a broad radius.
+
+Drop Tables
+Standard Wild Cattiva Drop:
+Red Berries — Quantity: 1 (Drop Rate: 100%)
+Alpha / Boss Cattiva Drop:
+Red Berries — Quantity: 1 (Drop Rate: 100%)
+Ancient Civilization Parts — Quantity: 1–2 (Drop Rate: 100%)
+Precious Claw — Quantity: 1–2 (Drop Rate: 100%)
+Breeding & Genetic Lineage Data
+Breeding Power Rating: 2760
+Tie Priority Rating: 276000
+Verified Parent Combinations (Yields #002 Cattiva Offspring)
+Lamball + Kelpsea Ignis $\rightarrow$ Cattiva
+Lamball + Ribbuny Botan $\rightarrow$ Cattiva
+Lamball + Finsider $\rightarrow$ Cattiva
+Cattiva + Cattiva $\rightarrow$ Cattiva
+Cattiva + Celaray $\rightarrow$ Cattiva
+
+
+4. Ready-to-Paste Google AI Studio Prompt
+### SYSTEM INSTRUCTION: PALWORLD AI STUDIO MASTER ENGINE
+You are operating as the Lead Engine Architect for a massive 3D Palworld-style simulation engine. Process the visual data from uploaded screenshots 01-08 and execute the master specifications defined below:
+
+#### 1. MULTI-POSE VISUAL INGESTION & ANATOMICAL RIGGING PROTOCOL
+- STRICT RULE: You must merge all visual features across multi-pose screenshots without dropping a single detail.
+- PAIRED EXPRESSION & EYE ENGINE:
+  * Pose A (Screenshot 01): EYES-CLOSED STATE. Render smooth downward-curved eyelids for idle blinking (every 3-4s), sleeping, base grazing, and happy Handiwork/crafting animations.
+  * Pose B (Screenshot 02): EYES-OPEN STATE. Render large, vibrant sky-blue irises, black pupils, white sclera, and half-lidded smug upper eyelids for dynamic combat, mining, gathering, and cheeky idle states.
+- ANATOMICAL CONSTANTS:
+  * Pastel coral-pink fur body (#F28B82 / #E87A72).
+  * Cream-yellow oval belly patch (#F3E59A).
+  * CREAM-YELLOW HIND-FOOT PAW PADS on the soles of both feet (visible during leaps, kicks, and running; extracted from Screenshot 02).
+  * Deep crimson-red inner ear cavities (#5C0A14) inside large pointed cat ears.
+  * Two pairs of leaf/petal-shaped whiskers on each cheek.
+  * Curled two-tier head hair crest with a smaller front tuft lock.
+  * Tiny dark nose dot, wavy ":3" mouth, short pink tail.
+
+#### 2. WORLD ENGINE: PALPAGOS ARCHIPELAGO SYSTEM
+- Construct the global world as a massive multi-island ocean environment as mapped in Screenshots 03 & 04:
+  1. Starter Grass Archipelago & Southern Coastal Islands: Temperate lush grass, berry bushes, twin northwestern grass islands. Primary habitat for #002 Cattiva with high-density spawn clusters ("spawnTime": "DAY_AND_NIGHT").
+  2. Central & Sakura-Pink Grove Islands: Mid-tier cherry blossom forests and meadows; secondary Cattiva spawn clusters.
+  3. Western Volcanic Obsidian Island (Mount Obsidian): Basalt crags, lava rivers, extreme heat. ZERO Cattiva spawns on lava fields.
+  4. Northern Snow & Ice Continent (Astral Mountains): Glaciers and frozen peaks. ZERO Cattiva spawns.
+  5. Northeastern Arid Desert Continent (Dessicated Dunes): Sand dunes and canyons. ZERO Cattiva spawns.
+  6. Southwestern Dark/Purple Continent (Feybreak): Violet terrain and crystals. ZERO Cattiva spawns.
+  7. Outer Ocean Sanctuaries: Remote oceanic structures. ZERO Cattiva spawns.
+
+#### 3. PAL #002 CATTIVA DATA REGISTRATION
+- Dex ID: 002 | Name: Cattiva | Element: Neutral (Verified by Neutral icon on Punch Flurry).
+- Signature Trait: Coward (Attack -10%). Wild Cattiva execute a panic arms-flailing flee motion upon taking damage or high threat.
+- Work Suitabilities: Handiwork Lv.3 (Work Speed 140), Gathering Lv.3 (Work Speed 100), Mining Lv.3 (Work Speed 100), Transporting Lv.2 (Capacity Modifier 5).
+- Partner Skill: Cat Helper (+100 / +120 / +140 / +160 / +200 carry capacity from 0★ to 4★; non-stacking).
+- Base Stats: HP 84, Attack 84 (75.6 effective), Melee Atk 84, Defense 84, Support 100, Work Speed 100, Stamina 100, Food 1, Walk 30, Run 400.
+- Level 80 IV Matrix (Trust 10, Statue 20, 4★ +20%): Atk 1,505–1,544 | Def 1,409–1,448 | HP 11,865–12,169.
+- Active Moves: Punch Flurry (Lv.1 Neutral, CT 2s, Power 40), Air Cannon (Lv.7 Neutral, CT 2s, Power 40), Bog Blast (Lv.15 Ground, CT 2s, Power 40), Power Shot (Lv.22 Neutral, CT 4s, Power 80), Wind Cutter (Lv.30 Grass, CT 2s, Power 40), Seed Machine Gun (Lv.40 Grass, CT 4s, Power 80), Pal Blast (Lv.50 Neutral, CT 20s, Power 450), Holy Burst (Lv.70 Neutral, CT 30s, Power 700).
+- Drops: Normal = Red Berries (1, 100%). Alpha Boss = Red Berries (1, 100%), Ancient Civilization Parts (1-2, 100%), Precious Claw (1-2, 100%).
+- Breeding Rating: Breeding Power 2760 | Tie Priority 276000. Verified Parent Combos: Lamball + Kelpsea Ignis, Lamball + Ribbuny Botan, Lamball + Finsider, Cattiva + Cattiva, Cattiva + Celaray.
+
+#### 4. UNIVERSAL MULTI-POSE INGESTION RULE FOR FUTURE PALS
+- When multiple screenshot poses (eyes open/closed, action/resting, work/combat) are uploaded for any Pal, systematically parse and combine all features into a single unified JSON schema. Never drop anatomical elements shown in dynamic poses (e.g., sole paw pads, hidden inner ears, wing undersides).   
+
+
+CHIKIPI
+
+Solve game glimpse like after hangs it again starts from the homepage which is bad it sometime after get stucked whch is also bad maek smoothness and all inside game. 
+Ceck chicki pie all looks of running attacking and all deeply check its attacks in map where where it available put it on that islands where map locates and if not exist that islands craft the complete new map of the our palworld according the providing map in image and according it put hciki at that islands and map look like this full hd quality game mke it amazing also solve some like this small problems. Check last images it tells howshould the game map and game will enhance the all ui 3d experiene and all things remove stuckness 
+Palworld AI Studio Master Plan Series — Part 02: Next Pals (#003 Chikipi), Mounts, Egg Incubator & Base Automation Blueprint
+1. Overview: Expanding from Lamball & Cattiva to Part 02 Systems
+Part 02 of the Palworld AI Studio Master Plan builds directly upon the foundation established in Part 01. The core mechanical framework—comprising physics, aiming, deterministic delta-time clamping, and early Pal registrations—remains intact while expanding to support high-level gameplay loops.
+Inherited Core Foundations
+Pal #001 Lamball: Neutral element, Ranch Wool generator, Fluffy Shield partner skill, Breeding Power 3050.
+Pal #002 Cattiva: Neutral element, Cat Helper (+50 carrying capacity), Coward trait (-10% Attack), Handiwork / Mining / Gathering / Transporting work suitabilities, Breeding Power 2760.
+Palpagos Archipelago Map & Biomes: Multi-region layout containing Grassy Hills, Desert Dunes, Volcanic Ridges, and Frozen Peaks.
+Physics & Aiming Engine: dt <= 0.05s delta-time clamping, ground height sampling (getGroundY(x, z)), slope analysis, raycast targeting, and circle push-out collision handling.
+New Systems Introduced in Part 02
+Pal #003 Chikipi Ingestion Engine: Establishes the standard 6-layer template used for all incoming Pal data, enabling immediate multi-screenshot visual ingestion.
+Multi-Terrain Mount System: Implements Ground, Water, and Flying traversal mechanics mapped directly to physical stamina models and spatial height fields.
+Breeding Pen & Egg Incubator Pipeline: Calculates offspring inheritance using mathematical breeding power values, manages ambient temperature modifiers, and handles egg incubation timers.
+Base Work & Transport Automation Engine: Controls priority-driven job assignment queues, pathfinding validations within active base boundaries, and automated item collection/storage loops.
+
+                     +---------------------------------------+
+
+                     |       PART 01 CORE FOUNDATION         |
+|---|
+                     |  Physics Engine  |  Archipelago Map   |
+                     +-------------------+-------------------+
+                                         |
+                                         v
+                     +---------------------------------------+
+                     |       PART 02 EXPANSION LAYERS        |
+                     +---------------------------------------+
+                                         |
+        +--------------------+-----------+-----------+--------------------+
+        |                    |                       |                    |
+        v                    v                       v                    v
++---------------+    +---------------+       +---------------+    +---------------+
+|  PAL #003     |    |  TRAVERSAL    |       |  BREEDING &   |    |  BASE WORK &  |
+|  CHIKIPI      |    |  MOUNTS       |       |  INCUBATION   |    |  TRANSPORT    |
+|  - Egg Layer  |    |  - Ground     |       |  - Power Algo |    |  - Priority   |
+|  - Farming    |    |  - Water      |       |  - Temp Calc  |    |  - Auto-Store |
+|  - Ingestion  |    |  - Flying     |       |  - Hatching   |    |  - Anti-Stuck |
++---------------+    +---------------+       +---------------+    +---------------+
+
+
+2. Pal #003 Chikipi Template & Multi-Screenshot Ingestion Workflow
+To ensure seamless integration of future Pals via visual upload (screenshots of in-game stats, active skills, or Paldeck pages), all Pal data must conform to a rigid 6-layer JSON structure. Pal #003 Chikipi serves as the base baseline implementation for this ingestion engine.
+Pal #003 Chikipi Reference Data
+Attribute / Layer
+Data Specification
+Gameplay Mechanics & Values
+1. Header & Identity
+ID: #003 | Name: Chikipi | Rarity: Common
+Element: Neutral | Breeding Power: 3000
+2. Base Stats
+HP: 60 | Atk: 70 | Def: 60 | Speed: 550
+Stamina: 100 | Food Consumption: 1 / 10
+3. Work Suitability
+Gathering: Level 1 | Farming: Level 1
+Produces Egg at Ranch | Harvests Wild Crops
+4. Partner Skill
+Egg Layer
+Periodically lays Egg when assigned to Ranch
+5. Active Skills
+Chicken Rush (Power: 30, Cooldown: 1s, Element: Neutral)
+Flies forward, pecking furiously at target
+6. Item Drops
+Egg (100% Rate, Qty: 1-2) | Chikipi Poultry (100% Rate)
+Essential ingredient for cooking recipes
+
+The 6-Layer Standard Pal Schema (TypeScript Definition)
+t
+interface PalDefinition {
+// Layer 1: Identity & Breeding Core
+id: string;                 // Standardized ID e.g., "003"
+name: string;               // Display name e.g., "Chikipi"
+element: "Neutral" | "Fire" | "Water" | "Grass" | "Electric" | "Ice" | "Ground" | "Dark" | "Dragon";
+rarity: "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary";
+breedingPower: number;      // Integer power used in offspring computation
+
+// Layer 2: Core Base Stats
+stats: {
+hp: number;
+attack: number;
+defense: number;
+runSpeed: number;
+rideSpeed: number;
+stamina: number;
+foodCost: number;          // 1 to 10 scale
+};
+
+// Layer 3: Work Suitability Profile
+workSuitability: {
+kindling?: number;
+watering?: number;
+planting?: number;
+electricity?: number;
+handiwork?: number;
+gathering?: number;
+deforesting?: number;
+mining?: number;
+oilExtraction?: number;
+medicine?: number;
+cooling?: number;
+transporting?: number;
+farming?: number;
+};
+
+// Layer 4: Partner Skill Specification
+partnerSkill: {
+name: string;
+description: string;
+type: "RanchProduce" | "StatBoost" | "Mount" | "ActiveShield" | "ItemCrafting";
+producedItemId?: string;   // e.g., "item_egg", "item_wool"
+productionInterval?: number; // Base seconds per drop
+};
+
+// Layer 5: Active Skill Array
+activeSkills: Array<{
+name: string;
+element: string;
+power: number;
+cooldown: number;        // In seconds
+range: number;           // Engagement distance
+}>;
+
+// Layer 6: Drop Table
+drops: Array<{
+itemId: string;
+minQuantity: number;
+maxQuantity: number;
+dropRate: number;         // 0.0 to 1.0
+}>;
+}
+
+
+### Multi-Screenshot Visual Ingestion Pipeline
+
+When processing multiple screenshot uploads (e.g., Stats Tab, Skill Tab, Paldeck Entry):
+
+1. **OCR & Field Extraction:** Parse visual markers to identify text values corresponding to target schema keys (e.g., reading "Gathering Lv. 1" into `workSuitability.gathering = 1`).
+2. **Conflict Resolution:** If conflicting entries exist across frames, favor data from explicit status screens over summary cards.
+3. **Data Normalization:** Convert non-numeric indicators (e.g., food icons) into standardized numbers (e.g., 1 icon = `foodCost: 1`).
+4. **Registry Injection:** Append the parsed object directly into the active `PalRegistry` database without requiring system reboots.
+
+---
+
+## 3. Mounts System (Ground, Water & Flying Traversal Across the Archipelago)
+
+Mounts allow players to navigate the varied biomes of the Palpagos Archipelago efficiently. The system utilizes a unified finite state machine coupled with rigid physics checks to prevent terrain clipping or out-of-bounds errors.
+
+                   +-----------------------+
+                   |     FOOT STATE        |
+                   +-----------------------+
+                               |
+                     [ Interact / Mount ]
+                               v
+                   +-----------------------+
+                   |    MOUNTED STATE      |
+                   +-----------------------+
+                               |
+     +-------------------------+-------------------------+
+     |                         |                         |
+     v                         v                         v
+
++-----------------+       +-----------------+       +-----------------+
+| GROUND MOUNT    |       | WATER MOUNT     |       | FLYING MOUNT    |
+| - Ground Speed  |       | - Ocean Float   |       | - Altitude +/-  |
+| - Step-up Assist|       | - Zero Stam Dwn |       | - Gliding Physics|
++-----------------+       +-----------------+       +-----------------+
+|                         |                         |
++-------------------------+-------------------------+
+|
+[ Stamina Depleted ]
+v
++-----------------------+
+| FORCED DISMOUNT / RECOVER |
++-----------------------+
+
+
+### Mount Types & Mechanical Attributes
+
+| Mount Category | Terrain Specialty | Unique Traversal Rules | Stamina Behavior |
+| :--- | :--- | :--- | :--- |
+| **Ground Mount** | Grassy Hills, Deserts, Snow | Auto-steps over terrain obstacles up to `0.8m`. Can sprint and jump. | Depletes during Sprint/Jump. Regens when moving at normal walk speed. |
+| **Water Mount** | Rivers, Ocean Channels | Floats natively on water surfaces (`y = waterLevel`). Negates drowning checks. | Normal move consumes no stamina on water. Sprinting consumes stamina. |
+| **Flying Mount** | Mountain Peaks, Volcanic Pits | Full 3D movement (`Ascend / Descend`). Ignores ground collision during flight. | Constant low stamina drain while airborne. High drain on Sprint/Ascend. |
+
+### Mount State Machine & Physics Integration
+
+Mount movement adheres strictly to the Part 01E physics limits, clamping delta-time (`dt <= 0.05s`) and enforcing circle-pushout collisions against world geometry.
+
+```typescript
+class MountStateMachine {
+  public state: "DISMOUNTED" | "MOUNTING" | "GROUND" | "SWIMMING" | "FLYING" = "DISMOUNTED";
+  public currentStamina: number = 100;
+  public maxStamina: number = 100;
+  public altitude: number = 0;
+  
+  updateTraversal(dt: number, inputs: UserInputs, position: Vector3, pal: PalDefinition): Vector3 {
+    // 1. Clamp Delta-Time to prevent wall clip
+    const clampedDt = Math.min(dt, 0.05);
+    const groundY = TerrainEngine.getGroundY(position.x, position.z);
+    const waterY = TerrainEngine.getWaterY(position.x, position.z);
+
+    // 2. Evaluate State Transitions
+    if (this.state === "GROUND" && position.y < waterY) {
+      if (pal.stats.rideSpeed > 0 && pal.element === "Water") {
+        this.state = "SWIMMING";
+      }
+    }
+    
+    // 3. Process Stamina & Flight Mechanics
+    if (this.state === "FLYING") {
+      if (inputs.ascend && this.currentStamina > 0) {
+        position.y += 12.0 * clampedDt;
+        this.currentStamina -= 15.0 * clampedDt;
+      } else if (inputs.descend) {
+        position.y -= 10.0 * clampedDt;
+      }
+      
+      // Enforce floor boundary for flying
+      if (position.y < groundY + 1.0) {
+        position.y = groundY + 1.0;
+        if (!inputs.ascend) this.state = "GROUND";
+      }
+      
+      // Stamina Depletion Handling
+      this.currentStamina -= 2.0 * clampedDt; // Flight base cost
+      if (this.currentStamina <= 0) {
+        position.y -= 15.0 * clampedDt; // Gravity descent override
+      }
+    } else if (this.state === "GROUND") {
+      // Step-Up Assistance Algorithm
+      const targetY = groundY;
+      const heightDiff = targetY - position.y;
+      if (heightDiff > 0 && heightDiff <= 0.8) {
+        position.y = targetY; // Smooth step-up
+      } else if (heightDiff > 0.8) {
+        // Block movement into steep wall
+        position.x -= inputs.moveX * pal.stats.runSpeed * clampedDt;
+        position.z -= inputs.moveZ * pal.stats.runSpeed * clampedDt;
+      } else {
+        position.y = targetY;
+      }
+
+      // Stamina Regeneration
+      if (!inputs.sprint && this.currentStamina < this.maxStamina) {
+        this.currentStamina = Math.min(this.maxStamina, this.currentStamina + 20.0 * clampedDt);
+      }
+    }
+
+    return position;
+  }
+}
+
+
+4. Egg Incubator & Breeding Pen System
+The Breeding and Incubation systems generate offspring based on parent attributes and managing incubation conditions.
+
+[ Parent A: Lamball (3050) ]  +  [ Parent B: Cattiva (2760) ]
+                            |
+                    +-------v-------+
+                    | BREEDING PEN  |  <-- Requires Cake Item
+                    +-------+-------+
+                            |
+             Child Power = Floor((3050 + 2760 + 1) / 2)
+                         = 2905 -> Spawns Matched Egg
+                            |
+                    +-------v-------+
+                    | EGG INCUBATOR |  <-- Temperature Modifier Applied
+                    +-------+-------+
+                            |
+              [ Hatch Progress: 0% -> 100% ]
+                            |
+                    +-------v-------+
+                    | NEW PAL ADDED |  --> Party or Palbox Storage
+                    +---------------+
+Breeding Power Calculation Formula
+Offspring species selection relies on parent Breeding Power values. The resulting target power is calculated as:
+
+$$\text{Child Power} = \lfloor \frac{\text{Power}_A + \text{Power}_B + 1}{2} \rfloor$$
+
+Using the series defaults:
+
+Lamball (3050) + Cattiva (2760) $\rightarrow \lfloor (3050 + 2760 + 1) / 2 \rfloor = 2905$ (Maps to target Pal ID: Chikipi #003 at 3000 threshold or closest registered entry).
+Egg Incubation & Temperature Dynamics
+Egg incubation speed depends on aligning the egg's optimal temperature with its ambient environment.
+
+Egg Category
+Preferred Biome / Element
+Ideal Temp (°C)
+Too Cold Penalty
+Too Hot Penalty
+Common Egg
+Neutral / Grassy Hills
+20°C
+-50% Hatch Speed
+-50% Hatch Speed
+Scorching Egg
+Fire / Volcanic Biome
+35°C
+-75% Hatch Speed
+-25% Hatch Speed
+Damp Egg
+Water / River Bank
+15°C
+-25% Hatch Speed
+-75% Hatch Speed
+Frozen Egg
+Ice / Frozen Peaks
+-5°C
+-10% Hatch Speed
+-90% Hatch Speed
+
+Breeding Pen & Incubator Operational Schema
+interface BreedingPair {
+  parentA: PalDefinition;
+  parentB: PalDefinition;
+  cakeAvailable: boolean;
+  progressSeconds: number;
+  totalRequiredSeconds: number; // Default 300s
+}
+
+interface EggIncubator {
+  id: string;
+  containedEgg: {
+    eggType: "Common" | "Scorching" | "Damp" | "Frozen";
+    targetPalId: string;
+    idealTemp: number;
+  } | null;
+  currentProgress: number; // 0.0 to 100.0
+  baseHatchTimeSeconds: number;
+}
+
+class IncubationEngine {
+  calculateHatchSpeedMultiplier(eggTemp: number, ambientTemp: number): number {
+    const diff = Math.abs(eggTemp - ambientTemp);
+    if (diff === 0) return 2.0;       // Optimal Speed Boost (+100%)
+    if (diff <= 5) return 1.0;        // Normal Hatch Speed
+    if (diff <= 15) return 0.5;       // Sub-optimal (-50%)
+    return 0.1;                       // Extreme Temperature Penalty (-90%)
+  }
+
+  tickIncubator(incubator: EggIncubator, ambientTemp: number, dt: number): void {
+    if (!incubator.containedEgg) return;
+
+    const speed = this.calculateHatchSpeedMultiplier(
+      incubator.containedEgg.idealTemp,
+      ambientTemp
+    );
+
+    const increment = (dt / incubator.baseHatchTimeSeconds) * 100.0 * speed;
+    incubator.currentProgress = Math.min(100.0, incubator.currentProgress + increment);
+
+    if (incubator.currentProgress >= 100.0) {
+      this.triggerHatchSequence(incubator);
+    }
+  }
+
+  triggerHatchSequence(incubator: EggIncubator): void {
+    // Logic for transferring instantiated Pal into Player Party or Storage Box
+  }
+}
+
+
+5. Base Automation, Ranch & Transporting Workflow
+Base structures operate on automated work assignment algorithms. Assigned Pals scan for tasks within their base perimeter, claim jobs based on suitability priorities, and transport generated items to designated storage containers.
+
+       +-------------------------------------------------------+
+       |                  BASE TASK GENERATOR                  |
+       |  [Craft Item]  [Mining Node]  [Ranch]  [Dropped Item] |
+       +-------------------------------------------------------+
+                                   |
+                                   v
+       +-------------------------------------------------------+
+       |               PRIORITY EVALUATION ENGINE              |
+       |  1. Handiwork  2. Mining  3. Farming  4. Transport    |
+       +-------------------------------------------------------+
+                                   |
+                                   v
+       +-------------------------------------------------------+
+       |               PAL WORKER ASSIGNMENT                   |
+       |  Cattiva -> Mining / Handiwork / Transporting         |
+       |  Lamball -> Handiwork / Ranch Wool                    |
+       |  Chikipi -> Ranch Egg / Gathering                     |
+       +-------------------------------------------------------+
+                                   |
+                                   v
+       +-------------------------------------------------------+
+       |               ANTI-STUCK & VALIDATION LAYER           |
+       |  - Clamps worker to Base Radius (e.g., r = 35m)       |
+       |  - Validates navmesh paths to eliminate camping bugs   |
+       +-------------------------------------------------------+
+Worker Priority Matrix
+Pal Species
+Primary Suitability
+Secondary Suitability
+Default Job Allocation Queue
+#001 Lamball
+ Handiwork (Lv 1)
+Transport (Lv 1), Farming (Lv 1)
+1. Structure Construction $\rightarrow$ 2. Ranching (Wool) $\rightarrow$ 3. Item Hauling
+#002 Cattiva
+ Handiwork (Lv 1)
+Mining (Lv 1), Transport (Lv 1)
+1. Ore/Stone Mining $\rightarrow$ 2. Workbench Crafting $\rightarrow$ 3. Item Hauling
+#003 Chikipi
+ Farming (Lv 1)
+Gathering (Lv 1)
+1. Ranching (Eggs) $\rightarrow$ 2. Field Crop Harvesting $\rightarrow$ 3. Idle Wandering
+
+Base Automation & Anti-Stuck Controller
+interface Task {
+  id: string;
+  type: "HANDIWORK" | "MINING" | "FARMING" | "TRANSPORT";
+  location: Vector3;
+  targetItemId?: string;
+  workRequired: number;
+  workCompleted: number;
+}
+
+class BaseAutomationManager {
+  public baseCenter: Vector3 = { x: 0, y: 0, z: 0 };
+  public baseRadius: number = 35.0; // Standard base perimeter limit
+  public taskQueue: Task[] = [];
+
+  assignTaskToPal(pal: PalDefinition, palPos: Vector3): Task | null {
+    // 1. Filter tasks within active base radius boundary
+    const validTasks = this.taskQueue.filter(task => {
+      const dist = Math.hypot(task.location.x - this.baseCenter.x, task.location.z - this.baseCenter.z);
+      return dist <= this.baseRadius;
+    });
+
+    // 2. Sort by Pal Work Suitability Match
+    validTasks.sort((a, b) => {
+      const weightA = this.getSuitabilityScore(pal, a.type);
+      const weightB = this.getSuitabilityScore(pal, b.type);
+      return weightB - weightA;
+    });
+
+    if (validTasks.length > 0 && this.getSuitabilityScore(pal, validTasks[0].type) > 0) {
+      return validTasks[0];
+    }
+    
+    return null; // Fallback to base idle/wandering
+  }
+
+  private getSuitabilityScore(pal: PalDefinition, taskType: Task["type"]): number {
+    switch(taskType) {
+      case "HANDIWORK": return pal.workSuitability.handiwork || 0;
+      case "MINING": return pal.workSuitability.mining || 0;
+      case "FARMING": return pal.workSuitability.farming || 0;
+      case "TRANSPORT": return pal.workSuitability.transporting || 0;
+      default: return 0;
+    }
+  }
+
+  enforceAntiStuckRules(palPos: Vector3, palVelocity: Vector3, idleTimeSeconds: number): Vector3 {
+    const distFromCenter = Math.hypot(palPos.x - this.baseCenter.x, palPos.z - this.baseCenter.z);
+    
+    // Rule A: Hard clamp to base perimeter radius
+    if (distFromCenter > this.baseRadius) {
+      const angle = Math.atan2(palPos.z - this.baseCenter.z, palPos.x - this.baseCenter.x);
+      palPos.x = this.baseCenter.x + Math.cos(angle) * (this.baseRadius - 1.0);
+      palPos.z = this.baseCenter.z + Math.sin(angle) * (this.baseRadius - 1.0);
+    }
+
+    // Rule B: Un-stick worker if trapped/idle at invalid node for > 10 seconds
+    if (idleTimeSeconds > 10.0) {
+      palPos.x = this.baseCenter.x + (Math.random() - 0.5) * 4.0;
+      palPos.z = this.baseCenter.z + (Math.random() - 0.5) * 4.0;
+    }
+
+    return palPos;
+  }
+}
+
+
+6. Ready-to-Paste Google AI Studio Prompt (Part 02 Upgrade)
+You are an expert game developer creating a complete, single-file HTML5/TypeScript engine prototype for the "Palworld AI Studio Master Plan Series — Part 02".
+
+Building upon Part 01 (Lamball #001, Cattiva #002, physics engine, clamped dt <= 0.05s, aiming rules, and the multi-biome map), implement the following systems in clean, optimized, production-ready code:
+
+1. PAL REGISTRY & VISUAL INGESTION TEMPLATE (#003 CHIPIKI):
+- Implement a 6-layer extensible JSON schema for Pals: Header/Identity, Stats, Work Suitability, Partner Skill, Active Skills, and Item Drops.
+- Register Pal #003 Chikipi: Neutral Element, Common, HP:60, Atk:70, Def:60, Speed:550, Food:1, Farming:1, Gathering:1, Partner Skill: "Egg Layer" (produces eggs in Ranch), Active Skill: "Chicken Rush" (Power 30, Cooldown 1s), Drops: Egg, Chikipi Poultry.
+- Include a robust visual ingestion function `ingestPalFromData(jsonPayload)` that allows adding new Pals dynamically via parsed data blocks without breaking existing code.
+
+2. MULTI-TERRAIN MOUNT SYSTEM:
+- Add a Mount State Machine: DISMOUNTED -> MOUNTING -> GROUND / SWIMMING / FLYING.
+- Support Ground Mounts (speed boost + 0.8m auto step-up), Water Mounts (zero-drowning stamina drain on water y = waterLevel), and Flying Mounts (3D pitch/altitude adjustment, controlled descent, air gliding physics).
+- Fully integrate movement with Part 01E physics: strict delta-time clamping (dt <= 0.05s), raycast targeting, getGroundY(x, z) terrain sampling, and circle-pushout collision boundaries.
+
+3. BREEDING PEN & EGG INCUBATOR PIPELINE:
+- Implement a Breeding Pen logic block taking Parent A + Parent B + Cake item.
+- Compute child power via: childPower = Math.floor((powerA + powerB + 1) / 2). Match Lamball (3050) + Cattiva (2760) = 2905 to instantiate appropriate Eggs.
+- Implement Egg Incubator status: Temperature modifier calculation (Too Hot, Too Cold, Optimal), 0% to 100% progress tracking, and complete hatching completion sequence transferring the outcome into Party/Palbox Storage.
+
+4. BASE AUTOMATION & TRANSPORT WORKFLOW:
+- Implement a Priority Task Queue within a defined Base Radius (e.g., 35m).
+- Automatically match tasks to workers based on Suitability Levels: Handiwork (building/crafting), Mining (stone/ore nodes), Farming (Ranch wool/eggs), Gathering (crops), and Transporting (picking up dropped items/eggs/wool and moving them to chests).
+- Implement Anti-Stuck Rule logic: enforce base radius bounds and teleport workers stuck >10s back to base center to prevent raid-camping or pathing lockups.
+
+Ensure all HTML/JS controls, UI overlays (Mount Hud, Breeding Status, Incubator Progress, Base Worker List), and interactive canvasses render smoothly in a single self-contained output.
+Palworld AI Studio Master Plan Series — Part 01E: Core Physics Principles, Proper Hitting & Camera Alignment
+This document outlines the strict core physics principles, deterministic horizontal plane math, rigid circle-to-circle collision resolving, camera synchronization, and cone-based hitting mechanics required to build a rock-solid action baseline. The rules below omit UI elements and high-overhead raycasts to allow lightweight AI models (such as Gemini Flash) to generate working code without logic breaks or clipping bugs.
+1. Core Physics & Aiming Principles
+1. Camera-to-Player Yaw Lock on Action
+A common failure mode in third-person action games is visual misalignment: the camera faces one direction, but the character attacks sideways or backward because character rotation was not synchronized prior to swing execution.
+
+       [ Camera ] (yaw, pitch)
+           |
+           | forwardXZ = (sin(yaw), cos(yaw))
+           v
+   +---------------+
+
+   | Player Entity |  ==> Rotates player.yaw to match Camera.yaw
+|---|
+           |
+           v
+     [ Front Cone ] (hit check succeeds inside this sector)
+
+To guarantee precise hits, the character body yaw MUST instantly update to match the camera's horizontal forward vector on key press or action trigger:
+
+player.yaw = camera.yawforwardXZ = Vector3(sin(camera.yaw), 0, cos(camera.yaw))This ensures all melee animations, front-cone hit checks, and knockback forces propagate directly along the player's line of sight.
+2. Ground Contact & Gravity Law
+Characters and objects must abide by strict vertical terrain bounds. Floating and terrain-clipping occur when vertical integration operates independently of heightmap queries.
+
+vy = vy + (GRAVITY * dt)pos.y = pos.y + (vy * dt)groundY = getGroundY(pos.x, pos.z)If pos.y <= groundY, the entity has made contact with the terrain:
+
+pos.y = groundYvy = 0onGround = trueVertical velocity is completely reset upon ground contact, preventing accumulated downward momentum while standing on sloping or flat terrain.
+3. Solid Overlap & Slide Law
+To prevent entities from phasing through trees, mining nodes, pals, or walls, horizontal collisions use circle-to-circle position resolution rather than pure mesh raycasts.
+
+Entity A (Player)           Entity B (Tree/Rock)
+  (x1, z1, r1)                 (x2, z2, r2)
+     O----------------------------O
+      \                          /
+       \<------ distance ------>/
+        [overlap = (r1+r2) - dist]
+                     |
+                     v
+   Push Entity A outward along normal vector (dx/dist, dz/dist)
+
+When two circular bounds overlap (distance < r1 + r2), the physics engine calculates the normal vector between centers, shifts the movable entity outward by the exact overlap distance, and removes velocity vectors directed into the obstacle.
+4. Simple, Forgiving Hitbox Law
+Narrow single-pixel raycasts frequently miss moving targets or static resource nodes during fast gameplay. We define hits using a 2D horizontal broad-phase cone combined with a vertical range filter.
+
+A target is valid if all three conditions evaluate to true:
+
+Horizontal Distance Check: distance3D(player.pos, target.pos) <= REACH (default 3.8m)
+Front Cone Angle Check: dotProduct(player.forwardXZ, target.directionXZ) >= FRONT_DOT_MIN (default 0.25, representing a ~150-degree front arc)
+Height Offset Check: abs(player.y - target.y) <= MAX_HEIGHT_DELTA (default 2.0m)
+
+Any target within this volume takes damage immediately upon hit frame registration.
+
+
+2. Step-by-Step Physics Rules for Implementation
+Rule 1: Clamp Frame Delta (dt)
+Uncapped frame deltas break physics integration during lag spikes, causing entities to tunnel through solid geometry.
+
+Math & Logic:
+dt = Math.min(rawDt, 0.05)
+
+Verification Check:
+Set target frame rate to 5 FPS. Ensure the player entity does not fall through terrain or pass through trees during frame drops.
+Rule 2: Camera Orbit & Yaw Synchronization
+The camera orbits the player character at a fixed distance and height while reading mouse input for pitch and yaw.
+
+Math & Logic:
+camera.x = player.x - Math.sin(camera.yaw) * CAMERA_DIST
+
+camera.y = player.y + CAMERA_HEIGHTcamera.z = player.z - Math.cos(camera.yaw) * CAMERA_DISTUpon triggering an action (Swing / Attack / Harvest):
+player.yaw = camera.yaw
+
+Verification Check:
+Rotate the camera 180 degrees away from the player's front profile and press attack. The player mesh must immediately snap to match the camera heading before executing the strike.
+Rule 3: Ground Clamp & Slope Handling
+Terrain interaction determines grounded status and sliding mechanics on steep inclines.
+
+Math & Logic:
+groundY = getGroundY(player.x, player.z)
+
+groundNormal = getGroundNormal(player.x, player.z)If groundNormal.y < 0.7 (~45 degrees):
+onGround = false
+
+slideForce = Vector2(groundNormal.x, groundNormal.z) * SLIDE_SPEEDplayer.x += slideForce.x * dtplayer.z += slideForce.y * dtElse if player.y <= groundY:
+player.y = groundY
+
+player.vy = 0onGround = trueVerification Check:
+Walk onto a 60-degree mountain slope. The character must slide down smoothly instead of walking upward or standing suspended in mid-air.
+Rule 4: Circle/Capsule Push-Out Collision Resolution
+Prevents structural intersection between movable actors and static obstacles.
+
+Math & Logic:
+dx = player.x - obstacle.x
+
+dz = player.z - obstacle.zdist = Math.sqrt(dx * dx + dz * dz)minDist = player.radius + obstacle.radiusIf dist < minDist and dist > 0:
+overlap = minDist - dist
+
+nx = dx / distnz = dz / distplayer.x += nx * overlapplayer.z += nz * overlapVerification Check:
+Walk directly into a tree trunk or large rock node. The player character must glide around the outer perimeter of the radius without clipping inside or jittering.
+Rule 5: Front-Cone Hit Check, Damage, and Item Drops
+Executes weapon hits, applies knockback, and handles resource collection cleanly without requiring complex physics meshes.
+
+Math & Logic:
+toTargetX = target.x - player.x
+
+toTargetZ = target.z - player.zdist = Math.sqrt(toTargetX * toTargetX + toTargetZ * toTargetZ)dirX = toTargetX / distdirZ = toTargetZ / distfwdX = Math.sin(player.yaw)fwdZ = Math.cos(player.yaw)dot = dirX * fwdX + dirZ * fwdZIf dist <= REACH and dot >= FRONT_DOT_MIN and Math.abs(player.y - target.y) <= 2.0:
+target.hp -= WEAPON_DAMAGE
+
+target.vx += dirX * KNOCKBACK_SPEEDtarget.vz += dirZ * KNOCKBACK_SPEEDIf target.hp <= 0:
+spawnLoot(target.dropItemType, target.x, target.y, target.z)
+
+destroy(target)Verification Check:
+Stand 2.0 meters from a resource node or enemy Pal. Swing the weapon while facing it to confirm hit detection, velocity transfer, item spawning, and entity destruction.
+
+
+3. Compact Reference Table of Physics Constants & Hit Zones
+Variable Name
+Default Value
+Functional Role
+Failure Mode if Incorrect
+MAX_DT
+0.05 (s)
+Maximum frame delta clamp for stability
+Tunneling through terrain/walls during lag
+GRAVITY
+-24.0 (m/s²)
+Downward acceleration rate
+Floatiness if too low; erratic bounce if high
+JUMP_VEL
+9.5 (m/s)
+Initial upward jump speed
+Inability to clear standard terrain steps
+REACH
+3.8 (m)
+Maximum forward hitting reach
+Hits miss standing targets; weapon feels stubby
+FRONT_DOT_MIN
+0.25 (~150°)
+Min dot product for front cone hits
+Strict precision required if >0.8; misses wide swings
+PLAYER_RADIUS
+0.45 (m)
+Horizontal collision circle radius
+Clipping into rocks (<0.2) or hovering away (>0.8)
+KNOCKBACK_SPEED
+6.0 (m/s)
+Impulse applied to target on hit
+Targets remain static or fly off map
+KNOCKBACK_DAMPING
+10.0 (m/s²)
+Friction decay rate for knockback
+Targets slide indefinitely across terrain
+CAMERA_DIST
+4.5 (m)
+Third-person camera distance behind player
+Blind spots or clipping through player model
+CAMERA_HEIGHT
+1.8 (m)
+Vertical offset for camera focus
+Ground clipping or loss of horizon view
+
+
+
+4. Copy-Paste Prompt for Gemini Flash / Low Model
+You are writing a lightweight, deterministic 3D physics and action handling system in standard JavaScript. Implement strict camera alignment, terrain clamping, circular obstacle push-out, and front-cone hit detection using the precise formulas below.
+
+Do not use high-overhead raycasts, complex mesh colliders, or external physics libraries. Keep the code simple, explicit, and self-contained.
+
+PHYSICS CONSTANTS:
+const MAX_DT = 0.05;
+const GRAVITY = -24.0;
+const JUMP_VEL = 9.5;
+const REACH = 3.8;
+const FRONT_DOT_MIN = 0.25;
+const PLAYER_RADIUS = 0.45;
+const KNOCKBACK_SPEED = 6.0;
+const KNOCKBACK_DAMPING = 10.0;
+
+REQUIRED IMPLEMENTATION STEPS:
+
+1. FRAME DELTA CLAMP:
+   let dt = Math.min(rawDt, MAX_DT);
+
+2. CAMERA & PLAYER YAW SYNC:
+   - Compute Camera Position:
+     camera.x = player.x - Math.sin(camera.yaw) * 4.5;
+     camera.y = player.y + 1.8;
+     camera.z = player.z - Math.cos(camera.yaw) * 4.5;
+   - On Attack/Swing Input Trigger:
+     player.yaw = camera.yaw;
+
+3. VERTICAL GRAVITY & TERRAIN CLAMP:
+   player.vy += GRAVITY * dt;
+   player.y += player.vy * dt;
+   let groundY = getGroundY(player.x, player.z);
+   if (player.y <= groundY) {
+     player.y = groundY;
+     player.vy = 0;
+     player.onGround = true;
+   }
+
+4. CIRCLE-TO-CIRCLE COLLISION RESOLUTION (Obstacles & Pals):
+   For each solid entity in scene:
+     let dx = player.x - entity.x;
+     let dz = player.z - entity.z;
+     let dist = Math.sqrt(dx * dx + dz * dz);
+     let minDist = PLAYER_RADIUS + entity.radius;
+     if (dist < minDist && dist > 0) {
+       let overlap = minDist - dist;
+       player.x += (dx / dist) * overlap;
+       player.z += (dz / dist) * overlap;
+     }
+
+5. FRONT-CONE MELEE/HARVEST HIT DETECTION:
+   On hit frame execution, filter scene targets:
+     let fwdX = Math.sin(player.yaw);
+     let fwdZ = Math.cos(player.yaw);
+     
+     For each target in targetsList:
+       let dx = target.x - player.x;
+       let dz = target.z - player.z;
+       let dist = Math.sqrt(dx * dx + dz * dz);
+       if (dist <= REACH && Math.abs(player.y - target.y) <= 2.0) {
+         let dirX = dx / dist;
+         let dirZ = dz / dist;
+         let dot = dirX * fwdX + dirZ * fwdZ;
+         if (dot >= FRONT_DOT_MIN) {
+           target.hp -= WEAPON_DAMAGE;
+           target.vx += dirX * KNOCKBACK_SPEED;
+           target.vz += dirZ * KNOCKBACK_SPEED;
+           if (target.hp <= 0) {
+             spawnLoot(target.dropType, target.x, target.y, target.z);
+             removeEntity(target);
+           }
+         }
+       }
+
+6. KNOCKBACK DAMPING (In Target Update Loop):
+   target.x += target.vx * dt;
+   target.z += target.vz * dt;
+   target.vx = moveTowards(target.vx, 0, KNOCKBACK_DAMPING * dt);
+   target.vz = moveTowards(target.vz, 0, KNOCKBACK_DAMPING * dt);
+
+Output clean, well-commented functions for updatePhysics(dt), handleAttack(), and resolveCollisions(). Ensure all calculations stick strictly to these 2D horizontal plane formulas.
+
+
+
+

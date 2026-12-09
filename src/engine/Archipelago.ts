@@ -1,0 +1,2093 @@
+import * as THREE from 'three';
+import {
+  EGG_SPECS,
+  EggKind,
+  ISLANDS,
+  IslandConfig,
+  IslandId,
+  PalSpeciesId,
+  SHRINE_CONFIGS,
+  STRANGER_CAMPS,
+  getCoreIslandCoords,
+} from '../types/aether';
+import {
+  getBarkBumpTexture,
+  getBarkTexture,
+  getGrassBladeTexture,
+  getRockAlbedoTexture,
+  getRockBumpTexture,
+  getStoneRuinTexture,
+  getTerrainBumpTexture,
+  getTerrainDetailTexture,
+} from './Textures';
+import { CylinderCollider } from './PhysicsWorld';
+import { PalVisualRig, animatePalRig, createPalVisualRig } from './PalFactory';
+import {
+  FROST_LAKE_X,
+  FROST_LAKE_Z,
+  VOLCANO_X,
+  VOLCANO_Z,
+  WORLD_MAP_BOUNDS,
+  fbm2D,
+  getBiomeWeights,
+  getIslandAtWorldPos,
+  getTrailMask,
+  isMagmaVein,
+  isSakuraZone,
+  sampleContinentGroundHeight,
+} from './worldTerrain';
+
+export interface UpdraftZone {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  topY: number;
+  liftForce: number;
+  isTornado?: boolean;
+  mesh: THREE.Object3D;
+}
+
+export interface HarvestNode {
+  id: string;
+  name: string;
+  kind: 'wood' | 'stone' | 'aetherShard' | 'berries' | 'apples' | 'mushrooms';
+  x: number;
+  y: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  cooldown: number;
+  shakeTimer: number;
+  mesh: THREE.Object3D;
+}
+
+export interface ShrineObject {
+  id: string;
+  name: string;
+  islandId: IslandId;
+  x: number;
+  y: number;
+  z: number;
+  discovered: boolean;
+  group: THREE.Group;
+  beamMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  crystalMesh: THREE.Mesh;
+}
+
+export interface StrangerJailObject {
+  campId: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  rewardSpeciesId: PalSpeciesId;
+  rewardLevel: number;
+  opened: boolean;
+  group: THREE.Group;
+  barsGroup: THREE.Group;
+  beaconMesh: THREE.Mesh;
+  captiveRig: PalVisualRig;
+}
+
+export interface WorldChestObject {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  opened: boolean;
+  lidMesh: THREE.Mesh;
+  beaconMesh: THREE.Mesh;
+}
+
+export interface WorldEggObject {
+  id: string;
+  kind: EggKind;
+  x: number;
+  y: number;
+  z: number;
+  collected: boolean;
+  group: THREE.Group;
+  eggMesh: THREE.Mesh;
+}
+
+interface SwimmingFishAgent {
+  cx: number;
+  cz: number;
+  radius: number;
+  speed: number;
+  phase: number;
+  depth: number;
+  color: THREE.Color;
+}
+
+function hash2D(x: number, z: number): number {
+  const n = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+export interface CaveRoofVolume {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  ceilingY: number;
+}
+
+export class Archipelago {
+  public readonly group = new THREE.Group();
+  public readonly updrafts: UpdraftZone[] = [];
+  public readonly harvestNodes: HarvestNode[] = [];
+  public readonly shrines: ShrineObject[] = [];
+  public readonly strangerJails: StrangerJailObject[] = [];
+  public readonly worldChests: WorldChestObject[] = [];
+  public readonly worldEggs: WorldEggObject[] = [];
+  public readonly staticColliders: CylinderCollider[] = [];
+  public readonly caveRoofVolumes: CaveRoofVolume[] = [];
+  private colliderGrid = new Map<string, CylinderCollider[]>();
+  private harvestColliderMap = new Map<string, CylinderCollider>();
+  private turbineRotors: THREE.Object3D[] = [];
+  private fishMesh: THREE.InstancedMesh | null = null;
+  private fishAgents: SwimmingFishAgent[] = [];
+  private fishDummy = new THREE.Object3D();
+  private oceanUniforms: {
+    uTime: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uHorizonColor: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+  };
+  private lavaUniforms: { uTime: { value: number } };
+  private grassUniforms: { uTime: { value: number } };
+  private worldTreeParticles: THREE.Points | null = null;
+  private updateTick = 0;
+  private terrainGridHeights: Float32Array | null = null;
+  private terrainSegX = 320;
+  private terrainSegZ = 280;
+
+  // Shared Shrine materials so 110 statues render with minimal WebGL state changes
+  private shrineCrystalLockedMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.75,
+    roughness: 0.2,
+    metalness: 0.4,
+  });
+  private shrineCrystalOpenMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+    metalness: 0.4,
+  });
+  private shrineBeamLockedMat = new THREE.MeshBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.18,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  private shrineBeamOpenMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  private shrineRingLockedMat = new THREE.MeshBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide,
+  });
+  private shrineRingOpenMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.7,
+    side: THREE.DoubleSide,
+  });
+
+  constructor(scene: THREE.Scene, sunDir: THREE.Vector3) {
+    this.oceanUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDir.clone() },
+      uHorizonColor: { value: new THREE.Color(0xaad8f5) },
+      uSunColor: { value: new THREE.Color(0xfff1da) },
+    };
+    this.lavaUniforms = {
+      uTime: { value: 0 },
+    };
+    this.grassUniforms = {
+      uTime: { value: 0 },
+    };
+
+    this.buildOcean();
+    this.buildAllIslands();
+    this.buildEmeraldRuinsLandmarks();
+    this.buildZephyrWindTurbines();
+    this.buildCinderpeakVolcanoDetails();
+    this.buildFrostcrownWorldTree();
+    this.buildNewCountryLandmarks();
+    this.buildCaves();
+    this.buildShrines();
+    this.buildStrangerJails();
+    this.buildWorldChests();
+    this.buildWildEggs();
+    this.buildSwimmingFish();
+    this.buildFoliageAndRocks();
+    this.buildHarvestNodes();
+    this.rebuildColliderGrid();
+
+    scene.add(this.group);
+  }
+
+  private rebuildColliderGrid() {
+    this.colliderGrid.clear();
+    const cell = 16;
+    for (const c of this.staticColliders) {
+      const r = c.radius + 0.5;
+      const minGx = Math.floor((c.x - r) / cell);
+      const maxGx = Math.floor((c.x + r) / cell);
+      const minGz = Math.floor((c.z - r) / cell);
+      const maxGz = Math.floor((c.z + r) / cell);
+      for (let gx = minGx; gx <= maxGx; gx++) {
+        for (let gz = minGz; gz <= maxGz; gz++) {
+          const key = `${gx},${gz}`;
+          let arr = this.colliderGrid.get(key);
+          if (!arr) {
+            arr = [];
+            this.colliderGrid.set(key, arr);
+          }
+          arr.push(c);
+        }
+      }
+    }
+  }
+
+  public getNearbyColliders(
+    x: number,
+    z: number,
+    radius: number,
+    out: CylinderCollider[] = []
+  ): CylinderCollider[] {
+    out.length = 0;
+    const cell = 16;
+    const minGx = Math.floor((x - radius) / cell);
+    const maxGx = Math.floor((x + radius) / cell);
+    const minGz = Math.floor((z - radius) / cell);
+    const maxGz = Math.floor((z + radius) / cell);
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const bucket = this.colliderGrid.get(`${gx},${gz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          out.push(bucket[i]);
+        }
+      }
+    }
+    return out;
+  }
+
+  public getIslandAt(x: number, z: number): IslandConfig {
+    return getIslandAtWorldPos(x, z);
+  }
+
+  public getGroundHeight(x: number, z: number): number {
+    if (!this.terrainGridHeights) {
+      return sampleContinentGroundHeight(x, z);
+    }
+    const width = WORLD_MAP_BOUNDS.spanX;
+    const depth = WORLD_MAP_BOUNDS.spanZ;
+    const halfW = width * 0.5;
+    const halfD = depth * 0.5;
+    const localX = x + halfW;
+    const localZ = z - WORLD_MAP_BOUNDS.centerZ + halfD;
+    if (localX < 0 || localX > width || localZ < 0 || localZ > depth) {
+      return sampleContinentGroundHeight(x, z);
+    }
+    const segX = this.terrainSegX;
+    const segZ = this.terrainSegZ;
+    const cols = segX + 1;
+    const fx = (localX / width) * segX;
+    const fz = (localZ / depth) * segZ;
+    const ix = Math.min(segX - 1, Math.max(0, Math.floor(fx)));
+    const iz = Math.min(segZ - 1, Math.max(0, Math.floor(fz)));
+    const u = fx - ix;
+    const v = fz - iz;
+    const h = this.terrainGridHeights;
+    const h00 = h[iz * cols + ix];
+    const h10 = h[iz * cols + ix + 1];
+    const h01 = h[(iz + 1) * cols + ix];
+    const h11 = h[(iz + 1) * cols + ix + 1];
+    // Match Three.js PlaneGeometry diagonal split: top-left (h00, h01, h10) vs bottom-right (h10, h01, h11)
+    if (u + v <= 1) {
+      return h00 + u * (h10 - h00) + v * (h01 - h00);
+    }
+    return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+  }
+
+  private buildOcean() {
+    const geo = new THREE.PlaneGeometry(5200, 5200, 96, 96);
+    geo.rotateX(-Math.PI / 2);
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.oceanUniforms,
+      transparent: true,
+      vertexShader: `
+        uniform float uTime;
+        varying vec3 vWorldPos;
+        varying float vWave;
+        void main() {
+          vec3 pos = position;
+          float w1 = sin(pos.x * 0.065 + pos.z * 0.032 + uTime * 1.45) * 0.18;
+          float w2 = cos(pos.z * 0.085 - pos.x * 0.041 + uTime * 1.15) * 0.15;
+          float w3 = sin((pos.x + pos.z) * 0.14 - uTime * 2.1) * 0.07;
+          float w = w1 + w2 + w3;
+          pos.y += w;
+          vWave = w;
+          vec4 wp = modelMatrix * vec4(pos, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunColor;
+        varying vec3 vWorldPos;
+        varying float vWave;
+
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+
+          // Multi-frequency analytical surface normal for realistic water glints
+          float px = vWorldPos.x;
+          float pz = vWorldPos.z;
+          float dx = cos(px * 0.36 + pz * 0.18 + uTime * 1.9) * 0.09 +
+                     cos(px * 0.85 - pz * 0.52 - uTime * 2.6) * 0.05;
+          float dz = sin(pz * 0.41 - px * 0.21 + uTime * 1.65) * 0.09 +
+                     sin(pz * 0.92 + px * 0.48 - uTime * 2.3) * 0.05;
+          vec3 waterNorm = normalize(vec3(-dx, 1.0, -dz));
+
+          float fresnel = pow(1.0 - max(dot(viewDir, waterNorm), 0.0), 4.0);
+
+          float dayWeight = clamp(dot(uHorizonColor, vec3(0.3, 0.59, 0.11)) * 1.35, 0.34, 1.0);
+          vec3 deepWater = vec3(0.03, 0.19, 0.34) * dayWeight;
+          vec3 coastalWater = vec3(0.07, 0.45, 0.54) * dayWeight;
+          vec3 skyReflect = mix(coastalWater, uHorizonColor * 0.98, 0.72);
+
+          float swellMix = clamp(0.45 + vWave * 0.9 + sin(px * 0.18 - pz * 0.22 + uTime) * 0.12, 0.0, 1.0);
+          vec3 baseCol = mix(deepWater, coastalWater, swellMix);
+          vec3 col = mix(baseCol, skyReflect, clamp(fresnel * 0.72 + 0.08, 0.0, 0.88));
+
+          vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
+          float specBroad = pow(max(dot(waterNorm, halfVec), 0.0), 48.0);
+          float specSharp = pow(max(dot(waterNorm, halfVec), 0.0), 220.0);
+          col += uSunColor * (specBroad * 0.25 + specSharp * 1.15);
+
+          float foamNoise = sin(px * 0.65 + uTime * 1.8) * cos(pz * 0.58 - uTime * 1.4);
+          float foamBand = smoothstep(0.28, 0.39, vWave + foamNoise * 0.08);
+          col = mix(col, uHorizonColor * 0.55 + vec3(0.45), foamBand * 0.28 * dayWeight);
+
+          float dist = length(cameraPosition.xz - vWorldPos.xz);
+          float fogFactor = 1.0 - exp(-pow(dist * 0.00072, 2.0));
+          col = mix(col, uHorizonColor, clamp(fogFactor, 0.0, 1.0));
+
+          gl_FragColor = vec4(col, 0.93);
+        }
+      `,
+    });
+
+    const ocean = new THREE.Mesh(geo, mat);
+    ocean.position.set(0, 0, WORLD_MAP_BOUNDS.centerZ);
+    this.group.add(ocean);
+  }
+
+  private buildAllIslands() {
+    const width = WORLD_MAP_BOUNDS.spanX;
+    const depth = WORLD_MAP_BOUNDS.spanZ;
+    const centerZ = WORLD_MAP_BOUNDS.centerZ;
+    const geo = new THREE.PlaneGeometry(width, depth, this.terrainSegX, this.terrainSegZ);
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    this.terrainGridHeights = new Float32Array(pos.count);
+
+    const colWetSand = new THREE.Color(0x9b8763);
+    const colSand = new THREE.Color(0xd5be93);
+    const colSakura = new THREE.Color(0xd99fb6);
+    const colGrass = new THREE.Color(0x4a7736);
+    const colLush = new THREE.Color(0x2a5425);
+    const colDryMeadow = new THREE.Color(0x6d7d39);
+    const colZephyr = new THREE.Color(0x41764c);
+    const colDirtPath = new THREE.Color(0x7c6042);
+    const colSlate = new THREE.Color(0x5b616a);
+    const colBasalt = new THREE.Color(0x26242f);
+    const colEmber = new THREE.Color(0x472d34);
+    const colMagma = new THREE.Color(0xe0401c);
+    const colSnow = new THREE.Color(0xedf2f7);
+    const colIce = new THREE.Color(0x88c2ea);
+    const colDesertGold = new THREE.Color(0xd1b689);
+    const colDesertDune = new THREE.Color(0xb69160);
+    const colJade = new THREE.Color(0x2f6a3e);
+    const colJadeDeep = new THREE.Color(0x1b4b29);
+    const colTwilight = new THREE.Color(0x5c4282);
+    const colTwilightMoss = new THREE.Color(0x3c2e60);
+
+    const tmpCol = new THREE.Color();
+    const biomeCol = new THREE.Color();
+    const terrainTex = getTerrainDetailTexture();
+    terrainTex.repeat.set(110, 100);
+    const terrainBump = getTerrainBumpTexture();
+    terrainBump.repeat.set(110, 100);
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i);
+      const wz = pos.getZ(i) + centerZ;
+      const wy = sampleContinentGroundHeight(wx, wz);
+      pos.setY(i, wy);
+      this.terrainGridHeights![i] = wy;
+
+      const hx = sampleContinentGroundHeight(wx + 3.0, wz);
+      const hz = sampleContinentGroundHeight(wx, wz + 3.0);
+      const slope = Math.hypot(hx - wy, hz - wy) / 3.0;
+      const sakura = isSakuraZone(wx, wz);
+
+      if (wy < 1.45) {
+        const wetT = THREE.MathUtils.clamp((wy + 0.5) / 1.95, 0, 1);
+        tmpCol.copy(sakura > 0.25 ? colSakura : colWetSand).lerp(sakura > 0.25 ? colSakura : colSand, wetT);
+      } else {
+        const w = getBiomeWeights(wx, wz);
+        const n = fbm2D(wx * 0.04, wz * 0.04);
+        const n2 = fbm2D(wx * 0.11 + 17.3, wz * 0.11 - 9.1);
+
+        const cEmerald = colGrass.clone().lerp(colLush, n).lerp(colDryMeadow, Math.max(0, n2 - 0.52) * 1.1);
+        const cZephyr = colZephyr.clone().lerp(colSlate, wy > 14 ? 0.58 : 0.18);
+        const cCinder = colEmber.clone().lerp(colBasalt, THREE.MathUtils.clamp(wy / 24, 0.25, 1));
+        const cFrost = wy < 4.5 ? colIce.clone() : colSnow.clone();
+        const cDesert = colDesertGold.clone().lerp(colDesertDune, n);
+        const cJade = colJade.clone().lerp(colJadeDeep, n);
+        const cTwilight = colTwilight.clone().lerp(colTwilightMoss, n);
+
+        biomeCol.setRGB(
+          cEmerald.r * w.emerald +
+            cZephyr.r * w.zephyr +
+            cCinder.r * w.cinder +
+            cFrost.r * w.frost +
+            cDesert.r * w.desert +
+            cJade.r * w.jade +
+            cTwilight.r * w.twilight,
+          cEmerald.g * w.emerald +
+            cZephyr.g * w.zephyr +
+            cCinder.g * w.cinder +
+            cFrost.g * w.frost +
+            cDesert.g * w.desert +
+            cJade.g * w.jade +
+            cTwilight.g * w.twilight,
+          cEmerald.b * w.emerald +
+            cZephyr.b * w.zephyr +
+            cCinder.b * w.cinder +
+            cFrost.b * w.frost +
+            cDesert.b * w.desert +
+            cJade.b * w.jade +
+            cTwilight.b * w.twilight
+        );
+        tmpCol.copy(biomeCol);
+
+        if (sakura > 0.22) {
+          tmpCol.lerp(colSakura, THREE.MathUtils.clamp(sakura * 1.1, 0, 0.85));
+        }
+
+        if (Math.hypot(wx - FROST_LAKE_X, wz - FROST_LAKE_Z) < 28) {
+          tmpCol.copy(colIce);
+        }
+
+        if (w.cinder > 0.3 && isMagmaVein(wx, wz)) {
+          tmpCol.copy(colMagma);
+        } else if (slope > 0.42) {
+          tmpCol.lerp(colSlate, THREE.MathUtils.clamp((slope - 0.38) * 1.35, 0, 0.84));
+        }
+
+        if (wy > 1.8 && w.emerald + w.zephyr + w.jade > 0.4) {
+          const pathMask = getTrailMask(wx, wz);
+          if (pathMask > 0.12) {
+            tmpCol.lerp(colDirtPath, pathMask * 0.78);
+          }
+        }
+      }
+
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: terrainTex,
+      bumpMap: terrainBump,
+      bumpScale: 0.42,
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(0, 0, centerZ);
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+  }
+
+  private buildEmeraldRuinsLandmarks() {
+    const stoneTex = getStoneRuinTexture();
+    stoneTex.repeat.set(6, 6);
+    const plazaMat = new THREE.MeshStandardMaterial({
+      map: stoneTex,
+      roughness: 0.9,
+      metalness: 0.05,
+    });
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: 0x8b959e,
+      roughness: 0.88,
+    });
+
+    const floor = new THREE.Mesh(new THREE.CylinderGeometry(18, 19, 0.7, 36), plazaMat);
+    floor.position.set(0, 4.4, 0);
+    floor.receiveShadow = true;
+    this.group.add(floor);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(14.5, 0.45, 8, 36), pillarMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, 4.78, 0);
+    ring.receiveShadow = true;
+    this.group.add(ring);
+
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const px = Math.cos(ang) * 16.2;
+      const pz = Math.sin(ang) * 16.2;
+      const h = 3.2 + (i % 3) * 2.1;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.82, h, 10), pillarMat);
+      col.position.set(px, 4.6 + h * 0.5, pz);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      this.group.add(col);
+      this.staticColliders.push({
+        id: `ruin_col_${i}`,
+        x: px,
+        y: 4.5,
+        z: pz,
+        radius: 0.9,
+        height: h + 0.8,
+      });
+
+      if (i % 2 === 0) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.78, 0.55, 10), pillarMat);
+        cap.position.set(px, 4.6 + h + 0.25, pz);
+        this.group.add(cap);
+      }
+    }
+  }
+
+  private buildZephyrWindTurbines() {
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42, metalness: 0.15 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.1 });
+    const hubMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3, metalness: 0.4 });
+
+    const zep = getCoreIslandCoords('zephyr_coast', -230, -160);
+    const coords: [number, number][] = [
+      [zep.x - 15, zep.z - 22],
+      [zep.x - 40, zep.z + 15],
+      [zep.x + 15, zep.z + 28],
+      [zep.x + 28, zep.z - 34],
+    ];
+
+    coords.forEach(([tx, tz], idx) => {
+      const gy = this.getGroundHeight(tx, tz);
+      if (gy < 1.5) return;
+      const turbine = new THREE.Group();
+      turbine.position.set(tx, gy, tz);
+
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.95, 22, 12), towerMat);
+      mast.position.y = 11;
+      mast.castShadow = true;
+      turbine.add(mast);
+
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 21.5, 0.9);
+      rotor.rotation.z = idx * 0.8;
+
+      const hub = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), hubMat);
+      rotor.add(hub);
+
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(0, 0);
+      bladeShape.lineTo(0.45, 2);
+      bladeShape.lineTo(0.18, 9.2);
+      bladeShape.lineTo(-0.18, 9.2);
+      bladeShape.lineTo(-0.32, 1.8);
+      bladeShape.closePath();
+      const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.14, bevelEnabled: false });
+
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(bladeGeo, bladeMat);
+        blade.rotation.z = (b / 3) * Math.PI * 2;
+        blade.castShadow = true;
+        rotor.add(blade);
+      }
+
+      turbine.add(rotor);
+      turbine.rotation.y = Math.PI * 0.38;
+      this.turbineRotors.push(rotor);
+      this.group.add(turbine);
+      this.staticColliders.push({
+        id: `turbine_${idx}`,
+        x: tx,
+        y: gy,
+        z: tz,
+        radius: 1.05,
+        height: 22,
+      });
+    });
+  }
+
+  private buildCinderpeakVolcanoDetails() {
+    const vx = VOLCANO_X;
+    const vz = VOLCANO_Z;
+    const topY = Math.max(24, this.getGroundHeight(vx, vz));
+    const lavaCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(vx, topY, vz),
+      new THREE.Vector3(vx + 22, topY * 0.72, vz + 12),
+      new THREE.Vector3(vx + 56, topY * 0.36, vz + 26),
+      new THREE.Vector3(vx + 96, 3.2, vz + 42),
+    ]);
+    const lavaGeo = new THREE.TubeGeometry(lavaCurve, 28, 3.2, 8, false);
+    const lavaMat = new THREE.ShaderMaterial({
+      uniforms: this.lavaUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float flow = sin(vUv.x * 28.0 - uTime * 3.2) * cos(vUv.y * 12.0 + uTime * 1.4);
+          vec3 crust = vec3(0.55, 0.11, 0.04);
+          vec3 magma = vec3(1.0, 0.45, 0.05);
+          vec3 bright = vec3(1.0, 0.92, 0.4);
+          vec3 col = mix(crust, magma, smoothstep(-0.3, 0.3, flow));
+          col = mix(col, bright, smoothstep(0.45, 0.85, flow));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const lavaMesh = new THREE.Mesh(lavaGeo, lavaMat);
+    this.group.add(lavaMesh);
+
+    const obsMat = new THREE.MeshStandardMaterial({
+      color: 0x1e1b2e,
+      roughness: 0.35,
+      metalness: 0.45,
+    });
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const rad = 32 + (i % 3) * 16;
+      const sx = vx + Math.cos(ang) * rad;
+      const sz = vz + Math.sin(ang) * rad;
+      const sy = this.getGroundHeight(sx, sz);
+      if (sy < 2) continue;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(2.4, 9 + (i % 4) * 3, 6), obsMat);
+      spire.position.set(sx, sy + 3.5, sz);
+      spire.rotation.z = Math.sin(i) * 0.18;
+      spire.castShadow = true;
+      this.group.add(spire);
+      this.staticColliders.push({
+        id: `obsidian_${i}`,
+        x: sx,
+        y: sy,
+        z: sz,
+        radius: 2.0,
+        height: 11,
+      });
+    }
+  }
+
+  private buildFrostcrownWorldTree() {
+    const fr = getCoreIslandCoords('frostcrown', -90, -680);
+    const tx = fr.x;
+    const tz = fr.z - 165;
+    const gy = Math.max(8, this.getGroundHeight(tx, tz));
+
+    const treeGroup = new THREE.Group();
+    treeGroup.position.set(tx, gy, tz);
+
+    const trunkPts = [
+      new THREE.Vector2(18, 0),
+      new THREE.Vector2(10, 14),
+      new THREE.Vector2(7.5, 36),
+      new THREE.Vector2(9.5, 58),
+      new THREE.Vector2(15, 76),
+      new THREE.Vector2(2, 86),
+    ];
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: 0x5d4638,
+      roughness: 0.92,
+    });
+    const trunk = new THREE.Mesh(new THREE.LatheGeometry(trunkPts, 16), trunkMat);
+    trunk.castShadow = true;
+    treeGroup.add(trunk);
+    this.staticColliders.push({
+      id: 'world_tree_trunk',
+      x: tx,
+      y: gy,
+      z: tz,
+      radius: 14.5,
+      height: 86,
+    });
+
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0x6ee7b7,
+      emissive: 0x10b981,
+      emissiveIntensity: 0.38,
+      roughness: 0.72,
+    });
+    const clusters: [number, number, number, number][] = [
+      [0, 88, 0, 42],
+      [-28, 78, 12, 28],
+      [26, 80, -10, 30],
+      [8, 96, 22, 26],
+      [-14, 94, -22, 26],
+    ];
+    clusters.forEach(([cx, cy, cz, cr]) => {
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(cr, 18, 14), canopyMat);
+      dome.scale.set(1.2, 0.56, 1.2);
+      dome.position.set(cx, cy, cz);
+      treeGroup.add(dome);
+    });
+
+    const moteCount = 100;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 18 + Math.random() * 44;
+      motePos[i * 3] = Math.cos(a) * r;
+      motePos[i * 3 + 1] = 20 + Math.random() * 78;
+      motePos[i * 3 + 2] = Math.sin(a) * r;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xa7f3d0,
+      size: 1.6,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.worldTreeParticles = new THREE.Points(moteGeo, moteMat);
+    treeGroup.add(this.worldTreeParticles);
+
+    const daisMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 0.45,
+      roughness: 0.4,
+    });
+    const dais = new THREE.Mesh(new THREE.TorusGeometry(21, 1.1, 8, 28), daisMat);
+    dais.rotation.x = Math.PI / 2;
+    dais.position.y = 0.4;
+    treeGroup.add(dais);
+
+    this.group.add(treeGroup);
+  }
+
+  private buildNewCountryLandmarks() {
+    // 1. Sunspire Dunes: Golden Sandstone Pyramid
+    const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xd99b44, roughness: 0.9 });
+    const des = getCoreIslandCoords('sunspire_desert', 640, -620);
+    const pyX = des.x;
+    const pyZ = des.z;
+    const pyY = Math.max(2, this.getGroundHeight(pyX, pyZ));
+    const pyramid = new THREE.Mesh(new THREE.ConeGeometry(20, 18, 4), sandstoneMat);
+    pyramid.rotation.y = Math.PI / 4;
+    pyramid.position.set(pyX, pyY + 8, pyZ);
+    pyramid.castShadow = true;
+    pyramid.receiveShadow = true;
+    this.group.add(pyramid);
+    this.staticColliders.push({
+      id: 'sunspire_pyramid',
+      x: pyX,
+      y: pyY,
+      z: pyZ,
+      radius: 13.5,
+      height: 18,
+    });
+
+    // 2. Jade Bamboo Reach: Red Torii Gate
+    const toriiMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 });
+    const jade = getCoreIslandCoords('jade_bamboo', 560, 60);
+    const toriiX = jade.x;
+    const toriiZ = jade.z - 12;
+    const toriiY = Math.max(1.5, this.getGroundHeight(toriiX, toriiZ));
+    const torii = new THREE.Group();
+    torii.position.set(toriiX, toriiY, toriiZ);
+    [-2.4, 2.4].forEach((px) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 7.2, 10), toriiMat);
+      post.position.set(px, 3.6, 0);
+      post.castShadow = true;
+      torii.add(post);
+    });
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.55, 0.72), toriiMat);
+    topBeam.position.y = 7.1;
+    const subBeam = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.4, 0.52), toriiMat);
+    subBeam.position.y = 5.6;
+    torii.add(topBeam, subBeam);
+    this.group.add(torii);
+
+    // 3. Twilight Crystal Marsh: Towering Luminous Violet Crystal Spires
+    const twilightCrystalMat = new THREE.MeshStandardMaterial({
+      color: 0xc084fc,
+      emissive: 0x7e22ce,
+      emissiveIntensity: 0.75,
+      roughness: 0.22,
+      metalness: 0.2,
+    });
+    const twi = getCoreIslandCoords('twilight_marsh', -680, -240);
+    const crystalGeo = new THREE.OctahedronGeometry(1.9, 0);
+    for (let t = 0; t < 10; t++) {
+      const ang = (t / 10) * Math.PI * 2;
+      const rad = 26 + (t % 3) * 18;
+      const cx = twi.x + Math.cos(ang) * rad;
+      const cz = twi.z + Math.sin(ang) * rad;
+      const cy = this.getGroundHeight(cx, cz);
+      if (cy < 0.8) continue;
+      const crystal = new THREE.Mesh(crystalGeo, twilightCrystalMat);
+      crystal.scale.set(0.68, 2.7, 0.68);
+      crystal.position.set(cx, cy + 2.6, cz);
+      crystal.rotation.z = Math.sin(t) * 0.22;
+      this.group.add(crystal);
+      this.staticColliders.push({
+        id: `twilight_spire_${t}`,
+        x: cx,
+        y: cy,
+        z: cz,
+        radius: 1.35,
+        height: 6,
+      });
+    }
+  }
+
+  private buildCaves() {
+    const caveConfigs = [
+      { id: 'cave_emerald', name: 'Emerald Grotto', x: 44, z: 32, entranceYaw: -Math.PI * 0.5, rockHex: 0x64748b, crystalHex: 0x22d3ee },
+      { id: 'cave_zephyr', name: 'Zephyr Sea Cavern', x: -205, z: -125, entranceYaw: Math.PI * 0.5, rockHex: 0x475569, crystalHex: 0x38bdf8 },
+      { id: 'cave_cinder', name: 'Obsidian Cave', x: -610, z: 385, entranceYaw: -Math.PI * 0.5, rockHex: 0x27272a, crystalHex: 0xf97316 },
+    ];
+
+    const crystalGeo = new THREE.OctahedronGeometry(0.58, 0);
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.94 });
+
+    caveConfigs.forEach((cfg, cIdx) => {
+      const gy = Math.max(1.8, this.getGroundHeight(cfg.x, cfg.z));
+      const cave = new THREE.Group();
+      cave.position.set(cfg.x, gy, cfg.z);
+
+      const rockMat = new THREE.MeshStandardMaterial({ color: cfg.rockHex, roughness: 0.92 });
+      const glowMat = new THREE.MeshStandardMaterial({
+        color: cfg.crystalHex,
+        emissive: cfg.crystalHex,
+        emissiveIntensity: 0.85,
+        roughness: 0.25,
+      });
+
+      const floor = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.2, 0.7, 18), floorMat);
+      floor.position.y = -0.15;
+      floor.receiveShadow = true;
+      cave.add(floor);
+
+      const wallCount = 12;
+      const wallRadius = 8.4;
+      for (let i = 0; i < wallCount; i++) {
+        const ang = (i / wallCount) * Math.PI * 2;
+        let diff = ang - cfg.entranceYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) < 0.58) continue;
+
+        const bx = Math.sin(ang) * wallRadius;
+        const bz = Math.cos(ang) * wallRadius;
+        const pillarH = 5.4 + (i % 3) * 0.7;
+        const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(2.55, 1), rockMat);
+        boulder.scale.set(1.15, pillarH / 3.4, 1.15);
+        boulder.position.set(bx, pillarH * 0.42, bz);
+        boulder.castShadow = true;
+        boulder.receiveShadow = true;
+        cave.add(boulder);
+
+        this.staticColliders.push({
+          id: `${cfg.id}_wall_${i}`,
+          x: cfg.x + bx,
+          y: gy,
+          z: cfg.z + bz,
+          radius: 2.1,
+          height: 6.2,
+        });
+      }
+
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(9.4, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        rockMat
+      );
+      dome.scale.set(1.05, 0.58, 1.05);
+      dome.position.y = 2.6;
+      dome.castShadow = true;
+      dome.receiveShadow = true;
+      cave.add(dome);
+
+      const entX = Math.sin(cfg.entranceYaw) * (wallRadius + 0.6);
+      const entZ = Math.cos(cfg.entranceYaw) * (wallRadius + 0.6);
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(3.1, 0.9, 8, 16, Math.PI), rockMat);
+      arch.position.set(entX, 1.9, entZ);
+      arch.rotation.y = cfg.entranceYaw + Math.PI * 0.5;
+      arch.castShadow = true;
+      cave.add(arch);
+
+      for (let k = 0; k < 4; k++) {
+        const a = cfg.entranceYaw + Math.PI + (k - 1.5) * 0.65;
+        const cr = new THREE.Mesh(crystalGeo, glowMat);
+        cr.scale.set(0.75, 1.9, 0.75);
+        cr.position.set(Math.sin(a) * 5.6, 1.2, Math.cos(a) * 5.6);
+        cr.rotation.z = Math.sin(k) * 0.3;
+        cave.add(cr);
+      }
+
+      const caveLight = new THREE.PointLight(cfg.crystalHex, 2.0, 16);
+      caveLight.position.set(0, 3.6, 0);
+      cave.add(caveLight);
+
+      const innerOffsets: [number, number, 'aetherShard' | 'stone'][] = [
+        [Math.sin(cfg.entranceYaw + Math.PI) * 4.4, Math.cos(cfg.entranceYaw + Math.PI) * 4.4, 'aetherShard'],
+        [Math.sin(cfg.entranceYaw + 2.2) * 3.8, Math.cos(cfg.entranceYaw + 2.2) * 3.8, 'stone'],
+      ];
+      innerOffsets.forEach(([ox, oz, kind], nIdx) => {
+        const nodeGroup = new THREE.Group();
+        const nx = cfg.x + ox;
+        const nz = cfg.z + oz;
+        nodeGroup.position.set(nx, gy, nz);
+        if (kind === 'aetherShard') {
+          for (let c = 0; c < 3; c++) {
+            const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), glowMat);
+            shard.scale.set(0.65, 1.85, 0.65);
+            shard.position.set((c - 1) * 0.42, 0.85, (c % 2) * 0.28);
+            nodeGroup.add(shard);
+          }
+        } else {
+          const rock = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(1.05, 0),
+            new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })
+          );
+          rock.position.y = 0.65;
+          nodeGroup.add(rock);
+        }
+        const nodeId = `cave_node_${cIdx}_${nIdx}`;
+        this.group.add(nodeGroup);
+        this.harvestNodes.push({
+          id: nodeId,
+          name: kind === 'aetherShard' ? 'Crystal Cluster' : 'Stone Boulder',
+          kind,
+          x: nx,
+          y: gy,
+          z: nz,
+          hp: 100,
+          maxHp: 100,
+          cooldown: 0,
+          shakeTimer: 0,
+          mesh: nodeGroup,
+        });
+        const hCol: CylinderCollider = {
+          id: `col_${nodeId}`,
+          x: nx,
+          y: gy,
+          z: nz,
+          radius: 0.95,
+          height: 3.0,
+        };
+        this.staticColliders.push(hCol);
+        this.harvestColliderMap.set(nodeId, hCol);
+      });
+
+      this.caveRoofVolumes.push({
+        id: cfg.id,
+        name: cfg.name,
+        x: cfg.x,
+        y: gy,
+        z: cfg.z,
+        radius: 9.2,
+        ceilingY: gy + 4.4,
+      });
+
+      this.group.add(cave);
+    });
+  }
+
+  private buildShrines() {
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5, metalness: 0.1 });
+
+    const pedPts = [
+      new THREE.Vector2(2.2, 0),
+      new THREE.Vector2(1.9, 0.55),
+      new THREE.Vector2(0.85, 0.8),
+      new THREE.Vector2(0.72, 2.8),
+      new THREE.Vector2(1.15, 3.2),
+      new THREE.Vector2(0.01, 3.3),
+    ];
+    const pedGeo = new THREE.LatheGeometry(pedPts, 14);
+    const crystalGeo = new THREE.OctahedronGeometry(0.85, 0);
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 0);
+    wingShape.quadraticCurveTo(1.2, 1.4, 2.1, 1.9);
+    wingShape.lineTo(1.4, 0.5);
+    wingShape.closePath();
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+      depth: 0.14,
+      bevelEnabled: true,
+      bevelSize: 0.03,
+      bevelThickness: 0.03,
+    });
+    const beamGeo = new THREE.CylinderGeometry(0.55, 1.05, 55, 12, 1, true);
+    const ringGeo = new THREE.TorusGeometry(1.75, 0.08, 6, 22);
+
+    SHRINE_CONFIGS.forEach((cfg) => {
+      const gy = Math.max(0.8, this.getGroundHeight(cfg.x, cfg.z));
+      const shrineGroup = new THREE.Group();
+      shrineGroup.position.set(cfg.x, gy, cfg.z);
+
+      const ped = new THREE.Mesh(pedGeo, stoneMat);
+      ped.castShadow = true;
+      ped.receiveShadow = true;
+      shrineGroup.add(ped);
+
+      const crystalMesh = new THREE.Mesh(crystalGeo, this.shrineCrystalLockedMat);
+      crystalMesh.scale.set(0.75, 1.55, 0.75);
+      crystalMesh.position.y = 4.35;
+      shrineGroup.add(crystalMesh);
+
+      [-1, 1].forEach((side) => {
+        const wing = new THREE.Mesh(wingGeo, stoneMat);
+        wing.position.set(side * 0.35, 3.7, 0);
+        wing.scale.x = side;
+        shrineGroup.add(wing);
+      });
+
+      const beamMesh = new THREE.Mesh(beamGeo, this.shrineBeamLockedMat);
+      beamMesh.position.y = 28;
+      shrineGroup.add(beamMesh);
+
+      const ringMesh = new THREE.Mesh(ringGeo, this.shrineRingLockedMat);
+      ringMesh.rotation.x = Math.PI / 2;
+      ringMesh.position.y = 1.2;
+      shrineGroup.add(ringMesh);
+
+      this.group.add(shrineGroup);
+      this.staticColliders.push({
+        id: `shrine_col_${cfg.id}`,
+        x: cfg.x,
+        y: gy,
+        z: cfg.z,
+        radius: 1.9,
+        height: 5,
+      });
+      this.shrines.push({
+        id: cfg.id,
+        name: cfg.name,
+        islandId: cfg.islandId,
+        x: cfg.x,
+        y: gy,
+        z: cfg.z,
+        discovered: false,
+        group: shrineGroup,
+        beamMesh,
+        ringMesh,
+        crystalMesh,
+      });
+    });
+  }
+
+  public setShrineDiscovered(id: string, discovered: boolean) {
+    const s = this.shrines.find((x) => x.id === id);
+    if (!s) return;
+    s.discovered = discovered;
+    s.crystalMesh.material = discovered ? this.shrineCrystalOpenMat : this.shrineCrystalLockedMat;
+    s.beamMesh.material = discovered ? this.shrineBeamOpenMat : this.shrineBeamLockedMat;
+    s.ringMesh.material = discovered ? this.shrineRingOpenMat : this.shrineRingLockedMat;
+  }
+
+  private buildStrangerJails() {
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.7 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+    const bannerMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+    const lockedBeaconMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const slabGeo = new THREE.BoxGeometry(3.8, 0.32, 3.8);
+    const roofGeo = new THREE.BoxGeometry(3.8, 0.24, 3.8);
+    const cornerGeo = new THREE.BoxGeometry(0.24, 3.6, 0.24);
+    const barGeo = new THREE.CylinderGeometry(0.06, 0.06, 3.4, 6);
+
+    for (const camp of STRANGER_CAMPS) {
+      const gy = Math.max(1.5, this.getGroundHeight(camp.x, camp.z));
+      const group = new THREE.Group();
+      group.position.set(camp.x, gy, camp.z);
+
+      const floor = new THREE.Mesh(slabGeo, ironMat);
+      floor.position.y = 0.16;
+      floor.receiveShadow = true;
+      group.add(floor);
+
+      const topRoof = new THREE.Mesh(roofGeo, ironMat);
+      topRoof.position.y = 3.82;
+      topRoof.castShadow = true;
+      group.add(topRoof);
+
+      const corners: [number, number][] = [
+        [-1.72, -1.72],
+        [1.72, -1.72],
+        [-1.72, 1.72],
+        [1.72, 1.72],
+      ];
+      corners.forEach(([cx, cz]) => {
+        const pillar = new THREE.Mesh(cornerGeo, ironMat);
+        pillar.position.set(cx, 2.0, cz);
+        pillar.castShadow = true;
+        group.add(pillar);
+      });
+
+      const barsGroup = new THREE.Group();
+      for (let i = -3; i <= 3; i++) {
+        const offset = i * 0.48;
+        if (i !== 0) {
+          const bFront = new THREE.Mesh(barGeo, ironMat);
+          bFront.position.set(offset, 2.0, 1.72);
+          barsGroup.add(bFront);
+        } else {
+          const bFrontMid = new THREE.Mesh(barGeo, ironMat);
+          bFrontMid.position.set(0, 2.0, 1.72);
+          barsGroup.add(bFrontMid);
+        }
+        const bBack = new THREE.Mesh(barGeo, ironMat);
+        bBack.position.set(offset, 2.0, -1.72);
+        const bLeft = new THREE.Mesh(barGeo, ironMat);
+        bLeft.position.set(-1.72, 2.0, offset);
+        const bRight = new THREE.Mesh(barGeo, ironMat);
+        bRight.position.set(1.72, 2.0, offset);
+        barsGroup.add(bBack, bLeft, bRight);
+      }
+      group.add(barsGroup);
+
+      // Syndicate watch banner next to jail
+      const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6), postMat);
+      flagPole.position.set(-2.9, 2.6, -1.6);
+      const flagCloth = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 0.08), bannerMat);
+      flagCloth.position.set(-2.2, 4.6, -1.6);
+      group.add(flagPole, flagCloth);
+
+      const beaconMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), lockedBeaconMat.clone());
+      beaconMesh.position.set(0, 4.75, 0);
+      group.add(beaconMesh);
+
+      // Captive super-powered Pokemon waiting inside the locked steel cage
+      const captiveRig = createPalVisualRig(camp.rewardSpeciesId, false, 2);
+      captiveRig.root.scale.setScalar(1.05);
+      captiveRig.root.position.set(0, 0.34, 0);
+      group.add(captiveRig.root);
+
+      this.group.add(group);
+      this.staticColliders.push({
+        id: `jail_col_${camp.id}`,
+        x: camp.x,
+        y: gy,
+        z: camp.z,
+        radius: 2.25,
+        height: 4.0,
+      });
+
+      this.strangerJails.push({
+        campId: camp.id,
+        name: camp.name,
+        x: camp.x,
+        y: gy,
+        z: camp.z,
+        rewardSpeciesId: camp.rewardSpeciesId,
+        rewardLevel: camp.rewardLevel,
+        opened: false,
+        group,
+        barsGroup,
+        beaconMesh,
+        captiveRig,
+      });
+    }
+  }
+
+  public setJailOpened(campId: string, opened: boolean) {
+    const jail = this.strangerJails.find((j) => j.campId === campId);
+    if (!jail) return;
+    jail.opened = opened;
+    jail.barsGroup.visible = !opened;
+    jail.captiveRig.root.visible = !opened;
+    (jail.beaconMesh.material as THREE.MeshBasicMaterial).color.setHex(opened ? 0x10b981 : 0xef4444);
+  }
+
+  private buildWorldChests() {
+    const chestCoords: { id: string; x: number; z: number }[] = [
+      { id: 'chest_ruins', x: 8, z: -12 },
+      { id: 'chest_pond', x: -56, z: 42 },
+      { id: 'chest_cove', x: -128, z: 22 },
+      { id: 'chest_zephyr_ridge', x: -245, z: -145 },
+      { id: 'chest_sunspire_pyramid', x: 615, z: -595 },
+      { id: 'chest_sunspire_west', x: 590, z: -640 },
+      { id: 'chest_jade_gate', x: 540, z: 45 },
+      { id: 'chest_jade_east', x: 615, z: 85 },
+      { id: 'chest_twilight_lake', x: -695, z: -215 },
+      { id: 'chest_cinder_pass', x: -630, z: 445 },
+      { id: 'chest_frost_tree', x: -74, z: -822 },
+      { id: 'chest_east_camp', x: 75, z: 28 },
+    ];
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.65 });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.55,
+    });
+
+    for (const c of chestCoords) {
+      const gy = Math.max(0.8, this.getGroundHeight(c.x, c.z));
+      const g = new THREE.Group();
+      g.position.set(c.x, gy, c.z);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.55, 0.8), bodyMat);
+      base.position.y = 0.28;
+      base.castShadow = true;
+      g.add(base);
+
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.28, 0.82), trimMat);
+      lid.position.set(0, 0.68, 0);
+      lid.castShadow = true;
+      g.add(lid);
+
+      const beacon = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.24, 0),
+        new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.8 })
+      );
+      beacon.position.y = 1.45;
+      g.add(beacon);
+
+      this.group.add(g);
+      this.worldChests.push({
+        id: c.id,
+        x: c.x,
+        y: gy,
+        z: c.z,
+        opened: false,
+        lidMesh: lid,
+        beaconMesh: beacon,
+      });
+    }
+  }
+
+  public setChestOpened(id: string, opened: boolean) {
+    const ch = this.worldChests.find((x) => x.id === id);
+    if (!ch) return;
+    ch.opened = opened;
+    ch.lidMesh.rotation.x = opened ? -0.95 : 0;
+    ch.lidMesh.position.y = opened ? 0.82 : 0.68;
+    ch.lidMesh.position.z = opened ? -0.25 : 0;
+    ch.beaconMesh.visible = !opened;
+  }
+
+  private buildWildEggs() {
+    const eggSpawns: { id: string; kind: EggKind; x: number; z: number }[] = [
+      { id: 'egg_starter_common', kind: 'common', x: 18, z: 26 },
+      { id: 'egg_meadow_common_w', kind: 'common', x: -28, z: 12 },
+      { id: 'egg_meadow_ridge', kind: 'wind', x: -24, z: 32 },
+      { id: 'egg_ruins_east', kind: 'rocky', x: 34, z: -14 },
+      { id: 'egg_zephyr_cliff', kind: 'wind', x: -215, z: -185 },
+      { id: 'egg_sunspire_dune', kind: 'rocky', x: 665, z: -610 },
+      { id: 'egg_sunspire_oasis', kind: 'flame', x: 625, z: -575 },
+      { id: 'egg_jade_grove', kind: 'common', x: 585, z: 75 },
+      { id: 'egg_twilight_spire', kind: 'wind', x: -660, z: -210 },
+      { id: 'egg_cinder_base', kind: 'flame', x: -635, z: 465 },
+      { id: 'egg_frost_valley', kind: 'rocky', x: -115, z: -655 },
+      { id: 'egg_giant_tree_sky', kind: 'wind', x: -108, z: -830 },
+      { id: 'egg_giant_tree_flame', kind: 'flame', x: -72, z: -835 },
+    ];
+
+    const nestMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.92 });
+    const eggGeo = new THREE.SphereGeometry(0.42, 14, 12);
+    eggGeo.scale(0.84, 1.24, 0.84);
+
+    for (const s of eggSpawns) {
+      const gy = Math.max(0.8, this.getGroundHeight(s.x, s.z));
+      const spec = EGG_SPECS[s.kind];
+      const g = new THREE.Group();
+      g.position.set(s.x, gy, s.z);
+
+      const nest = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.16, 8, 16), nestMat);
+      nest.rotation.x = Math.PI / 2;
+      nest.position.y = 0.12;
+      g.add(nest);
+
+      const eggMat = new THREE.MeshStandardMaterial({
+        color: spec.color,
+        emissive: spec.color,
+        emissiveIntensity: 0.35,
+        roughness: 0.3,
+      });
+      const eggMesh = new THREE.Mesh(eggGeo, eggMat);
+      eggMesh.position.y = 0.56;
+      eggMesh.castShadow = true;
+      g.add(eggMesh);
+
+      this.group.add(g);
+      this.worldEggs.push({
+        id: s.id,
+        kind: s.kind,
+        x: s.x,
+        y: gy,
+        z: s.z,
+        collected: false,
+        group: g,
+        eggMesh,
+      });
+    }
+  }
+
+  public setEggCollected(id: string, collected: boolean) {
+    const eg = this.worldEggs.find((x) => x.id === id);
+    if (!eg) return;
+    eg.collected = collected;
+    eg.group.visible = !collected;
+  }
+
+  private buildSwimmingFish() {
+    const habitats = [
+      { cx: -38, cz: 46, r: 9.5, count: 10 },
+      { cx: -66, cz: 118, r: 16, count: 10 },
+      { cx: -124, cz: 26, r: 16, count: 8 },
+    ];
+    const fishPalette = [0xfb923c, 0x38bdf8, 0xfacc15, 0xf472b6, 0x22d3ee];
+
+    for (const h of habitats) {
+      for (let i = 0; i < h.count; i++) {
+        this.fishAgents.push({
+          cx: h.cx,
+          cz: h.cz,
+          radius: 3.5 + (i / h.count) * h.r,
+          speed: 0.55 + (i % 4) * 0.2,
+          phase: (i / h.count) * Math.PI * 2,
+          depth: -0.45 - (i % 3) * 0.35,
+          color: new THREE.Color(fishPalette[(i + Math.abs(h.cx)) % fishPalette.length]),
+        });
+      }
+    }
+
+    const bodyGeo = new THREE.ConeGeometry(0.18, 0.72, 6);
+    bodyGeo.rotateX(Math.PI / 2);
+    const fishMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
+    const inst = new THREE.InstancedMesh(bodyGeo, fishMat, this.fishAgents.length);
+    this.fishAgents.forEach((f, idx) => {
+      inst.setColorAt(idx, f.color);
+    });
+    inst.frustumCulled = false;
+    this.fishMesh = inst;
+    this.group.add(inst);
+  }
+
+  private buildFoliageAndRocks() {
+    // NO unbreakable decorative trees/rocks: ALL trees and rocks live in buildHarvestNodes()!
+    // Keep rich wind-animated meadow grass tufts, wildflowers, and pond lily pads.
+    const grassPositions: THREE.Matrix4[] = [];
+    const grassColors: THREE.Color[] = [];
+    const flowerPositions: THREE.Matrix4[] = [];
+    const flowerColors: THREE.Color[] = [];
+
+    const dummy = new THREE.Object3D();
+    const tmpCol = new THREE.Color();
+
+    for (const isl of ISLANDS) {
+      if (isl.biomeKind === 'cinder' || isl.biomeKind === 'desert') continue;
+      const isCore = isl.row === 0;
+      const grassCount = isl.id === 'emerald_ruins' ? 2000 : isCore ? 300 : 70;
+      const flowerPalette = [0xfef08a, 0xfda4af, 0x93c5fd, 0xfdba74];
+
+      for (let g = 0; g < grassCount; g++) {
+        const ang = hash2D(g * 1.91, isl.centerX + 5) * Math.PI * 2;
+        const rad = (0.06 + Math.sqrt(hash2D(isl.centerZ + 9, g * 3.17)) * 0.86) * isl.radius;
+        const x = isl.centerX + Math.cos(ang) * rad;
+        const z = isl.centerZ + Math.sin(ang) * rad;
+        if (
+          isl.id === 'emerald_ruins' &&
+          (Math.hypot(x, z) < 17 ||
+            Math.hypot(x + 10, z - 17) < 8.5 ||
+            Math.hypot(x + 38, z - 46) < 16)
+        ) {
+          continue;
+        }
+        if (this.caveRoofVolumes.some((cv) => Math.hypot(x - cv.x, z - cv.z) < cv.radius + 2.0)) continue;
+        const y = this.getGroundHeight(x, z);
+        if (y < 1.8 || y > 18) continue;
+
+        const s = 0.82 + hash2D(x * 0.7, z * 0.7) * 0.92;
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0, ang, 0);
+        dummy.scale.set(s, s * (0.95 + hash2D(z, x) * 0.65), s);
+        dummy.updateMatrix();
+        grassPositions.push(dummy.matrix.clone());
+        if (isl.biomeKind === 'frost') {
+          tmpCol.setHex(0x7aa89b).lerp(new THREE.Color(0xb2d8ec), hash2D(x + 7, z));
+        } else if (isl.biomeKind === 'twilight') {
+          tmpCol.setHex(0x7c4ea8).lerp(new THREE.Color(0x4c4d8a), hash2D(x + 5, z));
+        } else {
+          tmpCol.setHex(0x6b9132).lerp(new THREE.Color(0x275425), hash2D(x + 3, z));
+        }
+        grassColors.push(tmpCol.clone());
+
+        if (g % 14 === 0 && isl.biomeKind !== 'frost') {
+          dummy.position.set(x + 0.15, y + 0.34, z - 0.1);
+          dummy.scale.setScalar(0.16 + (g % 3) * 0.04);
+          dummy.updateMatrix();
+          flowerPositions.push(dummy.matrix.clone());
+          flowerColors.push(new THREE.Color(flowerPalette[g % flowerPalette.length]));
+        }
+      }
+    }
+
+    if (grassPositions.length > 0) {
+      const p1 = new THREE.PlaneGeometry(1.32, 1.44, 1, 2);
+      p1.translate(0, 0.72, 0);
+      const p2 = p1.clone();
+      p2.rotateY(Math.PI / 3);
+      const p3 = p1.clone();
+      p3.rotateY((Math.PI * 2) / 3);
+
+      const parts = [p1, p2, p3];
+      const posArr: number[] = [];
+      const normArr: number[] = [];
+      const uvArr: number[] = [];
+      const idxArr: number[] = [];
+      let vOffset = 0;
+      for (const g of parts) {
+        const gp = g.attributes.position as THREE.BufferAttribute;
+        const gn = g.attributes.normal as THREE.BufferAttribute;
+        const gu = g.attributes.uv as THREE.BufferAttribute;
+        for (let k = 0; k < gp.count; k++) {
+          posArr.push(gp.getX(k), gp.getY(k), gp.getZ(k));
+          normArr.push(gn.getX(k), gn.getY(k), gn.getZ(k));
+          uvArr.push(gu.getX(k), gu.getY(k));
+        }
+        const gi = g.index!;
+        for (let k = 0; k < gi.count; k++) {
+          idxArr.push(gi.getX(k) + vOffset);
+        }
+        vOffset += gp.count;
+      }
+      const tuftGeo = new THREE.BufferGeometry();
+      tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      tuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+      tuftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      tuftGeo.setIndex(idxArr);
+
+      const grassMat = new THREE.MeshStandardMaterial({
+        map: getGrassBladeTexture(),
+        alphaTest: 0.35,
+        side: THREE.DoubleSide,
+        roughness: 0.82,
+      });
+      grassMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uGrassTime = this.grassUniforms.uTime;
+        shader.vertexShader =
+          'uniform float uGrassTime;\nvarying float vGrassTip;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `
+            #include <begin_vertex>
+            #ifdef USE_INSTANCING
+              float instX = instanceMatrix[3][0];
+              float instZ = instanceMatrix[3][2];
+            #else
+              float instX = 0.0;
+              float instZ = 0.0;
+            #endif
+            float swayMask = clamp(position.y / 1.44, 0.0, 1.0);
+            vGrassTip = swayMask;
+            float rollingWave = sin(uGrassTime * 1.45 + instX * 0.09 + instZ * 0.07) * 0.19;
+            float microFlutter = sin(uGrassTime * 3.1 + instX * 0.34 - instZ * 0.28) * 0.12;
+            float gust = rollingWave + microFlutter;
+            transformed.x += gust * swayMask * swayMask;
+            transformed.z += cos(uGrassTime * 1.85 + instZ * 0.21) * 0.13 * swayMask * swayMask;
+            `
+          );
+        shader.fragmentShader =
+          'varying float vGrassTip;\n' +
+          shader.fragmentShader.replace(
+            '#include <color_fragment>',
+            `
+            #include <color_fragment>
+            diffuseColor.rgb *= mix(0.68, 1.18, vGrassTip);
+            `
+          );
+      };
+
+      const grassInst = new THREE.InstancedMesh(tuftGeo, grassMat, grassPositions.length);
+      grassPositions.forEach((m, i) => {
+        grassInst.setMatrixAt(i, m);
+        grassInst.setColorAt(i, grassColors[i]);
+      });
+      grassInst.castShadow = false;
+      grassInst.receiveShadow = true;
+      grassInst.computeBoundingSphere();
+      this.group.add(grassInst);
+    }
+
+    if (flowerPositions.length > 0) {
+      const flGeo = new THREE.DodecahedronGeometry(0.65, 0);
+      const flMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+      const flInst = new THREE.InstancedMesh(flGeo, flMat, flowerPositions.length);
+      flowerPositions.forEach((m, i) => {
+        flInst.setMatrixAt(i, m);
+        flInst.setColorAt(i, flowerColors[i]);
+      });
+      flInst.castShadow = false;
+      flInst.computeBoundingSphere();
+      this.group.add(flInst);
+    }
+
+    const lilyMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.72 });
+    const lilyGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.06, 12, 1, false, 0.2, Math.PI * 1.82);
+    for (let lp = 0; lp < 8; lp++) {
+      const ang = (lp / 8) * Math.PI * 2;
+      const rad = 4.5 + (lp % 3) * 3.2;
+      const pad = new THREE.Mesh(lilyGeo, lilyMat);
+      pad.position.set(-38 + Math.cos(ang) * rad, 0.06, 46 + Math.sin(ang) * rad);
+      pad.rotation.y = lp * 1.1;
+      this.group.add(pad);
+    }
+  }
+
+  private buildHarvestNodes() {
+    // Shared Geometries & Materials with bump relief & multi-part organic silhouettes
+    const barkMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      bumpMap: getBarkBumpTexture(),
+      bumpScale: 0.28,
+      roughness: 0.94,
+    });
+    const oakLeafMatMain = new THREE.MeshStandardMaterial({ color: 0x31622c, roughness: 0.88 });
+    const oakLeafMatSun = new THREE.MeshStandardMaterial({ color: 0x457534, roughness: 0.85 });
+    const oakLeafMatDeep = new THREE.MeshStandardMaterial({ color: 0x244c22, roughness: 0.91 });
+    const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0x1e4729, roughness: 0.9 });
+    const frostLeafMat = new THREE.MeshStandardMaterial({ color: 0xb2d4e5, roughness: 0.82 });
+    const appleLeafMat = new THREE.MeshStandardMaterial({ color: 0x2e662b, roughness: 0.86 });
+    const appleFruitMat = new THREE.MeshStandardMaterial({ color: 0xd93830, roughness: 0.4 });
+    const stoneMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.36,
+      roughness: 0.91,
+      metalness: 0.04,
+    });
+    const oreRockMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.42,
+      color: 0x9aa2ab,
+      roughness: 0.78,
+      metalness: 0.22,
+    });
+    const aetherMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0891b2,
+      emissiveIntensity: 0.65,
+      roughness: 0.22,
+      metalness: 0.35,
+    });
+    const berryBushMat = new THREE.MeshStandardMaterial({ color: 0x245926, roughness: 0.88 });
+    const berryDotMat = new THREE.MeshStandardMaterial({ color: 0xd63447, roughness: 0.42 });
+    const mushroomStemMat = new THREE.MeshStandardMaterial({ color: 0xf4ead2, roughness: 0.82 });
+    const mushroomCapMat = new THREE.MeshStandardMaterial({ color: 0xc96528, roughness: 0.65 });
+
+    const rootFlareGeo = new THREE.CylinderGeometry(0.42, 0.72, 0.75, 7);
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.43, 3.8, 8);
+    const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.55, 1);
+    const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.18, 1);
+    const pineTier1Geo = new THREE.ConeGeometry(2.15, 2.55, 8);
+    const pineTier2Geo = new THREE.ConeGeometry(1.58, 2.2, 8);
+    const pineTier3Geo = new THREE.ConeGeometry(1.02, 1.8, 7);
+    const logGeo = new THREE.CylinderGeometry(0.36, 0.42, 2.5, 8);
+    const appleGeo = new THREE.SphereGeometry(0.2, 8, 6);
+    const rockGeo = new THREE.DodecahedronGeometry(1.16, 1);
+    const rockSubGeo = new THREE.DodecahedronGeometry(0.68, 0);
+    const shardGeo = new THREE.OctahedronGeometry(0.65, 0);
+    const bushGeo = new THREE.DodecahedronGeometry(0.84, 1);
+    const berryDotGeo = new THREE.SphereGeometry(0.13, 7, 6);
+    const mushStemGeo = new THREE.CylinderGeometry(0.11, 0.16, 0.45, 6);
+    const mushCapGeo = new THREE.SphereGeometry(0.35, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+
+    let nodeIdx = 0;
+    const spawnNode = (
+      kind: 'wood' | 'stone' | 'aetherShard' | 'berries' | 'apples' | 'mushrooms',
+      x: number,
+      z: number,
+      idxSeed: number,
+      biomeKind: string = 'emerald'
+    ) => {
+      const y = this.getGroundHeight(x, z);
+      if (y < 1.3) return;
+      if (SHRINE_CONFIGS.some((s) => Math.hypot(x - s.x, z - s.z) < 6.0)) return;
+      if (STRANGER_CAMPS.some((c) => Math.hypot(x - c.x, z - c.z) < 8.5)) return;
+      if (this.caveRoofVolumes.some((cv) => Math.hypot(x - cv.x, z - cv.z) < cv.radius + 2.5)) return;
+
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      const visual = new THREE.Group();
+      const yawSeed = hash2D(x * 1.3, z * 1.7) * Math.PI * 2;
+      const scaleVar = 0.92 + hash2D(z * 0.8, x * 1.1) * 0.28;
+      visual.rotation.y = yawSeed;
+      visual.scale.setScalar(scaleVar);
+      g.add(visual);
+
+      const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, cast = true) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        visual.add(m);
+        return m;
+      };
+
+      let name = 'Oak Tree';
+      let maxHp = 100;
+      if (kind === 'wood') {
+        if (idxSeed % 5 === 0) {
+          name = 'Timber Log';
+          const log = addPart(logGeo, barkMat);
+          log.rotation.z = Math.PI / 2;
+          log.position.y = 0.38;
+        } else if (biomeKind === 'frost' || idxSeed % 2 === 0) {
+          name = biomeKind === 'frost' ? 'Frost Pine Tree' : 'Pine Tree';
+          const leafM = biomeKind === 'frost' ? frostLeafMat : pineLeafMat;
+          const flare = addPart(rootFlareGeo, barkMat);
+          flare.position.y = 0.34;
+          const trunk = addPart(trunkGeo, barkMat);
+          trunk.position.y = 1.9;
+          const t1 = addPart(pineTier1Geo, leafM);
+          t1.position.y = 3.35;
+          const t2 = addPart(pineTier2Geo, leafM);
+          t2.position.y = 4.65;
+          t2.rotation.y = 0.55;
+          const t3 = addPart(pineTier3Geo, leafM);
+          t3.position.y = 5.8;
+        } else {
+          name = 'Oak Tree';
+          const flare = addPart(rootFlareGeo, barkMat);
+          flare.position.y = 0.34;
+          const trunk = addPart(trunkGeo, barkMat);
+          trunk.position.y = 1.9;
+          trunk.rotation.z = (hash2D(x, z) - 0.5) * 0.08;
+          const cMain = addPart(oakCrownMainGeo, oakLeafMatMain);
+          cMain.position.set(0, 4.35, 0);
+          cMain.scale.set(1.18, 0.86, 1.12);
+          const cSide1 = addPart(oakCrownSideGeo, oakLeafMatSun);
+          cSide1.position.set(1.05, 3.95, 0.55);
+          cSide1.scale.set(1.05, 0.78, 1.0);
+          const cSide2 = addPart(oakCrownSideGeo, oakLeafMatDeep);
+          cSide2.position.set(-0.95, 4.05, -0.65);
+          cSide2.scale.set(1.0, 0.82, 1.08);
+        }
+      } else if (kind === 'apples') {
+        name = 'Apple Tree';
+        const flare = addPart(rootFlareGeo, barkMat);
+        flare.position.y = 0.34;
+        const trunk = addPart(trunkGeo, barkMat);
+        trunk.position.y = 1.8;
+        const cMain = addPart(oakCrownMainGeo, appleLeafMat);
+        cMain.position.set(0, 4.15, 0);
+        cMain.scale.set(1.15, 0.85, 1.1);
+        const cSide = addPart(oakCrownSideGeo, oakLeafMatSun);
+        cSide.position.set(0.85, 3.85, -0.5);
+        for (let a = 0; a < 4; a++) {
+          const ang = (a / 4) * Math.PI * 2 + 0.4;
+          const ap = addPart(appleGeo, appleFruitMat, false);
+          ap.position.set(Math.cos(ang) * 1.42, 3.55 + (a % 2) * 0.4, Math.sin(ang) * 1.42);
+        }
+      } else if (kind === 'stone') {
+        const isOre = idxSeed % 2 !== 0;
+        name = isOre ? 'Ore Rock' : 'Stone Boulder';
+        const rock = addPart(rockGeo, isOre ? oreRockMat : stoneMat);
+        rock.scale.set(1.24, 0.84, 1.08);
+        rock.position.y = 0.64;
+        rock.rotation.set(0.2, idxSeed * 0.7, 0.15);
+        const sub = addPart(rockSubGeo, isOre ? oreRockMat : stoneMat);
+        sub.position.set(0.75, 0.36, -0.45);
+        sub.scale.set(1.05, 0.72, 0.9);
+      } else if (kind === 'aetherShard') {
+        name = 'Crystal Cluster';
+        for (let c = 0; c < 3; c++) {
+          const shard = addPart(shardGeo, aetherMat, false);
+          shard.scale.set(0.65, 1.85, 0.65);
+          shard.position.set((c - 1) * 0.45, 0.85, (c % 2) * 0.3);
+          shard.rotation.z = (c - 1) * 0.25;
+        }
+      } else if (kind === 'berries') {
+        name = 'Berry Bush';
+        maxHp = 40;
+        const bush = addPart(bushGeo, berryBushMat, false);
+        bush.scale.set(1.22, 0.82, 1.15);
+        bush.position.y = 0.52;
+        const bush2 = addPart(bushGeo, oakLeafMatSun, false);
+        bush2.scale.set(0.78, 0.68, 0.78);
+        bush2.position.set(0.42, 0.44, 0.28);
+        for (let b = 0; b < 5; b++) {
+          const ba = (b / 5) * Math.PI * 2;
+          const berry = addPart(berryDotGeo, berryDotMat, false);
+          berry.position.set(Math.cos(ba) * 0.74, 0.68, Math.sin(ba) * 0.74);
+        }
+      } else {
+        name = 'Wild Mushroom Patch';
+        maxHp = 40;
+        for (let m = 0; m < 3; m++) {
+          const ox = (m - 1) * 0.48;
+          const oz = m === 1 ? 0.35 : -0.15;
+          const stem = addPart(mushStemGeo, mushroomStemMat, false);
+          stem.position.set(ox, 0.22, oz);
+          const cap = addPart(mushCapGeo, mushroomCapMat, false);
+          cap.position.set(ox, 0.44, oz);
+        }
+      }
+
+      const nodeId = `node_${nodeIdx++}`;
+      this.group.add(g);
+      this.harvestNodes.push({
+        id: nodeId,
+        name,
+        kind,
+        x,
+        y,
+        z,
+        hp: maxHp,
+        maxHp,
+        cooldown: 0,
+        shakeTimer: 0,
+        mesh: g,
+      });
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x,
+        y,
+        z,
+        radius: kind === 'berries' || kind === 'mushrooms' ? 0.72 : kind === 'wood' || kind === 'apples' ? 0.56 : 1.05,
+        height: 3.4,
+      };
+      this.staticColliders.push(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+    };
+
+    // Starter clearing immediate breakable Trees, Apple Trees, Stone Boulders & Food on ALL sides!
+    const starterNodes: { kind: HarvestNode['kind']; x: number; z: number }[] = [
+      { kind: 'wood', x: -16, z: 24 },
+      { kind: 'wood', x: -18, z: 12 },
+      { kind: 'wood', x: 8, z: 28 },
+      { kind: 'wood', x: -24, z: 32 },
+      { kind: 'apples', x: 12, z: 38 },
+      { kind: 'apples', x: -28, z: 6 },
+      { kind: 'stone', x: -14, z: 35 },
+      { kind: 'stone', x: 10, z: 36 },
+      { kind: 'stone', x: -26, z: 19 },
+      { kind: 'berries', x: -11, z: 11 },
+      { kind: 'berries', x: 4, z: 24 },
+      { kind: 'berries', x: -20, z: 38 },
+      { kind: 'mushrooms', x: 18, z: 18 },
+      { kind: 'mushrooms', x: -15, z: 4 },
+      { kind: 'mushrooms', x: -30, z: 28 },
+    ];
+    starterNodes.forEach((sn, idx) => spawnNode(sn.kind, sn.x, sn.z, idx + 1, 'emerald'));
+
+    // Breakable trees, stones, crystals, and abundant multi-sided foods across all continents
+    // Trees are richer and moderately spaced so forests feel lush while paths & clearings remain open.
+    const kindsCycle: HarvestNode['kind'][] = [
+      'wood',
+      'apples',
+      'stone',
+      'wood',
+      'berries',
+      'wood',
+      'mushrooms',
+      'stone',
+      'wood',
+      'aetherShard',
+      'apples',
+      'berries',
+      'wood',
+      'stone',
+    ];
+    const treeBuckets = new Map<string, { x: number; z: number }[]>();
+    const addPlacedTree = (tx: number, tz: number) => {
+      const bx = Math.floor(tx / 24);
+      const bz = Math.floor(tz / 24);
+      const key = `${bx},${bz}`;
+      const list = treeBuckets.get(key) ?? [];
+      list.push({ x: tx, z: tz });
+      treeBuckets.set(key, list);
+    };
+    const isNearExistingTree = (tx: number, tz: number, minSpacing: number): boolean => {
+      const bx = Math.floor(tx / 24);
+      const bz = Math.floor(tz / 24);
+      const minSq = minSpacing * minSpacing;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const list = treeBuckets.get(`${bx + dx},${bz + dz}`);
+          if (!list) continue;
+          for (let i = 0; i < list.length; i++) {
+            const ddx = tx - list[i].x;
+            const ddz = tz - list[i].z;
+            if (ddx * ddx + ddz * ddz < minSq) return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    starterNodes
+      .filter((sn) => sn.kind === 'wood' || sn.kind === 'apples')
+      .forEach((sn) => addPlacedTree(sn.x, sn.z));
+
+    for (const isl of ISLANDS) {
+      const isCore = isl.row === 0;
+      const count = isl.id === 'emerald_ruins' ? 42 : isCore ? 28 : 16;
+      for (let i = 0; i < count; i++) {
+        const kind = kindsCycle[i % kindsCycle.length];
+        const ang = (i / count) * Math.PI * 2 + hash2D(isl.centerX, i) * 0.65;
+        const rad = 18 + (i % 6) * 16 + hash2D(i, isl.centerZ) * 6;
+        const x = isl.centerX + Math.cos(ang) * rad;
+        const z = isl.centerZ + Math.sin(ang) * rad;
+        if (isl.id === 'emerald_ruins' && Math.hypot(x + 6, z - 20) < 16) continue;
+        if (getTrailMask(x, z) > 0.14) continue;
+        if (this.getGroundHeight(x, z) < 1.45) continue;
+
+        if (kind === 'wood' || kind === 'apples') {
+          if (isNearExistingTree(x, z, 15.5)) continue;
+          addPlacedTree(x, z);
+        }
+
+        spawnNode(kind, x, z, i, isl.biomeKind);
+      }
+    }
+
+    // Natural continent-wide tree scatter ("one here, one a bit over there") so distant travel stays scenic yet open
+    const cellStep = 34;
+    let gridSeed = 1000;
+    for (let gx = WORLD_MAP_BOUNDS.minX + 30; gx <= WORLD_MAP_BOUNDS.maxX - 30; gx += cellStep) {
+      for (let gz = WORLD_MAP_BOUNDS.minZ + 30; gz <= WORLD_MAP_BOUNDS.maxZ - 30; gz += cellStep) {
+        gridSeed++;
+        const jx = (hash2D(gx, gz) - 0.5) * 24;
+        const jz = (hash2D(gz + 17, gx - 31) - 0.5) * 24;
+        const x = gx + jx;
+        const z = gz + jz;
+
+        if (Math.hypot(x + 4, z - 22) < 22) continue;
+        if (Math.hypot(x - FROST_LAKE_X, z - FROST_LAKE_Z) < 30) continue;
+        if (Math.hypot(x - VOLCANO_X, z - VOLCANO_Z) < 42) continue;
+        if (getTrailMask(x, z) > 0.12) continue;
+
+        const y = this.getGroundHeight(x, z);
+        if (y < 1.65 || y > 22) continue;
+
+        const w = getBiomeWeights(x, z);
+        const aridWeight = w.desert + w.cinder;
+        const keepProb = aridWeight > 0.55 ? 0.22 : 0.66;
+        if (hash2D(x * 0.37, z * 0.41) > keepProb) continue;
+
+        const spacing = aridWeight > 0.55 ? 24 : 16.5;
+        if (isNearExistingTree(x, z, spacing)) continue;
+
+        const treeBiome =
+          w.frost > 0.45 ? 'frost' : w.desert > 0.45 ? 'desert' : w.jade > 0.4 ? 'jade' : 'emerald';
+        const kind: HarvestNode['kind'] =
+          treeBiome === 'emerald' && gridSeed % 7 === 0 ? 'apples' : 'wood';
+
+        addPlacedTree(x, z);
+        spawnNode(kind, x, z, gridSeed, treeBiome);
+      }
+    }
+  }
+
+  public triggerHarvestNodeShake(nodeId: string) {
+    const node = this.harvestNodes.find((n) => n.id === nodeId);
+    if (node) {
+      node.shakeTimer = 0.24;
+    }
+  }
+
+  public setHarvestNodeActive(nodeId: string, active: boolean) {
+    const node = this.harvestNodes.find((n) => n.id === nodeId);
+    const col = this.harvestColliderMap.get(nodeId);
+    if (col && node) {
+      col.y = active ? node.y : -999;
+    }
+  }
+
+  public resetHarvestNodes() {
+    for (const node of this.harvestNodes) {
+      node.hp = node.maxHp;
+      node.cooldown = 0;
+      node.shakeTimer = 0;
+      node.mesh.visible = true;
+      node.mesh.scale.setScalar(1);
+      node.mesh.rotation.set(0, 0, 0);
+      this.setHarvestNodeActive(node.id, true);
+    }
+  }
+
+  public update(
+    elapsed: number,
+    dt: number,
+    playerPos?: THREE.Vector3,
+    sunDir?: THREE.Vector3,
+    horizonColor?: THREE.Color,
+    sunColor?: THREE.Color
+  ) {
+    this.updateTick = (this.updateTick + 1) & 1023;
+    this.oceanUniforms.uTime.value = elapsed;
+    if (sunDir) this.oceanUniforms.uSunDir.value.copy(sunDir);
+    if (horizonColor) this.oceanUniforms.uHorizonColor.value.copy(horizonColor);
+    if (sunColor) this.oceanUniforms.uSunColor.value.copy(sunColor);
+    this.lavaUniforms.uTime.value = elapsed;
+    this.grassUniforms.uTime.value = elapsed;
+
+    for (const r of this.turbineRotors) {
+      r.rotation.z -= dt * 1.6;
+    }
+
+    if (this.worldTreeParticles) {
+      this.worldTreeParticles.rotation.y = elapsed * 0.08;
+    }
+
+    const px = playerPos?.x ?? 0;
+    const pz = playerPos?.z ?? 0;
+    const tick4 = this.updateTick & 3;
+
+    // Distance-cull & animate the 110 Fast-Travel Statues cleanly
+    for (let i = 0; i < this.shrines.length; i++) {
+      const s = this.shrines[i];
+      if (!s.group.visible && (i & 3) !== tick4) continue;
+      const dx = s.x - px;
+      const dz = s.z - pz;
+      const dSq = dx * dx + dz * dz;
+      const visible = !playerPos || dSq < 260 * 260;
+      s.group.visible = visible;
+      if (visible && dSq < 130 * 130) {
+        s.crystalMesh.rotation.y = elapsed * 1.2;
+        s.crystalMesh.position.y = 4.35 + Math.sin(elapsed * 2.2) * 0.18;
+        s.ringMesh.rotation.z = elapsed * (s.discovered ? 1.8 : 0.5);
+      }
+    }
+
+    // Animate Stranger Jails & Captive Super-Powered Pokemon
+    for (const jail of this.strangerJails) {
+      const dx = jail.x - px;
+      const dz = jail.z - pz;
+      const dSq = dx * dx + dz * dz;
+      jail.group.visible = !playerPos || dSq < 240 * 240;
+      if (jail.group.visible) {
+        jail.beaconMesh.rotation.y = elapsed * 1.8;
+        jail.beaconMesh.position.y = 4.75 + Math.sin(elapsed * 2.4) * 0.18;
+        if (!jail.opened && dSq < 120 * 120) {
+          animatePalRig(jail.captiveRig, 0, false, false, elapsed, {});
+        }
+      }
+    }
+
+    for (const c of this.worldChests) {
+      if (!c.opened) {
+        const dx = c.x - px;
+        const dz = c.z - pz;
+        const vis = !playerPos || dx * dx + dz * dz < 160 * 160;
+        c.beaconMesh.visible = vis;
+        if (vis) {
+          c.beaconMesh.rotation.y = elapsed * 1.8;
+          c.beaconMesh.position.y = 1.45 + Math.sin(elapsed * 2.5) * 0.14;
+        }
+      }
+    }
+
+    for (const eg of this.worldEggs) {
+      if (!eg.collected) {
+        const dx = eg.x - px;
+        const dz = eg.z - pz;
+        const vis = !playerPos || dx * dx + dz * dz < 160 * 160;
+        eg.group.visible = vis;
+        if (vis) {
+          eg.eggMesh.rotation.y = elapsed * 1.1;
+          eg.eggMesh.position.y = 0.56 + Math.sin(elapsed * 2.8) * 0.08;
+        }
+      }
+    }
+
+    if (this.fishMesh && (this.updateTick & 1) === 0) {
+      for (let i = 0; i < this.fishAgents.length; i++) {
+        const f = this.fishAgents[i];
+        const ang = f.phase + elapsed * f.speed;
+        const fx = f.cx + Math.cos(ang) * f.radius;
+        const fz = f.cz + Math.sin(ang) * f.radius;
+        const fy = f.depth + Math.sin(elapsed * 2.4 + i) * 0.12;
+        const tangentYaw = Math.atan2(-Math.sin(ang), Math.cos(ang));
+        this.fishDummy.position.set(fx, fy, fz);
+        this.fishDummy.rotation.set(0, tangentYaw + Math.sin(elapsed * 7 + i) * 0.15, 0);
+        this.fishDummy.scale.set(1, 0.8, 1.15);
+        this.fishDummy.updateMatrix();
+        this.fishMesh.setMatrixAt(i, this.fishDummy.matrix);
+      }
+      this.fishMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Stagger distant harvest-node culling across 4 frames; always tick active cooldowns & hit shakes
+    for (let i = 0; i < this.harvestNodes.length; i++) {
+      const node = this.harvestNodes[i];
+      if (node.cooldown > 0) {
+        node.cooldown -= dt;
+        if (node.cooldown <= 0) {
+          node.hp = node.maxHp;
+          node.mesh.scale.setScalar(1);
+          this.setHarvestNodeActive(node.id, true);
+        } else {
+          if (node.mesh.visible) node.mesh.visible = false;
+          continue;
+        }
+      }
+
+      if (node.shakeTimer > 0) {
+        node.shakeTimer = Math.max(0, node.shakeTimer - dt);
+        const w = Math.sin(node.shakeTimer * 52) * (node.shakeTimer * 0.35);
+        node.mesh.rotation.z = w;
+        node.mesh.rotation.x = w * 0.5;
+        node.mesh.visible = true;
+        continue;
+      }
+
+      if ((i & 3) === tick4) {
+        const dx = node.x - px;
+        const dz = node.z - pz;
+        node.mesh.visible = !playerPos || dx * dx + dz * dz < 135 * 135;
+      }
+      if (node.mesh.visible && (node.mesh.rotation.z !== 0 || node.mesh.rotation.x !== 0)) {
+        node.mesh.rotation.set(0, 0, 0);
+      }
+    }
+  }
+}

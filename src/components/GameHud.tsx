@@ -1,0 +1,1432 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  Flame,
+  Heart,
+  Menu,
+  Moon,
+  RotateCw,
+  Shield,
+  Skull,
+  Sparkles,
+  Sun,
+  Thermometer,
+  Utensils,
+} from 'lucide-react';
+import {
+  BUILD_PIECES,
+  BuildPieceId,
+  EGG_SPECS,
+  ELEMENT_COLORS,
+  GameHudSnapshot,
+  PAL_SPECIES,
+  PalCommandMode,
+  SHRINE_CONFIGS,
+  SPHERES,
+  SphereTier,
+  WEAPONS,
+  WeaponId,
+} from '../types/aether';
+import { SettingsManager, formatKeyCode } from '../services/SettingsManager';
+import { renderWorldTerrainToCanvas, worldToNormalizedMap } from '../engine/worldTerrain';
+import { CreaturePortrait } from './CreatureArtwork';
+import { ItemIcon } from './ItemArtwork';
+
+interface GameHudProps {
+  hud: GameHudSnapshot;
+  anyModalOpen: boolean;
+  commandWheelOpen: boolean;
+  onSelectCommandMode: (mode: PalCommandMode) => void;
+  onOpenModal: (
+    modal: 'map' | 'tech' | 'stats' | 'bag' | 'workbench' | 'palbox' | 'incubator' | 'settings' | 'compendium'
+  ) => void;
+  onOpenVoice?: () => void;
+  voiceConnected?: boolean;
+  voicePeerCount?: number;
+  onPause: () => void;
+  onToggleBuildMode: () => void;
+  onSelectBuildPiece: (id: BuildPieceId) => void;
+  onRotateBuild: () => void;
+  onSelectWeapon: (id: WeaponId) => void;
+  onSelectSphere: (tier: SphereTier) => void;
+  onSelectPartySlot: (idx: number) => void;
+  onTogglePalOut: (uid: string) => void;
+  onSummonPal: () => void;
+  onFeedPal: (uid?: string) => void;
+  onEatBerry: () => void;
+  onTouchMove: (nx: number, ny: number) => void;
+  onTouchLook: (dx: number, dy: number) => void;
+  onTouchAction: (action: 'jump' | 'dodge' | 'attack' | 'sphere' | 'interact') => void;
+}
+
+const MINI_DIAMETER = 140;
+const MINI_ZOOM = 1.85;
+const SPHERE_CYCLE: SphereTier[] = ['standard', 'mega', 'giga', 'ultra'];
+
+const CARDINAL_POINTS: { deg: number; label: string; major: boolean }[] = [
+  { deg: 0, label: 'N', major: true },
+  { deg: 45, label: 'NE', major: false },
+  { deg: 90, label: 'E', major: true },
+  { deg: 135, label: 'SE', major: false },
+  { deg: 180, label: 'S', major: true },
+  { deg: 225, label: 'SW', major: false },
+  { deg: 270, label: 'W', major: true },
+  { deg: 315, label: 'NW', major: false },
+];
+
+const SPHERE_INV_KEYS: Record<SphereTier, keyof GameHudSnapshot['inventory']> = {
+  standard: 'spheresStandard',
+  mega: 'spheresMega',
+  giga: 'spheresGiga',
+  ultra: 'spheresUltra',
+};
+
+function worldToMini(x: number, z: number): { cx: number; cy: number } {
+  const { nx, ny } = worldToNormalizedMap(x, z);
+  return {
+    cx: nx * MINI_DIAMETER,
+    cy: ny * MINI_DIAMETER,
+  };
+}
+
+function wrapSignedDeg(deg: number): number {
+  let d = ((deg + 540) % 360) - 180;
+  if (d < -180) d += 360;
+  return d;
+}
+
+export function GameHud({
+  hud,
+  anyModalOpen,
+  commandWheelOpen,
+  onSelectCommandMode,
+  onOpenModal,
+  onOpenVoice,
+  voiceConnected = false,
+  voicePeerCount = 0,
+  onPause,
+  onToggleBuildMode,
+  onSelectBuildPiece,
+  onRotateBuild,
+  onSelectWeapon,
+  onSelectSphere,
+  onSelectPartySlot,
+  onTogglePalOut,
+  onSummonPal,
+  onFeedPal,
+  onEatBerry,
+  onTouchMove,
+  onTouchLook,
+  onTouchAction,
+}: GameHudProps) {
+  const lookTouchRef = useRef<{ x: number; y: number } | null>(null);
+  const moveOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const miniMapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [settingsState, setSettingsState] = useState(SettingsManager.getState());
+  const [buildCat, setBuildCat] = useState<'all' | 'Bedroom' | 'Furniture' | 'Structure' | 'Station'>('all');
+
+  useEffect(() => {
+    return SettingsManager.subscribe(() => {
+      setSettingsState({ ...SettingsManager.getState() });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (miniMapCanvasRef.current && !anyModalOpen) {
+      renderWorldTerrainToCanvas(miniMapCanvasRef.current, MINI_DIAMETER, MINI_DIAMETER, null);
+    }
+  }, [anyModalOpen]);
+
+  // Memoize 110 minimap shrine dots so React doesn't rebuild them every HUD tick
+  const miniShrineDots = useMemo(() => {
+    const discoveredSet = new Set(hud.discoveredShrines);
+    return SHRINE_CONFIGS.map((s) => {
+      const open = discoveredSet.has(s.id);
+      const p = worldToMini(s.x, s.z);
+      return (
+        <circle
+          key={s.id}
+          cx={p.cx}
+          cy={p.cy}
+          r={(open ? 2.1 : 1.3) / MINI_ZOOM}
+          fill={open ? '#facc15' : '#cbd5e1'}
+          stroke="#020617"
+          strokeWidth={0.4 / MINI_ZOOM}
+        />
+      );
+    });
+  }, [hud.discoveredShrines]);
+
+  // Clean sky compass markers: only Home Base & Death Bag (no cluttered skulls/locks!)
+  const cleanCompassWaypoints = useMemo(() => {
+    return hud.compassMarkers
+      .filter((m) => (m.kind === 'base' || m.kind === 'death_bag') && Math.abs(m.bearingDeg) <= 78)
+      .slice(0, 2);
+  }, [hud.compassMarkers]);
+
+  if (anyModalOpen) {
+    return null;
+  }
+
+  const kb = settingsState.keybinds;
+  const kLabel = (action: keyof typeof kb) => formatKeyCode(kb[action]);
+
+  const miniPlayer = worldToMini(hud.playerX, hud.playerZ);
+  const viewSize = MINI_DIAMETER / MINI_ZOOM;
+  const viewX = Math.max(0, Math.min(MINI_DIAMETER - viewSize, miniPlayer.cx - viewSize / 2));
+  const viewY = Math.max(0, Math.min(MINI_DIAMETER - viewSize, miniPlayer.cy - viewSize / 2));
+  const canvasTranslateX = -(viewX * MINI_ZOOM);
+  const canvasTranslateY = -(viewY * MINI_ZOOM);
+
+  const partyPals = hud.pals.filter((p) => p.slot === 'party');
+  const safePartyIdx =
+    partyPals.length > 0 ? ((hud.activePartyIndex % partyPals.length) + partyPals.length) % partyPals.length : 0;
+  const activePal = partyPals[safePartyIdx] ?? null;
+  const prevPal =
+    partyPals.length >= 2 ? partyPals[(safePartyIdx - 1 + partyPals.length) % partyPals.length] : null;
+  const nextPal = partyPals.length >= 3 ? partyPals[(safePartyIdx + 1) % partyPals.length] : null;
+
+  const activePalIsOut = Boolean(activePal && hud.activeCompanionUids.includes(activePal.uid));
+  const activePalIsMounted = Boolean(activePal && hud.mountedPalUid === activePal.uid);
+  const activePalSpec = activePal ? PAL_SPECIES[activePal.speciesId] : null;
+
+  const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
+  const shieldPct =
+    hud.maxShield > 0 ? Math.max(0, Math.min(100, (hud.shield / Math.max(1, hud.maxShield)) * 100)) : 0;
+  const hungerPct = Math.max(0, Math.min(100, hud.playerHunger));
+  const staminaPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
+
+  const sphereSpec = SPHERES[hud.equippedSphere];
+  const sphereCount = hud.inventory[SPHERE_INV_KEYS[hud.equippedSphere]] || 0;
+  const weaponSpec = WEAPONS[hud.equippedWeapon];
+  const weaponIdx = Math.max(0, hud.ownedWeapons.indexOf(hud.equippedWeapon));
+
+  const cycleNextSphere = () => {
+    const idx = SPHERE_CYCLE.indexOf(hud.equippedSphere);
+    onSelectSphere(SPHERE_CYCLE[(idx + 1) % SPHERE_CYCLE.length]);
+  };
+
+  const cycleNextWeapon = () => {
+    if (hud.ownedWeapons.length <= 1) return;
+    const idx = hud.ownedWeapons.indexOf(hud.equippedWeapon);
+    onSelectWeapon(hud.ownedWeapons[(idx + 1) % hud.ownedWeapons.length]);
+  };
+
+  const healCount =
+    (hud.inventory.cookedFood || 0) + (hud.inventory.berries || 0) + (hud.inventory.apples || 0);
+
+  // Live Quest / Objective Card (Top-Right, cleanly replacing the removed streamer facecam spot)
+  const caughtTotal = Object.values(hud.paldeckCaught).reduce((a, b) => a + b, 0);
+  const hasWorkbench = hud.structures.some((s) => s.pieceId === 'workbench');
+  const questTitle = !hud.hasPalbox
+    ? 'Build Home Camp'
+    : !hasWorkbench
+    ? 'Craft & Gear Up'
+    : caughtTotal < 5
+    ? 'Catch Companions'
+    : 'To the World Tree';
+  const questStep = !hud.hasPalbox
+    ? `Place Palbox [${kLabel('toggleBuild')}]`
+    : !hasWorkbench
+    ? `Place Workbench & Craft Balls`
+    : caughtTotal < 5
+    ? `Catch Pals (${caughtTotal}/5)`
+    : `Shrines ${hud.discoveredShrines.length}/110 · ${hud.currentIsland.name}`;
+
+  const mountedSpec = hud.mountedSpeciesId ? PAL_SPECIES[hud.mountedSpeciesId] : null;
+  const mountedSkills = mountedSpec?.activeSkills?.slice(0, 3) ?? [];
+
+  return (
+    <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden">
+      {hud.iFrameActive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none shadow-[inset_0_0_64px_rgba(244,63,94,0.34)]"
+        />
+      )}
+
+      {/* 1. Top-Center Clean Transparent Sky Compass Line (Exact Image 1 Top Red Box, ZERO Clutter) */}
+      <div className="absolute top-2.5 left-1/2 -translate-x-1/2 w-[min(420px,50vw)] hidden sm:block">
+        <div
+          className="relative h-12"
+          style={{
+            WebkitMaskImage:
+              'linear-gradient(to right, transparent 0%, black 14%, black 86%, transparent 100%)',
+            maskImage: 'linear-gradient(to right, transparent 0%, black 14%, black 86%, transparent 100%)',
+          }}
+        >
+          {/* Clean Horizontal Line & White Center Pointer */}
+          <div className="absolute inset-x-0 top-5 h-[1.5px] bg-white/65 shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+          <div className="absolute left-1/2 top-[17px] -translate-x-1/2 w-2 h-2 rotate-45 bg-white shadow-[0_0_6px_rgba(255,255,255,0.95)] z-10" />
+
+          {CARDINAL_POINTS.map((cp) => {
+            const rel = wrapSignedDeg(cp.deg - hud.playerYawDeg);
+            if (Math.abs(rel) > 84) return null;
+            const leftPct = 50 + (rel / 84) * 50;
+            return (
+              <div
+                key={cp.label}
+                style={{ left: `${leftPct}%` }}
+                className="absolute top-0 -translate-x-1/2 flex flex-col items-center"
+              >
+                <span
+                  className={`font-display leading-none tracking-wider drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] ${
+                    cp.major ? 'text-xs font-bold text-white' : 'text-[10px] font-semibold text-white/80'
+                  }`}
+                >
+                  {cp.label}
+                </span>
+                <div
+                  className={`w-px mt-1 shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
+                    cp.major ? 'h-2 bg-white/90' : 'h-1.5 bg-white/55'
+                  }`}
+                />
+              </div>
+            );
+          })}
+
+          {/* Only Clean Golden Home / Dropped Bag Diamond Pins (No Skulls / No Padlocks) */}
+          {cleanCompassWaypoints.map((m) => {
+            const leftPct = 50 + (m.bearingDeg / 84) * 50;
+            return (
+              <div
+                key={m.id}
+                style={{ left: `${leftPct}%` }}
+                className="absolute top-[24px] -translate-x-1/2 flex flex-col items-center"
+              >
+                <div
+                  className={`w-3 h-3 rotate-45 border border-slate-950 shadow-md flex items-center justify-center ${
+                    m.kind === 'death_bag' ? 'bg-rose-400' : 'bg-amber-400'
+                  }`}
+                >
+                  <div className="w-1 h-1 bg-white" />
+                </div>
+                <span className="text-[9px] font-mono-num font-bold text-white leading-none mt-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                  {m.distance}m
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Top-Right Quest / Mission Banner (Matches Image 1 beside removed facecam) */}
+      <button
+        type="button"
+        onClick={() => onOpenModal('map')}
+        className="absolute top-3 right-3 hidden sm:flex flex-col items-stretch text-left pointer-events-auto cursor-pointer group"
+      >
+        <div className="bg-gradient-to-r from-amber-400/95 to-yellow-300/90 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t shadow">
+          {questTitle}
+        </div>
+        <div className="bg-slate-950/60 backdrop-blur-sm border border-white/15 border-t-0 rounded-b px-2.5 py-1 flex items-center gap-1.5 text-[11px] text-white shadow-lg group-hover:bg-slate-900/80 transition-colors">
+          <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+          <span className="drop-shadow">{questStep}</span>
+        </div>
+      </button>
+
+      {/* Alpha Boss Health Banner */}
+      {hud.bossBanner && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 w-[min(400px,82vw)] bg-slate-950/92 border border-rose-500/50 rounded-lg px-3 py-1.5 shadow-xl">
+          <div className="flex items-center justify-between text-xs mb-1">
+            <div className="flex items-center gap-1.5">
+              <Skull className="w-3.5 h-3.5 text-rose-400" />
+              <span className="font-display font-bold text-white">{hud.bossBanner.name}</span>
+              <span className="text-[11px] text-slate-400">· {hud.bossBanner.title}</span>
+            </div>
+            <span
+              className="font-mono-num font-bold text-[11px]"
+              style={{ color: ELEMENT_COLORS[hud.bossBanner.element] }}
+            >
+              Lv.{hud.bossBanner.level} · {hud.bossBanner.hp}/{hud.bossBanner.maxHp}
+            </span>
+          </div>
+          <div className="w-full h-2 bg-slate-800 rounded-sm overflow-hidden">
+            <div
+              className="h-full bg-rose-500 transition-all"
+              style={{
+                width: `${Math.max(0, Math.min(100, (hud.bossBanner.hp / Math.max(1, hud.bossBanner.maxHp)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Top-Left Corner: Menu Button + Circular Minimap */}
+      <div className="absolute top-3 left-3 flex flex-col items-start gap-2 pointer-events-auto">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onPause}
+            title="Menu & Features [ESC]"
+            className="h-8 px-3 rounded-full bg-slate-950/85 border border-white/15 hover:bg-slate-900 text-slate-100 flex items-center gap-1.5 text-xs font-semibold cursor-pointer shadow-lg"
+          >
+            <Menu className="w-3.5 h-3.5 text-amber-300" />
+            <span>Menu</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onOpenModal('map')}
+          title={`Open World Map [${kLabel('worldMap')}]`}
+          className="relative w-[140px] h-[140px] rounded-full overflow-hidden border-2 border-white/30 bg-[#061826] shadow-2xl cursor-pointer hover:border-amber-300/80 transition-colors"
+        >
+          <canvas
+            ref={miniMapCanvasRef}
+            width={MINI_DIAMETER}
+            height={MINI_DIAMETER}
+            className="block origin-top-left"
+            style={{
+              width: MINI_DIAMETER,
+              height: MINI_DIAMETER,
+              transform: `translate(${canvasTranslateX}px, ${canvasTranslateY}px) scale(${MINI_ZOOM})`,
+            }}
+          />
+          <svg
+            viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+          >
+            {hud.palboxPos && (
+              <rect
+                x={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cx - 2.6 / MINI_ZOOM}
+                y={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cy - 2.6 / MINI_ZOOM}
+                width={5.2 / MINI_ZOOM}
+                height={5.2 / MINI_ZOOM}
+                fill="#38bdf8"
+                stroke="#020617"
+                strokeWidth={0.9 / MINI_ZOOM}
+              />
+            )}
+            {miniShrineDots}
+            <g transform={`translate(${miniPlayer.cx}, ${miniPlayer.cy}) scale(${1 / MINI_ZOOM}) rotate(${hud.playerYawDeg})`}>
+              <polygon points="0,-5 3.8,4 0,2 -3.8,4" fill="#ffffff" stroke="#020617" strokeWidth="1" />
+            </g>
+          </svg>
+        </button>
+      </div>
+
+      {/* Middle-Left Floating Pal & Loot Feed (Matches Image 1 "Panthalus ate Red Berries.") */}
+      {hud.recentLoot.length > 0 && (
+        <div className="absolute left-3 top-1/2 -translate-y-1/2 hidden sm:flex flex-col items-start gap-1 max-w-[260px]">
+          {hud.recentLoot.slice(0, 3).map((item) => (
+            <div
+              key={item.id}
+              className="flex items-center gap-1.5 text-xs font-medium text-cyan-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+            >
+              {activePal && (
+                <span className="w-5 h-5 rounded-full bg-slate-950/70 border border-white/20 flex items-center justify-center shrink-0">
+                  <CreaturePortrait speciesId={activePal.speciesId} size={15} />
+                </span>
+              )}
+              <span className="truncate">{item.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 2. Bottom-Left Panel: All Held Party Pokemon + Selected Pal + Player Shield/HP/Hunger + Thermometer & Sun/Moon Dial */}
+      <div className="absolute bottom-3 left-3 flex flex-col items-start gap-1.5 pointer-events-auto max-w-[300px]">
+        {partyPals.length > 0 && (
+          <div className="flex flex-col gap-1.5 w-full">
+            {/* Compact Full-Party Row showing ALL held party Pokemon & who is currently out */}
+            <div className="flex items-center gap-1 flex-wrap">
+              {partyPals.map((pal, idx) => {
+                const isSelected = idx === safePartyIdx;
+                const isOut = hud.activeCompanionUids.includes(pal.uid);
+                const isMounted = hud.mountedPalUid === pal.uid;
+                const isKo = pal.hp <= 0;
+                return (
+                  <button
+                    key={pal.uid}
+                    type="button"
+                    onClick={() => onSelectPartySlot(idx)}
+                    onDoubleClick={() => onTogglePalOut(pal.uid)}
+                    title={`${pal.nickname} Lv.${pal.level} · ${isOut ? 'Out' : isKo ? 'KO' : 'In Sphere'}`}
+                    className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer border ${
+                      isSelected
+                        ? 'bg-slate-900/90 border-amber-300 ring-2 ring-amber-300/45 scale-105'
+                        : isOut
+                        ? 'bg-emerald-950/80 border-emerald-400/80'
+                        : 'bg-slate-950/75 border-white/20 hover:border-white/45'
+                    } ${isKo ? 'opacity-50 grayscale' : ''}`}
+                  >
+                    <CreaturePortrait speciesId={pal.speciesId} size={23} />
+                    <span className="absolute -top-1 -left-1 w-3.5 h-3.5 rounded-full text-[8px] font-mono-num font-bold flex items-center justify-center bg-slate-950 text-white border border-white/25">
+                      {idx + 1}
+                    </span>
+                    {(isOut || isMounted) && (
+                      <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded-full text-[7px] font-bold uppercase bg-emerald-400 text-slate-950 leading-tight shadow">
+                        {isMounted ? 'RIDE' : 'OUT'}
+                      </span>
+                    )}
+                    {!isOut && isKo && (
+                      <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded-full text-[7px] font-bold bg-rose-500 text-white leading-tight">
+                        KO
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              <span className="text-[10px] font-mono-num text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ml-1">
+                {hud.activeCompanionUids.length}/{hud.maxActiveSquad} Out
+              </span>
+            </div>
+
+            {/* Image-1 Party Carousel: [1] Prev · ([E] Active Hero) · Next [3] */}
+            {activePal && activePalSpec && (
+              <div className="flex flex-col items-center w-[235px]">
+                <div className="flex items-center justify-center gap-3">
+                  {prevPal ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPartySlot(safePartyIdx - 1)}
+                      title={`Previous: ${prevPal.nickname} [${kLabel('partyPrev')}]`}
+                      className="relative w-10 h-10 rounded-full bg-slate-950/75 border border-white/30 hover:border-white/60 flex items-center justify-center cursor-pointer shadow-lg"
+                    >
+                      <CreaturePortrait speciesId={prevPal.speciesId} size={30} />
+                      <span className="absolute -left-2.5 top-1/2 -translate-y-1/2 px-1 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold leading-none shadow">
+                        {kLabel('partyPrev')}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-10 h-10" />
+                  )}
+
+                  {/* Hero Pal Circle with Top [E] Badge & Cyan Active Ring */}
+                  <button
+                    type="button"
+                    onClick={onSummonPal}
+                    title={
+                      activePalIsOut
+                        ? `Return ${activePal.nickname} [${kLabel('summonRecall')}]`
+                        : `Summon ${activePal.nickname} [${kLabel('summonRecall')}]`
+                    }
+                    className={`relative w-14 h-14 rounded-full flex items-center justify-center cursor-pointer transition-all border-2 shadow-xl ${
+                      activePal.hp <= 0
+                        ? 'bg-slate-950/85 border-rose-500/75 grayscale'
+                        : activePalIsOut
+                        ? 'bg-cyan-950/75 border-cyan-300 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
+                        : 'bg-slate-950/80 border-sky-300/60 hover:border-amber-300'
+                    }`}
+                  >
+                    <CreaturePortrait speciesId={activePal.speciesId} size={44} />
+                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold leading-none shadow">
+                      {kLabel('summonRecall')}
+                    </span>
+                    <span
+                      className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full text-[8px] font-bold uppercase leading-none shadow ${
+                        activePal.hp <= 0
+                          ? 'bg-rose-500 text-white'
+                          : activePalIsMounted
+                          ? 'bg-sky-400 text-slate-950'
+                          : activePalIsOut
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'bg-slate-900 text-slate-200 border border-white/25'
+                      }`}
+                    >
+                      {activePal.hp <= 0
+                        ? 'KO'
+                        : activePalIsMounted
+                        ? 'Ride'
+                        : activePalIsOut
+                        ? 'Out'
+                        : 'Ready'}
+                    </span>
+                  </button>
+
+                  {nextPal ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPartySlot(safePartyIdx + 1)}
+                      title={`Next: ${nextPal.nickname} [${kLabel('partyNext')}]`}
+                      className="relative w-10 h-10 rounded-full bg-slate-950/75 border border-white/30 hover:border-white/60 flex items-center justify-center cursor-pointer shadow-lg"
+                    >
+                      <CreaturePortrait speciesId={nextPal.speciesId} size={30} />
+                      <span className="absolute -right-2.5 top-1/2 -translate-y-1/2 px-1 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold leading-none shadow">
+                        {kLabel('partyNext')}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-10 h-10" />
+                  )}
+                </div>
+
+                {/* Element Icon + Lv.XX + Pal Name + Slim Green Health Bar */}
+                <div className="w-full mt-2 px-1">
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-sm rotate-45 shrink-0 border border-white/40"
+                        style={{ backgroundColor: ELEMENT_COLORS[activePalSpec.element] }}
+                      />
+                      <span className="px-1 rounded bg-slate-950/85 border border-white/25 font-mono-num text-[10px] font-bold text-white shrink-0">
+                        {activePal.level}
+                      </span>
+                      <span className="font-display font-semibold text-white truncate">
+                        {activePal.nickname}
+                      </span>
+                    </div>
+                    {activePal.hp < activePal.maxHp ? (
+                      <button
+                        type="button"
+                        onClick={() => onFeedPal(activePal.uid)}
+                        title="Feed/Revive Pal"
+                        className="text-[10px] font-mono-num font-bold text-emerald-300 hover:text-emerald-200 cursor-pointer shrink-0"
+                      >
+                        {activePal.hp <= 0 ? 'Revive' : `${activePal.hp}/${activePal.maxHp}`}
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-mono-num text-white/90 shrink-0">
+                        {activePal.hp}/{activePal.maxHp}
+                      </span>
+                    )}
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-950/75 border border-white/15 rounded-sm overflow-hidden mt-0.5">
+                    <div
+                      className={`h-full transition-all ${
+                        activePal.hp / Math.max(1, activePal.maxHp) <= 0.3
+                          ? 'bg-rose-400'
+                          : 'bg-emerald-400'
+                      }`}
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, (activePal.hp / Math.max(1, activePal.maxHp)) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 mt-1">
+                    <div className="h-1 bg-slate-950/80 rounded-sm overflow-hidden" title={`Stamina: ${activePal.stamina ?? 100}/${activePal.maxStamina ?? 100}`}>
+                      <div
+                        className="h-full bg-amber-400 transition-all"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, ((activePal.stamina ?? 100) / Math.max(1, activePal.maxStamina ?? 100)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="h-1 bg-slate-950/80 rounded-sm overflow-hidden" title={`Energy: ${activePal.energy ?? 100}/${activePal.maxEnergy ?? 100}`}>
+                      <div
+                        className="h-full bg-sky-400 transition-all"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, ((activePal.energy ?? 100) / Math.max(1, activePal.maxEnergy ?? 100)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Image-1 Bottom-Left Player Bars + Vertical Thermometer + Sun/Moon Dial */}
+        <div className="flex items-center gap-2.5 pt-0.5">
+          <div className="space-y-1 w-[190px]">
+            {/* Blue Shield Bar */}
+            <div className="flex items-center gap-1.5">
+              <Shield className="w-3 h-3 text-sky-300 shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
+              <div className="relative flex-1 h-2 bg-slate-950/70 rounded-sm overflow-hidden border border-white/15">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all"
+                  style={{ width: `${shieldPct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Green Player Health Bar */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onEatBerry}
+                title={healCount > 0 ? `Eat Food [${kLabel('eatBerry')}] (${healCount} left)` : 'Health'}
+                className="shrink-0 cursor-pointer"
+              >
+                <Heart className="w-3.5 h-3.5 text-white fill-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]" />
+              </button>
+              <div className="relative flex-1 h-4 bg-slate-950/75 rounded-sm overflow-hidden border border-white/20">
+                <div
+                  className={`h-full transition-all ${
+                    hpPct <= 25 ? 'bg-rose-500' : 'bg-gradient-to-r from-emerald-500 to-green-400'
+                  }`}
+                  style={{ width: `${hpPct}%` }}
+                />
+                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-mono-num font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  {hud.playerHp} / {hud.playerMaxHp}
+                </span>
+              </div>
+            </div>
+
+            {/* Orange Food/Hunger Bar with White Utensils/Food Icon (Exact Image 1) + Slim Stamina */}
+            <div className="flex items-center gap-1.5">
+              <Utensils className="w-3 h-3 text-white shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]" />
+              <div className="flex-1 space-y-0.5">
+                <div className="relative w-full h-2 bg-slate-950/75 rounded-sm overflow-hidden border border-white/15">
+                  <div
+                    className="h-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all"
+                    style={{ width: `${hungerPct}%` }}
+                  />
+                </div>
+                {staminaPct < 99 && (
+                  <div className="relative w-full h-1 bg-slate-950/70 rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-amber-300 transition-all"
+                      style={{ width: `${staminaPct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Thermometer + Sun/Moon Circular Dial */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              title={
+                hud.playerTemp < 0
+                  ? 'Cold Climate'
+                  : hud.playerTemp > 0
+                  ? 'Hot Climate'
+                  : 'Mild Climate'
+              }
+              className="w-6 h-10 rounded-full bg-slate-950/65 border border-white/25 flex flex-col items-center justify-center gap-0.5 shadow-lg"
+            >
+              <Thermometer
+                className={`w-3.5 h-3.5 ${
+                  hud.playerTemp < 0
+                    ? 'text-cyan-300'
+                    : hud.playerTemp > 0
+                    ? 'text-orange-400'
+                    : 'text-white'
+                }`}
+              />
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  hud.playerTemp < 0
+                    ? 'bg-cyan-400'
+                    : hud.playerTemp > 0
+                    ? 'bg-orange-400'
+                    : 'bg-emerald-400'
+                }`}
+              />
+            </div>
+
+            <div
+              title={`Time: ${hud.timeOfDayLabel}`}
+              className="w-9 h-9 rounded-full bg-slate-950/65 border border-white/25 flex flex-col items-center justify-center shadow-lg"
+            >
+              {hud.isNight ? (
+                <Moon className="w-4 h-4 text-sky-300" />
+              ) : (
+                <Sun className="w-4 h-4 text-white" />
+              )}
+              <span className="text-[8px] font-mono-num text-white/85 leading-none mt-0.5">
+                {hud.timeOfDayLabel}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-Center Mount Controls + Active Pal Skills Diamond (Exact Image 1 Style when Mounted) */}
+      {hud.mountedPalUid && hud.mountedSpeciesId && !hud.buildMode && mountedSpec && (
+        <div className="hidden md:flex items-center gap-3 absolute bottom-4 left-1/2 -translate-x-1/2 bg-slate-950/45 backdrop-blur-sm border border-white/15 rounded-xl px-3.5 py-2 shadow-xl">
+          {/* Left Side: Rise / Descend / Dismount */}
+          <div className="flex flex-col items-end gap-1 text-[11px] font-medium text-white">
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-200">{hud.isRidingFlight ? 'Rise' : 'Jump'}</span>
+              <ChevronUp className="w-3 h-3 text-slate-300" />
+              <kbd className="px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold">
+                {kLabel('jumpGlide')}
+              </kbd>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-200">{hud.isRidingFlight ? 'Descend' : 'Dodge'}</span>
+              <ChevronDown className="w-3 h-3 text-slate-300" />
+              <kbd className="px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold">
+                {kLabel('dodgeRoll')}
+              </kbd>
+            </div>
+            <div className="flex items-center gap-1.5 mt-0.5">
+              <kbd className="px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold">
+                {kLabel('interact')}
+              </kbd>
+              <span className="text-amber-200">Dismount</span>
+            </div>
+          </div>
+
+          {/* Center Tilted Mount Diamond */}
+          <div className="w-11 h-11 rotate-45 rounded-md bg-slate-900/90 border border-white/40 flex items-center justify-center mx-1 shrink-0">
+            <div className="-rotate-45">
+              <CreaturePortrait speciesId={hud.mountedSpeciesId} size={32} />
+            </div>
+          </div>
+
+          {/* Right Side: Mounted Pal's Signature Active Skills */}
+          <div className="flex flex-col items-start gap-1 text-[11px] font-medium text-white min-w-[140px]">
+            {mountedSkills.length > 0 ? (
+              mountedSkills.map((sk, idx) => (
+                <div key={sk.name} className="flex items-center gap-1.5">
+                  <span
+                    className="w-4 h-4 rounded-sm flex items-center justify-center text-[9px] font-mono-num font-bold text-slate-950 shrink-0"
+                    style={{ backgroundColor: ELEMENT_COLORS[sk.element] }}
+                  >
+                    {idx + 1}
+                  </span>
+                  <span className="text-white truncate drop-shadow">{sk.name}</span>
+                </div>
+              ))
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="w-4 h-4 rounded-sm shrink-0"
+                  style={{ backgroundColor: ELEMENT_COLORS[mountedSpec.element] }}
+                />
+                <span className="text-white">{mountedSpec.skillName}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Bottom-Right Panel: Command/Summon/Sphere Prompts + Pal Sphere & Weapon Cards */}
+      <div className="absolute bottom-3 right-3 flex flex-col items-end gap-1.5 pointer-events-auto">
+        {!hud.buildMode && (
+          <div className="flex flex-col items-end gap-1 text-[11px] font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+            <button
+              type="button"
+              onClick={() => {
+                const order: PalCommandMode[] = ['aggressive', 'focus', 'passive'];
+                const next = order[(order.indexOf(hud.palCommandMode) + 1) % order.length];
+                onSelectCommandMode(next);
+              }}
+              title={`Click or hold [${kLabel('commandWheel')}] for Pet Orders`}
+              className="flex items-center gap-2 hover:text-amber-200 cursor-pointer transition-colors"
+            >
+              <span>
+                Command Pal{' '}
+                <span className="text-[10px] text-amber-300 uppercase">({hud.palCommandMode})</span>
+              </span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('commandWheel')}
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={onSummonPal}
+              className="flex items-center gap-2 hover:text-cyan-200 cursor-pointer transition-colors"
+            >
+              <span>Summon Pal</span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('summonRecall')}
+              </kbd>
+            </button>
+
+            <div className="flex items-center gap-2">
+              <span>Throw Pal Sphere</span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('aimThrowSphere')}
+              </kbd>
+            </div>
+          </div>
+        )}
+
+        {/* Side-by-Side Pal Sphere & Equipped Weapon Cards (Exact Image 1 Dark-Teal/Gold Style) */}
+        <div className="flex items-stretch gap-2">
+          <button
+            type="button"
+            onClick={cycleNextSphere}
+            title="Click or press [V] to switch Pal Sphere"
+            className="w-[108px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/80 to-amber-950/65 backdrop-blur-md border border-amber-300/35 hover:border-cyan-300/80 shadow-2xl cursor-pointer transition-colors flex flex-col"
+          >
+            <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/80 truncate text-center border-b border-white/15">
+              {sphereSpec.name}
+            </div>
+            <div className="flex items-center justify-between px-2.5 py-1.5">
+              <ItemIcon kind={`sphere:${hud.equippedSphere}`} size={28} className="shrink-0" />
+              <span
+                className={`font-mono-num text-lg font-bold leading-none drop-shadow ${
+                  sphereCount > 0 ? 'text-white' : 'text-rose-400'
+                }`}
+              >
+                {String(sphereCount).padStart(3, '0')}
+              </span>
+            </div>
+            <div className="flex items-center justify-center gap-1 pb-1 text-[9px] font-mono-num text-slate-200/90">
+              <span className="px-1 rounded bg-white text-slate-950 font-bold">V</span>
+              <span>⇄</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={cycleNextWeapon}
+            title="Click or Scroll Mouse Wheel to switch Weapon"
+            className="w-[138px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/80 to-amber-950/65 backdrop-blur-md border border-amber-300/35 hover:border-amber-300/85 shadow-2xl cursor-pointer transition-colors flex flex-col"
+          >
+            <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/80 truncate text-center border-b border-white/15">
+              {weaponSpec.name}
+            </div>
+            <div className="flex items-center justify-between px-2.5 py-1.5">
+              <ItemIcon kind={`weapon:${hud.equippedWeapon}`} size={28} className="shrink-0" />
+              <div className="flex flex-col items-end">
+                <span className="font-mono-num text-sm font-bold text-cyan-300 leading-none">
+                  {weaponIdx + 1}
+                </span>
+                <span className="font-mono-num text-[10px] text-white/85 leading-none mt-0.5 flex items-center gap-0.5">
+                  <Flame className="w-2.5 h-2.5 text-amber-300" />
+                  {weaponSpec.damage}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center justify-center gap-1 pb-1 text-[9px] font-mono-num text-slate-200/90">
+              <span>
+                {weaponIdx + 1}/{hud.ownedWeapons.length}
+              </span>
+              <span>⇄</span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {/* Projected 3D Egg Incubator Timer Cards */}
+      {hud.incubatorOverlays.map((inc) => {
+        const rem = Math.ceil(inc.remainingSec);
+        const hrs = Math.floor(rem / 3600);
+        const mins = Math.floor((rem % 3600) / 60);
+        const secs = rem % 60;
+        const timerStr = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        const pct = Math.max(
+          0,
+          Math.min(100, ((inc.totalSec - inc.remainingSec) / Math.max(1, inc.totalSec)) * 100)
+        );
+        return (
+          <div
+            key={inc.structureId}
+            style={{ left: `${inc.x * 100}%`, top: `${inc.y * 100}%` }}
+            className="absolute -translate-x-1/2 -translate-y-full pb-2"
+          >
+            <div className="bg-slate-950/92 border border-white/20 rounded-xl px-3 py-2 min-w-[215px] shadow-2xl space-y-1.5">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-full border-2 border-amber-400/80 bg-slate-900 flex items-center justify-center shrink-0">
+                    <ItemIcon kind={`mat:${EGG_SPECS[inc.eggKind].invKey}`} size={22} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate">{inc.eggName}</div>
+                    <div className="text-[10px] text-emerald-300 font-medium truncate">
+                      {inc.ready ? 'Ready to Hatch!' : inc.comfortLabel}
+                    </div>
+                  </div>
+                </div>
+                <span className={`font-mono-num text-sm font-bold shrink-0 ${inc.ready ? 'text-emerald-300' : 'text-white'}`}>
+                  {inc.ready ? '00:00:00' : timerStr}
+                </span>
+              </div>
+
+              <div className="w-full h-2 bg-slate-800 rounded-sm overflow-hidden">
+                <div
+                  className={`h-full transition-all ${inc.ready ? 'bg-emerald-400' : 'bg-teal-500'}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] font-mono-num">
+                <span className="text-slate-300">Speed: +{Math.round((inc.speedMult - 1) * 100)}%</span>
+                <span className={inc.ready ? 'text-emerald-300 font-bold' : 'text-sky-300'}>
+                  {inc.ready ? `[${kLabel('interact')}] Hatch!` : `[${kLabel('interact')}] Open`}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Projected 3D Targeted Harvest Node Card */}
+      {!hud.targetPal &&
+        hud.targetNode &&
+        hud.targetNode.x > 0.08 &&
+        hud.targetNode.x < 0.92 &&
+        hud.targetNode.y > 0.14 &&
+        hud.targetNode.y < 0.85 && (
+          <div
+            style={{ left: `${hud.targetNode.x * 100}%`, top: `${hud.targetNode.y * 100}%` }}
+            className="absolute -translate-x-1/2 -translate-y-full pb-2"
+          >
+            <div className="bg-slate-950/92 border border-amber-400/45 rounded-lg px-3 py-1.5 min-w-[175px] shadow-xl">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white truncate">{hud.targetNode.name}</span>
+                <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                  {hud.targetNode.hp}/{hud.targetNode.maxHp}
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-slate-800 rounded-sm overflow-hidden mt-1">
+                <div
+                  className="h-full bg-amber-400 transition-all"
+                  style={{ width: `${(hud.targetNode.hp / Math.max(1, hud.targetNode.maxHp)) * 100}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-slate-300 mt-1">
+                <span>Click [LMB] to Break</span>
+                <span className="text-emerald-300 font-semibold">+{hud.targetNode.dropLabel}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Projected 3D Target Creature Nameplate */}
+      {hud.targetPal &&
+        hud.targetPal.x > 0.05 &&
+        hud.targetPal.x < 0.95 &&
+        hud.targetPal.y > 0.14 &&
+        hud.targetPal.y < 0.84 && (
+          <div
+            style={{ left: `${hud.targetPal.x * 100}%`, top: `${hud.targetPal.y * 100}%` }}
+            className="absolute -translate-x-1/2 -translate-y-full pb-2"
+          >
+            <div
+              className={`bg-slate-950/92 border rounded-lg px-3 py-1.5 min-w-[180px] ${
+                hud.targetPal.isDead
+                  ? 'border-slate-600 opacity-85'
+                  : hud.targetPal.isCritical
+                  ? 'border-rose-500/70'
+                  : 'border-white/15'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white">{hud.targetPal.name}</span>
+                <span
+                  className="font-mono-num font-bold text-[11px]"
+                  style={{ color: ELEMENT_COLORS[hud.targetPal.element] }}
+                >
+                  Lv.{hud.targetPal.level} · {hud.targetPal.element}
+                </span>
+              </div>
+              {hud.targetPal.signatureSkill && (
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300 mt-0.5">
+                  <span className="truncate text-cyan-200">{hud.targetPal.signatureSkill}</span>
+                  {hud.targetPal.powerRating !== undefined && (
+                    <span className="font-mono-num text-amber-300 font-semibold shrink-0">
+                      PWR {hud.targetPal.powerRating}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="w-full h-1.5 bg-slate-800 rounded-sm overflow-hidden mt-1">
+                <div
+                  className={`h-full ${hud.targetPal.isCritical ? 'bg-rose-400' : 'bg-rose-500'}`}
+                  style={{ width: `${(hud.targetPal.hp / Math.max(1, hud.targetPal.maxHp)) * 100}%` }}
+                />
+              </div>
+              {(hud.targetPal.maxStamina !== undefined || hud.targetPal.maxEnergy !== undefined) && (
+                <div className="grid grid-cols-2 gap-1 mt-1">
+                  <div className="h-1 bg-slate-900 rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-amber-400"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, ((hud.targetPal.stamina ?? 100) / Math.max(1, hud.targetPal.maxStamina ?? 100)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="h-1 bg-slate-900 rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-sky-400"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, ((hud.targetPal.energy ?? 100) / Math.max(1, hud.targetPal.maxEnergy ?? 100)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center justify-between text-[11px] font-mono-num mt-1">
+                {hud.targetPal.isDead ? (
+                  <span className="text-slate-400 font-semibold">Knocked Out</span>
+                ) : hud.targetPal.isDizzy ? (
+                  <span className="text-amber-300 font-semibold">DIZZY (+25%)</span>
+                ) : hud.targetPal.isRolling ? (
+                  <span className="text-sky-300 font-semibold">ROLLING</span>
+                ) : hud.targetPal.isShocked ? (
+                  <span className="text-yellow-300 font-semibold">SHOCKED</span>
+                ) : hud.targetPal.isStunned ? (
+                  <span className="text-amber-300 font-semibold">STUNNED (+25%)</span>
+                ) : hud.targetPal.isCritical ? (
+                  <span className="text-rose-300 font-semibold">LOW HEALTH!</span>
+                ) : (
+                  <span className="text-slate-400">
+                    {hud.targetPal.hp}/{hud.targetPal.maxHp}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Projected 3D Progressive Palworld Capture Ring Gauge */}
+      {hud.captureWobbles.map((cw) => {
+        const isCaught = cw.status === 'caught';
+        const isEscaped = cw.status === 'escaped';
+        const ringColor = isCaught
+          ? '#facc15'
+          : isEscaped
+          ? '#f87171'
+          : cw.chancePct >= 70
+          ? '#4ade80'
+          : '#38bdf8';
+        const r = 27;
+        const circ = 2 * Math.PI * r;
+        const dashOffset = circ * (1 - Math.max(0, Math.min(100, cw.chancePct)) / 100);
+        return (
+          <div
+            key={cw.id}
+            style={{ left: `${cw.x * 100}%`, top: `${cw.y * 100}%` }}
+            className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center gap-1 pointer-events-none select-none"
+          >
+            <div className="relative w-16 h-16 flex items-center justify-center">
+              <svg className="w-16 h-16 -rotate-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]" viewBox="0 0 64 64">
+                <circle cx="32" cy="32" r={r} fill="rgba(7,12,20,0.78)" stroke="rgba(255,255,255,0.16)" strokeWidth="5" />
+                <circle
+                  cx="32"
+                  cy="32"
+                  r={r}
+                  fill="none"
+                  stroke={ringColor}
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  strokeDasharray={circ}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+                <span
+                  className="font-mono-num text-sm font-black tracking-tight"
+                  style={{ color: ringColor, textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
+                >
+                  {cw.chancePct}%
+                </span>
+              </div>
+            </div>
+            <div className="bg-slate-950/90 border border-white/15 rounded-md px-2.5 py-0.5 text-center shadow-lg">
+              <div className="text-[11px] font-bold text-white leading-tight whitespace-nowrap">
+                {cw.speciesName} ·{' '}
+                <span style={{ color: ringColor }}>{cw.stageLabel ?? `Shake ${cw.wobblesDone + 1}/3`}</span>
+              </div>
+              {!isCaught && !isEscaped && (
+                <div className="flex items-center justify-center gap-1 mt-0.5">
+                  {[0, 1, 2].map((dot) => (
+                    <span
+                      key={dot}
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        dot <= cw.wobblesDone ? 'bg-cyan-300' : 'bg-slate-600'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Projected 3D Floating Combat Damage Numbers */}
+      {hud.floatingDamages.map((fd) => (
+        <div
+          key={fd.id}
+          style={{
+            left: `${fd.x * 100}%`,
+            top: `${fd.y * 100}%`,
+            color: fd.color,
+            transform: `translate(-50%, -50%) scale(${fd.scale})`,
+          }}
+          className="absolute font-display font-bold text-base drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] whitespace-nowrap"
+        >
+          {fd.tag && <span className="text-[10px] mr-1 uppercase">{fd.tag}</span>}
+          {fd.value}
+        </div>
+      ))}
+
+      {/* Center Reticle (Only shown when aiming bow/gun with RMB or guarding; zero Pal Ball reticle) */}
+      {(hud.isAimingWeapon || hud.isGuarding || hud.fluffyShieldActive || hud.chargeRatio > 0) && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-2">
+          {hud.isAimingWeapon ? (
+            <Crosshair className="w-7 h-7 text-amber-300" />
+          ) : hud.isGuarding ? (
+            <div className="w-6 h-6 rounded-full border-2 border-sky-300 bg-sky-400/20" />
+          ) : null}
+          {hud.fluffyShieldActive && (
+            <div className="px-2 py-0.5 rounded bg-slate-950/85 border border-sky-400/50 text-[10px] font-semibold text-sky-300 whitespace-nowrap">
+              Fluffy Shield Active
+            </div>
+          )}
+          {hud.chargeRatio > 0 && (
+            <div className="w-20 h-1.5 bg-slate-900 border border-white/25 rounded-sm overflow-hidden">
+              <div
+                className={`h-full ${hud.chargeRatio >= 0.95 ? 'bg-amber-400' : 'bg-sky-400'}`}
+                style={{ width: `${Math.round(hud.chargeRatio * 100)}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Hold [T] Pet Orders Radial Menu */}
+      {commandWheelOpen && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 pointer-events-auto">
+          <div className="bg-slate-900 border border-white/20 rounded-2xl p-5 w-[min(390px,92vw)] shadow-2xl space-y-3">
+            <div className="text-center">
+              <div className="font-display text-base font-bold text-white">Pet Orders</div>
+              <div className="text-xs text-slate-400">Tell your active pet how to act during a fight</div>
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              {(
+                [
+                  {
+                    mode: 'aggressive',
+                    title: 'Attack Together',
+                    desc: 'Fight nearby wild creatures and camp attackers automatically.',
+                    accent: 'border-rose-400/50 text-rose-200',
+                  },
+                  {
+                    mode: 'focus',
+                    title: 'Hit My Target',
+                    desc: 'Only attack the creature you hit last.',
+                    accent: 'border-amber-400/50 text-amber-200',
+                  },
+                  {
+                    mode: 'passive',
+                    title: 'Hold Fire (Safe for Catching)',
+                    desc: 'Stop attacking so you can catch weak creatures safely!',
+                    accent: 'border-emerald-400/50 text-emerald-200',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = hud.palCommandMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={() => onSelectCommandMode(opt.mode)}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active ? 'bg-sky-500/20 border-sky-400' : `bg-slate-950/85 ${opt.accent} hover:bg-slate-800`
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-white">{opt.title}</span>
+                      {active && <span className="text-[11px] font-bold text-sky-300">ON</span>}
+                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">{opt.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Center Toast & Interaction Prompts */}
+      {hud.statusBanner && (
+        <div
+          className={`absolute ${
+            hud.buildMode ? 'bottom-28' : hud.mountedPalUid ? 'bottom-24' : 'bottom-4'
+          } left-1/2 -translate-x-1/2 max-w-[min(420px,calc(100vw-340px))] text-center bg-slate-950/92 border border-amber-400/40 text-amber-200 px-3.5 py-1.5 rounded-lg text-xs font-medium shadow-lg`}
+        >
+          {hud.statusBanner}
+        </div>
+      )}
+
+      {!hud.mountedPalUid && hud.interactionPrompt && (
+        <div
+          className={`absolute ${
+            hud.buildMode ? 'bottom-36' : 'bottom-14'
+          } left-1/2 -translate-x-1/2 bg-slate-950/90 text-white px-4 py-1.5 rounded-xl text-xs font-medium shadow-lg whitespace-nowrap`}
+        >
+          {hud.interactionPrompt}
+        </div>
+      )}
+
+      {!hud.mountedPalUid && !hud.interactionPrompt && hud.nearbyRidePalName && (
+        <div
+          className={`absolute ${
+            hud.buildMode ? 'bottom-36' : 'bottom-14'
+          } left-1/2 -translate-x-1/2 bg-slate-950/90 text-cyan-200 px-4 py-1.5 rounded-xl text-xs font-medium shadow-lg whitespace-nowrap`}
+        >
+          [{kLabel('interact')}] Ride {hud.nearbyRidePalName}
+        </div>
+      )}
+
+      {!hud.mountedPalUid &&
+        !hud.interactionPrompt &&
+        !hud.nearbyRidePalName &&
+        hud.demolishTargetName &&
+        !hud.buildMode && (
+          <div className="absolute bottom-14 left-1/2 -translate-x-1/2 bg-slate-950/90 text-rose-200 px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap">
+            [{kLabel('rotateOrDemolish')}] Remove {hud.demolishTargetName} (75% Back)
+          </div>
+        )}
+
+      {/* Bottom-Center Build Dock (Shown ONLY in Active Build Mode [B]) */}
+      {hud.buildMode && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-auto max-w-[min(780px,calc(100vw-430px))] min-w-[320px] bg-slate-950/95 border border-emerald-400/40 rounded-xl p-2.5 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2 text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'Bedroom', label: 'Beds & Drawers' },
+                  { id: 'Furniture', label: 'Home & Kitchen' },
+                  { id: 'Structure', label: 'House' },
+                  { id: 'Station', label: 'Camp & Work' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setBuildCat(tab.id)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    buildCat === tab.id
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              <span className="text-[11px] font-semibold text-emerald-300 ml-1 whitespace-nowrap">
+                · {hud.buildValid ? 'Place (LMB)' : 'Blocked / Need Items'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onRotateBuild}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCw className="w-3 h-3" /> Turn [{kLabel('rotateOrDemolish')}]
+              </button>
+              <button
+                type="button"
+                onClick={onToggleBuildMode}
+                className="px-2.5 py-1 rounded bg-rose-500/80 hover:bg-rose-500 text-white whitespace-nowrap cursor-pointer"
+              >
+                Close [{kLabel('toggleBuild')}]
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {BUILD_PIECES.filter((bp) => {
+              if (buildCat === 'all') return true;
+              if (buildCat === 'Station') return bp.category === 'Station' || bp.category === 'Core' || bp.category === 'Defense';
+              return bp.category === buildCat;
+            }).map((bp) => {
+              const selected = hud.selectedBuildPiece === bp.id;
+              return (
+                <button
+                  key={bp.id}
+                  type="button"
+                  onClick={() => onSelectBuildPiece(bp.id)}
+                  title={bp.description}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left shrink-0 cursor-pointer ${
+                    selected
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-300 font-semibold'
+                      : 'bg-slate-900 text-slate-200 border-white/10 hover:border-white/30'
+                  }`}
+                >
+                  <ItemIcon kind={`build:${bp.id}`} size={24} className="shrink-0" />
+                  <div>
+                    <div className="text-xs whitespace-nowrap">{bp.name}</div>
+                    <div className={`text-[10px] font-mono-num ${selected ? 'text-slate-900' : 'text-slate-400'}`}>
+                      {Object.entries(bp.cost)
+                        .map(([k, v]) => `${v} ${k === 'aetherShard' ? 'Shd' : k.slice(0, 3)}`)
+                        .join(' · ')}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile / Touch Virtual Controls (Raised cleanly above Bottom HUD Clusters) */}
+      {hud.touchControlsEnabled && (
+        <>
+          <div
+            className="absolute bottom-56 left-4 w-28 h-28 rounded-full bg-slate-950/60 border border-white/20 pointer-events-auto flex items-center justify-center touch-none"
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              moveOriginRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchMove={(e) => {
+              const t = e.touches[0];
+              if (!moveOriginRef.current) return;
+              const dx = Math.max(-1, Math.min(1, (t.clientX - moveOriginRef.current.x) / 42));
+              const dy = Math.max(-1, Math.min(1, -(t.clientY - moveOriginRef.current.y) / 42));
+              onTouchMove(dx, dy);
+            }}
+            onTouchEnd={() => {
+              moveOriginRef.current = null;
+              onTouchMove(0, 0);
+            }}
+          >
+            <span className="text-[11px] text-slate-300 font-medium">Move</span>
+          </div>
+
+          <div
+            className="absolute inset-y-20 right-0 w-1/2 pointer-events-auto touch-none"
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              lookTouchRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchMove={(e) => {
+              const t = e.touches[0];
+              if (!lookTouchRef.current) return;
+              onTouchLook(t.clientX - lookTouchRef.current.x, t.clientY - lookTouchRef.current.y);
+              lookTouchRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={() => {
+              lookTouchRef.current = null;
+            }}
+          />
+
+          <div className="absolute bottom-52 right-4 flex flex-col gap-2 pointer-events-auto">
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => onTouchAction('jump')}
+                className="px-4 py-3 rounded-xl bg-sky-500/85 text-slate-950 font-bold text-xs"
+              >
+                Jump
+              </button>
+              <button
+                type="button"
+                onClick={() => onTouchAction('dodge')}
+                className="px-3 py-3 rounded-xl bg-slate-800/90 text-white font-semibold text-xs border border-white/15"
+              >
+                <Shield className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => onTouchAction('attack')}
+                className="px-4 py-3 rounded-xl bg-amber-400/90 text-slate-950 font-bold text-xs"
+              >
+                Attack
+              </button>
+              <button
+                type="button"
+                onClick={() => onTouchAction('sphere')}
+                className="px-4 py-3 rounded-xl bg-cyan-400/90 text-slate-950 font-bold text-xs"
+              >
+                Throw Ball
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

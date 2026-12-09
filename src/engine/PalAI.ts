@@ -1,0 +1,4404 @@
+import * as THREE from 'three';
+import {
+  ELEMENT_COLORS,
+  ElementType,
+  FloatingDamage,
+  ISLANDS,
+  Inventory,
+  PAL_SPECIES,
+  PalCommandMode,
+  PalInstance,
+  PalSpeciesId,
+  SIZE_TIER_STATS,
+  SPHERES,
+  STRANGER_CAMPS,
+  SizeTier,
+  SphereTier,
+  TargetPalUi,
+  TargetNodeUi,
+  BossBannerUi,
+  CaptureWobbleUi,
+  calculateCombatDamage,
+  getElementMultiplier,
+  getPalSizeTier,
+} from '../types/aether';
+import { Archipelago, HarvestNode } from './Archipelago';
+import { BaseBuilder } from './BaseBuilder';
+import { DynamicEntityCollider, PhysicsWorld } from './PhysicsWorld';
+import { PalVisualRig, animatePalRig, createPalVisualRig, createStrangerVisualRig } from './PalFactory';
+import { soundFX } from '../audio/SoundFX';
+
+export interface ActiveWorldPal {
+  uid: string;
+  speciesId: PalSpeciesId;
+  level: number;
+  hp: number;
+  maxHp: number;
+  attack: number;
+  stars?: number;
+  isAlpha: boolean;
+  isRaider?: boolean;
+  isStranger?: boolean;
+  campId?: string;
+  role: 'wild' | 'companion' | 'worker';
+  aiState: 'wander' | 'aggro' | 'flee' | 'follow' | 'work' | 'retreat';
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  homePos: THREE.Vector3;
+  wanderTarget: THREE.Vector3;
+  wanderTimer: number;
+  retreatTimer?: number;
+  attackCooldown: number;
+  workTimer: number;
+  stunTimer: number;
+  isDead: boolean;
+  deathFadeTimer: number;
+  rig: PalVisualRig;
+  hiddenForCapture: boolean;
+  respawnTimer: number;
+  linkedPalUid?: string;
+  hunger: number;
+  stamina: number;
+  maxStamina: number;
+  energy: number;
+  maxEnergy: number;
+  mood?: 'calm' | 'fierce' | 'playful' | 'proud' | 'sleepy';
+  moodTimer?: number;
+  eatingTimer?: number;
+  carryingKind?: keyof Inventory;
+  carryingAmt?: number;
+  workStatus?: string;
+  zonePool?: PalSpeciesId[];
+  levelRange?: [number, number];
+  defense?: number;
+  ivHp?: number;
+  ivAtk?: number;
+  ivDef?: number;
+  rollingTimer?: number;
+  rollDirX?: number;
+  rollDirZ?: number;
+  rollAngle?: number;
+  flurryTimer?: number;
+  flurryHitsDone?: number;
+  fleeTimer?: number;
+  dizzyTimer?: number;
+  shockTimer?: number;
+  skillCooldowns?: Record<string, number>;
+  pendingSkill?: {
+    skillName: string;
+    skillElement: ElementType;
+    skillPower: number;
+    aoeRadius?: number;
+    chargeTimer: number;
+    maxCharge: number;
+    targetPos: THREE.Vector3;
+    isCasterComp: boolean;
+  };
+}
+
+type ProjectileShape =
+  | 'arrow'
+  | 'mud_glob'
+  | 'plasma_dart'
+  | 'rock_shard'
+  | 'boulder'
+  | 'seed_dart'
+  | 'power_bomb'
+  | 'orb';
+
+interface Projectile {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  damage: number;
+  stunPower: number;
+  element: ElementType | 'Physical';
+  fromPlayerTeam: boolean;
+  isBowArrow?: boolean;
+  shape: ProjectileShape;
+  spinRate?: number;
+  attackerLevel?: number;
+  attackerTier?: SizeTier;
+  attackerIsAlpha?: boolean;
+  life: number;
+  mesh: THREE.Object3D;
+  gravity?: number;
+  aoeRadius?: number;
+  aoeColorHex?: string;
+  homingDegPerSec?: number;
+  shockSec?: number;
+}
+
+interface BeamVfx {
+  mesh: THREE.Object3D;
+  life: number;
+  maxLife: number;
+  growSpeed?: number;
+}
+
+type PillarStyle = 'holy_pillar' | 'rock_lance' | 'lightning_bolt' | 'ground_slam';
+
+interface PillarTelegraph {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  timer: number;
+  damage: number;
+  element: ElementType;
+  colorHex: number;
+  aoeRadius: number;
+  fromPlayerTeam: boolean;
+  attackerLevel: number;
+  attackerTier: SizeTier;
+  attackerIsAlpha?: boolean;
+  style?: PillarStyle;
+}
+
+interface ThrownSphere {
+  id: number;
+  tier: SphereTier;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  state: 'flying' | 'wobbling' | 'caught' | 'escaped' | 'missed';
+  targetPal: ActiveWorldPal | null;
+  wobblesDone: number;
+  wobbleTimer: number;
+  stageDuration: number;
+  chance: number;
+  stageStartPct: number;
+  stageTargetPct: number;
+  displayPct: number;
+  bouncedOnce: boolean;
+  mesh: THREE.Group;
+  ringMesh: THREE.Mesh;
+  beamMesh: THREE.Mesh;
+  trailPoints: THREE.Vector3[];
+  trailMesh: THREE.Mesh;
+  trailMat: THREE.MeshBasicMaterial;
+  trailCoreLine: THREE.Line;
+  trailLineMat: THREE.LineBasicMaterial;
+  trailFadeTimer: number;
+}
+
+const MAX_SPHERE_TRAIL_PTS = 26;
+const _trailTangent = new THREE.Vector3();
+const _trailSide = new THREE.Vector3();
+const _trailUp = new THREE.Vector3();
+
+interface LootDrop {
+  pos: THREE.Vector3;
+  kind: keyof Inventory;
+  amount: number;
+  life: number;
+  mesh: THREE.Mesh;
+}
+
+interface BurstParticle {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  mesh: THREE.Mesh;
+}
+
+interface PopupDamage {
+  id: number;
+  worldPos: THREE.Vector3;
+  value: string;
+  color: string;
+  scale: number;
+  tag?: string;
+  life: number;
+}
+
+const _projVec = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _tmpVec = new THREE.Vector3();
+const _tmpVec2 = new THREE.Vector3();
+const _burstGeo = new THREE.OctahedronGeometry(0.14, 0);
+const _burstMatCache = new Map<string, THREE.MeshBasicMaterial>();
+const _projGeoCache = new Map<string, THREE.BufferGeometry>();
+const _projMatCache = new Map<string, THREE.MeshBasicMaterial>();
+
+function getCachedBurstMat(colorHex: string): THREE.MeshBasicMaterial {
+  let mat = _burstMatCache.get(colorHex);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    _burstMatCache.set(colorHex, mat);
+  }
+  return mat;
+}
+
+function getCachedProjectileGeo(isBowArrow: boolean, radius: number): THREE.BufferGeometry {
+  const key = isBowArrow ? 'arrow' : `orb_${radius.toFixed(2)}`;
+  let geo = _projGeoCache.get(key);
+  if (!geo) {
+    if (isBowArrow) {
+      geo = new THREE.CylinderGeometry(0.04, 0.04, 0.9, 6);
+      geo.rotateX(Math.PI / 2);
+    } else {
+      geo = new THREE.SphereGeometry(radius, 10, 8);
+    }
+    _projGeoCache.set(key, geo);
+  }
+  return geo;
+}
+
+function getCachedProjectileMat(colorHex: string): THREE.MeshBasicMaterial {
+  let mat = _projMatCache.get(colorHex);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    _projMatCache.set(colorHex, mat);
+  }
+  return mat;
+}
+
+function createProjectileVisual(
+  shape: ProjectileShape,
+  colorHex: string,
+  radius: number
+): THREE.Object3D {
+  const mainMat = getCachedProjectileMat(colorHex);
+
+  if (shape === 'arrow') {
+    const g = new THREE.Group();
+    const shaft = new THREE.Mesh(getCachedProjectileGeo(true, radius), mainMat);
+    const tipGeo = new THREE.ConeGeometry(0.08, 0.24, 5);
+    tipGeo.rotateX(Math.PI / 2);
+    const tip = new THREE.Mesh(tipGeo, getCachedProjectileMat('#f8fafc'));
+    tip.position.z = 0.52;
+    g.add(shaft, tip);
+    return g;
+  }
+
+  if (shape === 'mud_glob') {
+    const g = new THREE.Group();
+    const mudMat = new THREE.MeshStandardMaterial({
+      color: '#6b4423',
+      emissive: '#3b1d0a',
+      emissiveIntensity: 0.2,
+      roughness: 0.9,
+    });
+    const core = new THREE.Mesh(new THREE.DodecahedronGeometry(radius * 0.95, 0), mudMat);
+    core.scale.set(1.15, 0.85, 1.3);
+    const blob1 = new THREE.Mesh(new THREE.DodecahedronGeometry(radius * 0.55, 0), mudMat);
+    blob1.position.set(radius * 0.55, radius * 0.2, -radius * 0.35);
+    const blob2 = new THREE.Mesh(new THREE.DodecahedronGeometry(radius * 0.45, 0), mudMat);
+    blob2.position.set(-radius * 0.5, -radius * 0.15, -radius * 0.45);
+    g.add(core, blob1, blob2);
+    return g;
+  }
+
+  if (shape === 'plasma_dart') {
+    const g = new THREE.Group();
+    const boltGeo = new THREE.CylinderGeometry(radius * 0.22, radius * 0.52, 1.35, 8);
+    boltGeo.rotateX(Math.PI / 2);
+    const coreMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe' });
+    const bolt = new THREE.Mesh(boltGeo, coreMat);
+    const coneGeo = new THREE.ConeGeometry(radius * 0.55, 0.48, 8);
+    coneGeo.rotateX(Math.PI / 2);
+    const nose = new THREE.Mesh(coneGeo, mainMat);
+    nose.position.z = 0.78;
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.85, 0.045, 6, 14),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    collar.position.z = -0.2;
+    g.add(bolt, nose, collar);
+    return g;
+  }
+
+  if (shape === 'rock_shard' || shape === 'boulder') {
+    const isBoulder = shape === 'boulder';
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: isBoulder ? '#78716c' : '#a16207',
+      emissive: '#451a03',
+      emissiveIntensity: 0.12,
+      roughness: 0.85,
+      flatShading: true,
+    });
+    const g = new THREE.Group();
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), rockMat);
+    rock.scale.set(1.15, 0.9, 1.05);
+    g.add(rock);
+    if (isBoulder) {
+      const chip = new THREE.Mesh(new THREE.OctahedronGeometry(radius * 0.65, 0), rockMat);
+      chip.position.set(radius * 0.55, radius * 0.35, 0);
+      chip.rotation.set(0.5, 0.8, 0.2);
+      g.add(chip);
+    }
+    return g;
+  }
+
+  if (shape === 'seed_dart') {
+    const g = new THREE.Group();
+    const seedGeo = new THREE.ConeGeometry(radius * 0.62, radius * 2.8, 6);
+    seedGeo.rotateX(Math.PI / 2);
+    const seedMat = new THREE.MeshStandardMaterial({
+      color: '#22c55e',
+      emissive: '#16a34a',
+      emissiveIntensity: 0.35,
+      roughness: 0.4,
+    });
+    const spike = new THREE.Mesh(seedGeo, seedMat);
+    const tail = new THREE.Mesh(
+      new THREE.ConeGeometry(radius * 0.45, radius * 0.9, 5),
+      new THREE.MeshBasicMaterial({ color: '#bbf7d0' })
+    );
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.z = -radius * 1.4;
+    g.add(spike, tail);
+    return g;
+  }
+
+  if (shape === 'power_bomb') {
+    const g = new THREE.Group();
+    const inner = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(radius * 0.85, 1),
+      new THREE.MeshBasicMaterial({ color: '#f8fafc' })
+    );
+    const aura = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 1.15, 12, 10),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const ring1 = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.38, 0.06, 6, 20),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    const ring2 = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.38, 0.06, 6, 20),
+      new THREE.MeshBasicMaterial({ color: '#facc15' })
+    );
+    ring2.rotation.x = Math.PI / 2;
+    ring2.rotation.y = Math.PI / 4;
+    g.add(inner, aura, ring1, ring2);
+    return g;
+  }
+
+  // Fallback crystal shard bolt instead of plain round ball
+  const boltGeo = new THREE.OctahedronGeometry(radius, 0);
+  boltGeo.scale(0.85, 0.85, 1.55);
+  return new THREE.Mesh(boltGeo, mainMat);
+}
+
+export class PalAIManager {
+  public readonly group = new THREE.Group();
+  public worldPals: ActiveWorldPal[] = [];
+  private companions: ActiveWorldPal[] = [];
+  private mountedCompanionUid: string | null = null;
+  private workers: ActiveWorldPal[] = [];
+  private projectiles: Projectile[] = [];
+  private spheres: ThrownSphere[] = [];
+  private lootDrops: LootDrop[] = [];
+  private readonly _dynamicColliders: DynamicEntityCollider[] = [];
+  private aiTick = 0;
+  private particles: BurstParticle[] = [];
+  private popups: PopupDamage[] = [];
+  private beamVfxs: BeamVfx[] = [];
+  private pillarTelegraphs: PillarTelegraph[] = [];
+  private turretCooldowns = new Map<string, number>();
+  private nextId = 1;
+  private lastPlayerTargetNodeId: string | null = null;
+  private lastPlayerTargetNodeTimer = 0;
+
+  public commandMode: PalCommandMode = 'aggressive';
+  public focusedTargetUid: string | null = null;
+  public playerLevel = 1;
+  public isCompanionMounted = false;
+  public fluffyShieldActive = false;
+
+  constructor(scene: THREE.Scene, world: Archipelago) {
+    scene.add(this.group);
+    this.spawnInitialArchipelagoPals(world);
+  }
+
+  public resetWorld(world: Archipelago) {
+    this.worldPals.forEach((p) => this.group.remove(p.rig.root));
+    this.companions.forEach((c) => c.rig.root.parent?.remove(c.rig.root));
+    this.workers.forEach((w) => this.group.remove(w.rig.root));
+    this.projectiles.forEach((pr) => this.group.remove(pr.mesh));
+    this.spheres.forEach((sp) => this.disposeThrownSphere(sp));
+    this.lootDrops.forEach((ld) => this.group.remove(ld.mesh));
+    this.particles.forEach((pt) => this.group.remove(pt.mesh));
+    this.beamVfxs.forEach((bv) => this.group.remove(bv.mesh));
+    this.pillarTelegraphs.forEach((pt) => this.group.remove(pt.mesh));
+
+    this.worldPals = [];
+    this.companions = [];
+    this.workers = [];
+    this.projectiles = [];
+    this.spheres = [];
+    this.lootDrops = [];
+    this.particles = [];
+    this.popups = [];
+    this.beamVfxs = [];
+    this.pillarTelegraphs = [];
+    this.turretCooldowns.clear();
+    this.focusedTargetUid = null;
+    this.mountedCompanionUid = null;
+    this.isCompanionMounted = false;
+    this.fluffyShieldActive = false;
+    this.commandMode = 'aggressive';
+
+    this.spawnInitialArchipelagoPals(world);
+  }
+
+  private findDryGroundPos(
+    world: Archipelago,
+    x: number,
+    z: number,
+    centerX: number,
+    centerZ: number
+  ): { x: number; y: number; z: number } {
+    let px = x;
+    let pz = z;
+    let gy = world.getGroundHeight(px, pz);
+    if (gy < 0.7) {
+      px = (x + centerX) * 0.5;
+      pz = (z + centerZ) * 0.5;
+      gy = world.getGroundHeight(px, pz);
+    }
+    return {
+      x: px,
+      y: Math.max(0.8, gy),
+      z: pz,
+    };
+  }
+
+  private spawnInitialArchipelagoPals(world: Archipelago) {
+    const islandZones: {
+      islandId: string;
+      slots: { species: PalSpeciesId; pool: PalSpeciesId[]; xOff: number; zOff: number; lvl?: number }[];
+      alpha: { species: PalSpeciesId; level: number; xOff: number; zOff: number };
+    }[] = [
+      {
+        islandId: 'emerald_ruins',
+        slots: [
+          { species: 'lamball', pool: ['lamball', 'chikipi'], xOff: 26, zOff: 38, lvl: 2 },
+          { species: 'chikipi', pool: ['chikipi', 'cattiva'], xOff: -34, zOff: 42, lvl: 2 },
+          { species: 'cattiva', pool: ['cattiva', 'lamball'], xOff: 58, zOff: -48, lvl: 3 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 12, xOff: -98, zOff: -94 },
+      },
+      {
+        islandId: 'zephyr_coast',
+        slots: [
+          { species: 'fuack', pool: ['fuack', 'pengullet', 'celaray'], xOff: 56, zOff: -58 },
+          { species: 'fenglope', pool: ['fenglope', 'eikthyrdeer', 'celaray'], xOff: -64, zOff: -62 },
+          { species: 'penking', pool: ['penking', 'pengullet', 'croajiro'], xOff: 48, zOff: 52 },
+        ],
+        alpha: { species: 'fenglope', level: 16, xOff: 72, zOff: -14 },
+      },
+      {
+        islandId: 'jade_bamboo',
+        slots: [
+          { species: 'tanzee', pool: ['tanzee', 'lifmunk', 'gorirat'], xOff: -62, zOff: 52 },
+          { species: 'gumoss', pool: ['gumoss', 'herbil', 'clovee'], xOff: 64, zOff: 48 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], xOff: -58, zOff: -48 },
+        ],
+        alpha: { species: 'gorirat', level: 24, xOff: 12, zOff: 78 },
+      },
+      {
+        islandId: 'verdant_brook',
+        slots: [
+          { species: 'lamball', pool: ['lamball', 'cremis', 'melpaca'], xOff: 58, zOff: -48 },
+          { species: 'foxparks', pool: ['foxparks', 'cattiva', 'vixy'], xOff: -64, zOff: 46 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 14, xOff: -62, zOff: -60 },
+      },
+      {
+        islandId: 'marsh_island',
+        slots: [
+          { species: 'croajiro', pool: ['croajiro', 'blue_slime', 'teafant'], xOff: -54, zOff: 46 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca', 'gumoss'], xOff: 60, zOff: -52 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 17, xOff: -58, zOff: -56 },
+      },
+      {
+        islandId: 'sea_breeze',
+        slots: [
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: 52, zOff: 48 },
+          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: -58, zOff: 52 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 19, xOff: -54, zOff: -58 },
+      },
+      {
+        islandId: 'eastern_reach',
+        slots: [
+          { species: 'gorirat', pool: ['gorirat', 'kingpaca', 'eikthyrdeer'], xOff: -56, zOff: -48 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], xOff: 60, zOff: 48 },
+        ],
+        alpha: { species: 'gorirat', level: 28, xOff: -56, zOff: 58 },
+      },
+      {
+        islandId: 'sunspire_desert',
+        slots: [
+          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: 64, zOff: -60 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: -68, zOff: 54 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 30, xOff: -52, zOff: -64 },
+      },
+      {
+        islandId: 'sky_spires',
+        slots: [
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], xOff: 62, zOff: -52 },
+          { species: 'gorirat', pool: ['gorirat', 'kingpaca', 'eikthyrdeer'], xOff: 54, zOff: 52 },
+        ],
+        alpha: { species: 'kingpaca', level: 32, xOff: -54, zOff: 56 },
+      },
+      {
+        islandId: 'twilight_marsh',
+        slots: [
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: 66, zOff: -54 },
+          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: -68, zOff: 58 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 42, xOff: 52, zOff: 64 },
+      },
+      {
+        islandId: 'cinderpeak',
+        slots: [
+          { species: 'kingpaca', pool: ['kingpaca', 'gorirat', 'eikthyrdeer'], xOff: -66, zOff: 58 },
+          { species: 'gorirat', pool: ['gorirat', 'eikthyrdeer', 'kingpaca'], xOff: 68, zOff: -56 },
+        ],
+        alpha: { species: 'gorirat', level: 44, xOff: 52, zOff: 64 },
+      },
+      {
+        islandId: 'frostcrown',
+        slots: [
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: -72, zOff: 58 },
+          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: -58, zOff: -70 },
+        ],
+        alpha: { species: 'eikthyrdeer', level: 50, xOff: 60, zOff: -54 },
+      },
+    ];
+
+    const spawnedCoords: { x: number; z: number }[] = [];
+    const isFarFromExisting = (px: number, pz: number, minGap = 32): boolean => {
+      if (Math.hypot(px + 4, pz - 22) < 28) return false;
+      for (let k = 0; k < spawnedCoords.length; k++) {
+        if (Math.hypot(px - spawnedCoords[k].x, pz - spawnedCoords[k].z) < minGap) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const coreIds = new Set<string>();
+    islandZones.forEach((zone) => {
+      const isl = ISLANDS.find((i) => i.id === zone.islandId);
+      if (!isl) return;
+      coreIds.add(isl.id);
+      zone.slots.forEach((slot) => {
+        const pos = this.findDryGroundPos(
+          world,
+          isl.centerX + slot.xOff,
+          isl.centerZ + slot.zOff,
+          isl.centerX,
+          isl.centerZ
+        );
+        const lvl =
+          slot.lvl ??
+          isl.levelRange[0] + Math.floor(Math.random() * (isl.levelRange[1] - isl.levelRange[0] + 1));
+        const pal = this.spawnWildPal(slot.species, lvl, pos.x, pos.y, pos.z, false);
+        pal.zonePool = slot.pool;
+        pal.levelRange = isl.levelRange;
+        spawnedCoords.push({ x: pos.x, z: pos.z });
+      });
+
+      const ax = isl.centerX + zone.alpha.xOff;
+      const az = isl.centerZ + zone.alpha.zOff;
+      const by = Math.max(2, world.getGroundHeight(ax, az));
+      this.spawnWildPal(zone.alpha.species, zone.alpha.level, ax, by, az, true);
+      spawnedCoords.push({ x: ax, z: az });
+    });
+
+    // Populate all outer islands with rich biome-authentic Pals (Fire on Cinder, Ice on Frost, etc.)
+    const biomePools: Record<string, PalSpeciesId[]> = {
+      emerald: ['lamball', 'cattiva', 'chikipi', 'vixy', 'cremis', 'eikthyrdeer', 'kingpaca', 'green_slime'],
+      zephyr: ['fuack', 'celaray', 'celaray_lux', 'lapure', 'pengullet', 'croajiro', 'teafant', 'fenglope', 'blue_slime', 'grizzbolt'],
+      jade: ['lifmunk', 'tanzee', 'gumoss', 'herbil', 'clovee', 'gorirat', 'mammorest', 'green_slime', 'eikthyrdeer'],
+      desert: ['anubis', 'pupperai', 'rushoar', 'mau', 'fenglope', 'sibelyx_primo', 'kingpaca'],
+      twilight: ['depresso', 'daedream', 'hoocrates', 'nox', 'croajiro_noct', 'sibelyx_primo', 'purple_slime', 'illuminant_slime', 'cave_bat', 'illuminant_bat', 'demon_eye', 'enchanted_sword'],
+      cinder: ['foxparks', 'rooby', 'flambelle', 'fuack_ignis', 'tanzee_ignis', 'red_slime'],
+      frost: ['sibelyx', 'sibelyx_primo', 'lapure', 'jolthog_cryst', 'pengullet', 'penking', 'kingpaca_cryst', 'mau_cryst'],
+    };
+
+    const outerAlphaPool: PalSpeciesId[] = ['anubis', 'grizzbolt', 'mammorest', 'sibelyx_primo', 'fenglope', 'penking', 'kingpaca_cryst', 'eye_of_cthulhu', 'enchanted_sword'];
+
+    ISLANDS.forEach((isl, idx) => {
+      if (coreIds.has(isl.id)) return;
+      const pool = biomePools[isl.biomeKind] ?? biomePools.emerald;
+      const slotsPerIsland = idx % 3 === 0 ? 2 : 1;
+      for (let s = 0; s < slotsPerIsland; s++) {
+        const ang = (idx * 2.3 + s * 3.14) % (Math.PI * 2);
+        const r = 46 + s * 38;
+        const pos = this.findDryGroundPos(
+          world,
+          isl.centerX + Math.cos(ang) * r,
+          isl.centerZ + Math.sin(ang) * r,
+          isl.centerX,
+          isl.centerZ
+        );
+        if (!isFarFromExisting(pos.x, pos.z, 36)) continue;
+        const sp = pool[(idx + s) % pool.length];
+        const lvl =
+          isl.levelRange[0] + Math.floor(Math.random() * (isl.levelRange[1] - isl.levelRange[0] + 1));
+        const pal = this.spawnWildPal(sp, lvl, pos.x, pos.y, pos.z, false);
+        pal.zonePool = pool;
+        pal.levelRange = isl.levelRange;
+        spawnedCoords.push({ x: pos.x, z: pos.z });
+      }
+      if (idx % 7 === 0) {
+        const preferred = pool[idx % pool.length];
+        const sp = idx % 14 === 0 ? outerAlphaPool[(idx / 7) % outerAlphaPool.length] : preferred;
+        const pos = this.findDryGroundPos(
+          world,
+          isl.centerX - 58,
+          isl.centerZ + 58,
+          isl.centerX,
+          isl.centerZ
+        );
+        if (isFarFromExisting(pos.x, pos.z, 40)) {
+          const alphaLvl = isl.levelRange[1] + 5 + (idx % 6);
+          this.spawnWildPal(sp, alphaLvl, pos.x, Math.max(2, pos.y), pos.z, true);
+          spawnedCoords.push({ x: pos.x, z: pos.z });
+        }
+      }
+    });
+
+    // 3 Cave Guardians inside the 3 explorable caverns
+    const caveGuardians: { species: PalSpeciesId; lvl: number; x: number; z: number; pool: PalSpeciesId[]; range: [number, number] }[] = [
+      { species: 'gorirat', lvl: 14, x: 44, z: 32, pool: ['gorirat', 'kingpaca', 'eikthyrdeer'], range: [12, 16] },
+      { species: 'eikthyrdeer', lvl: 22, x: -205, z: -125, pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], range: [20, 24] },
+      { species: 'kingpaca', lvl: 32, x: -610, z: 385, pool: ['kingpaca', 'gorirat', 'eikthyrdeer'], range: [30, 35] },
+    ];
+    caveGuardians.forEach((cg) => {
+      const cy = Math.max(1.8, world.getGroundHeight(cg.x, cg.z));
+      const gPal = this.spawnWildPal(cg.species, cg.lvl, cg.x, cy, cg.z, false);
+      gPal.zonePool = cg.pool;
+      gPal.levelRange = cg.range;
+    });
+
+    // Spawn Stranger Guards at all 10 Stranger Jail Camps
+    this.spawnStrangerGuards(world);
+  }
+
+  private spawnStrangerGuards(world: Archipelago) {
+    for (const camp of STRANGER_CAMPS) {
+      for (let i = 0; i < camp.guardCount; i++) {
+        const ang = (i / Math.max(1, camp.guardCount)) * Math.PI * 2 + 0.4;
+        const gx = camp.x + Math.cos(ang) * 5.2;
+        const gz = camp.z + Math.sin(ang) * 5.2;
+        const gy = Math.max(1.2, world.getGroundHeight(gx, gz));
+        const rig = createStrangerVisualRig();
+        rig.root.position.set(gx, gy, gz);
+        this.group.add(rig.root);
+
+        const maxHp = Math.round(115 + camp.guardLevel * 22);
+        const atk = Math.round(16 + camp.guardLevel * 2.5);
+        this.worldPals.push({
+          uid: `stranger_${camp.id}_${this.nextId++}`,
+          speciesId: 'kingpaca',
+          level: camp.guardLevel,
+          hp: maxHp,
+          maxHp,
+          attack: atk,
+          isAlpha: false,
+          isStranger: true,
+          campId: camp.id,
+          role: 'wild',
+          aiState: 'wander',
+          pos: new THREE.Vector3(gx, gy, gz),
+          vel: new THREE.Vector3(),
+          yaw: ang + Math.PI,
+          homePos: new THREE.Vector3(camp.x, gy, camp.z),
+          wanderTarget: new THREE.Vector3(gx, gy, gz),
+          wanderTimer: 1 + Math.random() * 2,
+          attackCooldown: 0.9,
+          workTimer: 0,
+          stunTimer: 0,
+          isDead: false,
+          deathFadeTimer: 0,
+          rig,
+          hiddenForCapture: false,
+          respawnTimer: 0,
+          hunger: 100,
+          stamina: 100,
+          maxStamina: 100,
+          energy: 120,
+          maxEnergy: 120,
+        });
+      }
+    }
+  }
+
+  public getCampGuardsAlive(campId: string): number {
+    return this.worldPals.filter(
+      (p) => p.isStranger && p.campId === campId && !p.isDead && p.hp > 0
+    ).length;
+  }
+
+  private hasActiveWildAggro(excludeUid?: string): boolean {
+    return this.worldPals.some(
+      (w) =>
+        w.uid !== excludeUid &&
+        !w.isStranger &&
+        !w.isRaider &&
+        !w.isDead &&
+        w.hp > 0 &&
+        w.aiState === 'aggro'
+    );
+  }
+
+  public spawnWildPal(
+    speciesId: PalSpeciesId,
+    level: number,
+    x: number,
+    y: number,
+    z: number,
+    isAlpha: boolean,
+    isRaider = false,
+    raidGoal?: THREE.Vector3
+  ): ActiveWorldPal {
+    const spec = PAL_SPECIES[speciesId];
+    const mult = 1 + (level - 1) * 0.14 + (isAlpha ? 2.2 : 0);
+    const maxHp = Math.round(spec.baseHp * mult);
+    const atk = Math.round(spec.baseAtk * (1 + (level - 1) * 0.09 + (isAlpha ? 0.55 : 0)));
+    const maxStamina = spec.statProfile?.stamina ?? 100;
+    const maxEnergy = Math.round(100 + level * 4 + (spec.statProfile?.attack ?? spec.baseAtk) * 0.5);
+    const rig = createPalVisualRig(speciesId, isAlpha, 1);
+    rig.root.position.set(x, y, z);
+    this.group.add(rig.root);
+
+    const pal: ActiveWorldPal = {
+      uid: `wild_${speciesId}_${this.nextId++}`,
+      speciesId,
+      level,
+      hp: maxHp,
+      maxHp,
+      attack: atk,
+      defense: spec.statProfile?.defense ?? Math.round(atk * 1.15),
+      ivHp: Math.floor(Math.random() * 101),
+      ivAtk: Math.floor(Math.random() * 101),
+      ivDef: Math.floor(Math.random() * 101),
+      isAlpha,
+      isRaider,
+      role: 'wild',
+      aiState: isRaider ? 'aggro' : 'wander',
+      pos: new THREE.Vector3(x, y, z),
+      vel: new THREE.Vector3(),
+      yaw: Math.random() * Math.PI * 2,
+      homePos: raidGoal ? raidGoal.clone() : new THREE.Vector3(x, y, z),
+      wanderTarget: raidGoal ? raidGoal.clone() : new THREE.Vector3(x, y, z),
+      wanderTimer: 1 + Math.random() * 2,
+      attackCooldown: 0.8,
+      workTimer: 0,
+      stunTimer: 0,
+      isDead: false,
+      deathFadeTimer: 0,
+      rig,
+      hiddenForCapture: false,
+      respawnTimer: 0,
+      hunger: 100,
+      stamina: maxStamina,
+      maxStamina,
+      energy: maxEnergy,
+      maxEnergy,
+    };
+
+    this.worldPals.push(pal);
+    return pal;
+  }
+
+  public spawnRaidSquad(
+    palboxPos: { x: number; y: number; z: number },
+    world: Archipelago,
+    playerLevel = 2
+  ) {
+    const raidSpecies: PalSpeciesId[] = ['kingpaca', 'eikthyrdeer', 'gorirat'];
+    const baseAngle = Math.random() * Math.PI * 2;
+    const goal = new THREE.Vector3(palboxPos.x, palboxPos.y, palboxPos.z);
+    const count = playerLevel >= 6 ? 3 : 2;
+
+    for (let i = 0; i < count; i++) {
+      const a = baseAngle + (i - 1) * 0.25;
+      const sx = palboxPos.x + Math.cos(a) * 46;
+      const sz = palboxPos.z + Math.sin(a) * 46;
+      const sy = world.getGroundHeight(sx, sz);
+      if (sy < 0.2) continue;
+      const raiderLvl = Math.max(3, Math.min(22, playerLevel + i));
+      this.spawnWildPal(raidSpecies[i % raidSpecies.length], raiderLvl, sx, sy, sz, false, true, goal);
+    }
+  }
+
+  public hasActiveRaiders(): boolean {
+    return this.worldPals.some((p) => p.isRaider && !p.isDead && p.hp > 0);
+  }
+
+  public triggerRaidersRetreat(homePos: { x: number; y: number; z: number }) {
+    for (const p of this.worldPals) {
+      if (!p.isRaider || p.isDead || p.hp <= 0) continue;
+      if (p.aiState !== 'retreat') {
+        p.aiState = 'retreat';
+        p.retreatTimer = 0;
+        p.homePos.set(homePos.x, homePos.y, homePos.z);
+        this.addDamagePopup(p.pos, 'Retreating!', '#94a3b8', 0.95);
+      }
+    }
+  }
+
+  public syncCompanions(pals: PalInstance[], playerPos: THREE.Vector3) {
+    const nextUids = new Set(pals.map((p) => p.uid));
+    const existingMap = new Map<string, ActiveWorldPal>();
+
+    for (const c of this.companions) {
+      if (c.linkedPalUid && nextUids.has(c.linkedPalUid)) {
+        const latest = pals.find((p) => p.uid === c.linkedPalUid)!;
+        if (latest.stars === c.stars && latest.speciesId === c.speciesId) {
+          existingMap.set(c.linkedPalUid, c);
+          continue;
+        }
+      }
+      this.group.remove(c.rig.root);
+    }
+
+    const updated: ActiveWorldPal[] = [];
+    pals.forEach((pal, idx) => {
+      const kept = existingMap.get(pal.uid);
+      if (kept) {
+        kept.level = pal.level;
+        kept.hp = pal.hp;
+        kept.maxHp = pal.maxHp;
+        kept.attack = pal.attack;
+        kept.defense = pal.defense ?? PAL_SPECIES[pal.speciesId].statProfile?.defense ?? 84;
+        kept.stars = pal.stars;
+        kept.hunger = pal.hunger ?? kept.hunger;
+        kept.isDead = pal.hp <= 0;
+        updated.push(kept);
+        return;
+      }
+
+      const rig = createPalVisualRig(pal.speciesId, pal.isAlpha, pal.stars);
+      const ang = (idx - (pals.length - 1) * 0.5) * 0.95 + 0.35;
+      const spawnPos = new THREE.Vector3(
+        playerPos.x + Math.cos(ang) * 2.4,
+        playerPos.y,
+        playerPos.z + Math.sin(ang) * 2.4
+      );
+      rig.root.position.copy(spawnPos);
+      this.group.add(rig.root);
+
+      updated.push({
+        uid: `comp_${pal.uid}`,
+        speciesId: pal.speciesId,
+        level: pal.level,
+        hp: pal.hp,
+        maxHp: pal.maxHp,
+        attack: pal.attack,
+        defense: pal.defense ?? PAL_SPECIES[pal.speciesId].statProfile?.defense ?? 84,
+        stars: pal.stars,
+        isAlpha: pal.isAlpha,
+        role: 'companion',
+        aiState: 'follow',
+        pos: spawnPos.clone(),
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        homePos: spawnPos.clone(),
+        wanderTarget: spawnPos.clone(),
+        wanderTimer: 0,
+        attackCooldown: 0.4,
+        workTimer: 0,
+        stunTimer: 0,
+        isDead: pal.hp <= 0,
+        deathFadeTimer: 0,
+        rig,
+        hiddenForCapture: false,
+        respawnTimer: 0,
+        linkedPalUid: pal.uid,
+        hunger: pal.hunger ?? 100,
+        stamina: pal.stamina ?? PAL_SPECIES[pal.speciesId].statProfile?.stamina ?? 100,
+        maxStamina: pal.maxStamina ?? PAL_SPECIES[pal.speciesId].statProfile?.stamina ?? 100,
+        energy: pal.energy ?? Math.round(100 + pal.level * 4 + pal.attack * 0.5),
+        maxEnergy: pal.maxEnergy ?? Math.round(100 + pal.level * 4 + pal.attack * 0.5),
+      });
+    });
+
+    this.companions = updated;
+    if (this.mountedCompanionUid && !nextUids.has(this.mountedCompanionUid)) {
+      this.isCompanionMounted = false;
+      this.mountedCompanionUid = null;
+    }
+    if (this.fluffyShieldActive) {
+      this.setFluffyShieldActive(false);
+    }
+  }
+
+  public syncCompanion(pal: PalInstance | null, playerPos: THREE.Vector3) {
+    this.syncCompanions(pal ? [pal] : [], playerPos);
+  }
+
+  public syncCompanionStats(pal: PalInstance) {
+    const comp = this.companions.find((c) => c.linkedPalUid === pal.uid);
+    if (!comp) return;
+    comp.level = pal.level;
+    comp.hp = pal.hp;
+    comp.maxHp = pal.maxHp;
+    comp.attack = pal.attack;
+    comp.defense = pal.defense ?? comp.defense;
+    comp.stars = pal.stars;
+    comp.hunger = pal.hunger ?? comp.hunger;
+    comp.isDead = pal.hp <= 0;
+  }
+
+  public setFluffyShieldActive(_active: boolean, _shieldSocket?: THREE.Group, playerPos?: THREE.Vector3): boolean {
+    this.fluffyShieldActive = false;
+    for (const c of this.companions) {
+      if (c.rig.root.parent && c.rig.root.parent !== this.group) {
+        this.group.add(c.rig.root);
+        c.rig.root.scale.setScalar(c.rig.baseScale);
+        if (playerPos) {
+          c.pos.set(playerPos.x + 1.4, playerPos.y, playerPos.z + 1.4);
+        }
+        c.rig.root.position.copy(c.pos);
+        c.rig.root.rotation.set(0, c.yaw, 0);
+        animatePalRig(c.rig, 0, false, false, 0);
+      }
+    }
+    return false;
+  }
+
+  public getCompanionUids(): string[] {
+    return this.companions.filter((c) => Boolean(c.linkedPalUid)).map((c) => c.linkedPalUid!);
+  }
+
+  public getCompanionUid(): string | null {
+    return this.companions[0]?.linkedPalUid ?? null;
+  }
+
+  public getCompanionInfo(playerPos?: THREE.Vector3): {
+    uid: string;
+    speciesId: PalSpeciesId;
+    pos: THREE.Vector3;
+    isAlpha: boolean;
+  } | null {
+    if (this.companions.length === 0) return null;
+    if (playerPos) {
+      let best: ActiveWorldPal | null = null;
+      let bestDist = Infinity;
+      for (const c of this.companions) {
+        if (!c.linkedPalUid || c.isDead || c.hp <= 0) continue;
+        if (!PAL_SPECIES[c.speciesId].mountable) continue;
+        const d = c.pos.distanceTo(playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      if (best && best.linkedPalUid) {
+        return { uid: best.linkedPalUid, speciesId: best.speciesId, pos: best.pos, isAlpha: best.isAlpha };
+      }
+    }
+    const first = this.companions[0];
+    if (!first || !first.linkedPalUid) return null;
+    return {
+      uid: first.linkedPalUid,
+      speciesId: first.speciesId,
+      pos: first.pos,
+      isAlpha: first.isAlpha,
+    };
+  }
+
+  public setCompanionMountState(
+    mounted: boolean,
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    elapsed: number,
+    horizSpeed = 0,
+    mountedLinkedUid?: string | null
+  ) {
+    this.isCompanionMounted = mounted;
+    if (!mounted) {
+      this.mountedCompanionUid = null;
+      return;
+    }
+    const targetComp =
+      (mountedLinkedUid ? this.companions.find((c) => c.linkedPalUid === mountedLinkedUid) : null) ??
+      this.companions.find((c) => c.linkedPalUid === this.mountedCompanionUid) ??
+      this.companions[0];
+    if (!targetComp) return;
+    this.mountedCompanionUid = targetComp.linkedPalUid ?? null;
+    targetComp.pos.set(playerPos.x, playerPos.y - 0.1, playerPos.z);
+    targetComp.yaw = playerYaw;
+    targetComp.rig.root.position.copy(targetComp.pos);
+    targetComp.rig.root.rotation.y = playerYaw;
+    animatePalRig(targetComp.rig, horizSpeed, false, false, elapsed);
+  }
+
+  public getWorkerStatuses(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const w of this.workers) {
+      if (w.linkedPalUid) {
+        out[w.linkedPalUid] = w.workStatus || 'Working';
+      }
+    }
+    return out;
+  }
+
+  public getWorkerHungers(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const w of this.workers) {
+      if (w.linkedPalUid) {
+        out[w.linkedPalUid] = Math.round(w.hunger);
+      }
+    }
+    return out;
+  }
+
+  public getCompanionVitals(): Record<
+    string,
+    { stamina: number; maxStamina: number; energy: number; maxEnergy: number }
+  > {
+    const out: Record<string, { stamina: number; maxStamina: number; energy: number; maxEnergy: number }> = {};
+    for (const c of this.companions) {
+      if (c.linkedPalUid) {
+        out[c.linkedPalUid] = {
+          stamina: Math.round(c.stamina),
+          maxStamina: Math.round(c.maxStamina),
+          energy: Math.round(c.energy),
+          maxEnergy: Math.round(c.maxEnergy),
+        };
+      }
+    }
+    return out;
+  }
+
+  public getDynamicEntityColliders(playerPos: THREE.Vector3): DynamicEntityCollider[] {
+    const list = this._dynamicColliders;
+    list.length = 0;
+    list.push({ id: 'player', x: playerPos.x, y: playerPos.y, z: playerPos.z, radius: 0.55 });
+    for (const c of this.companions) {
+      if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
+      if (c.isDead) continue;
+      list.push({
+        id: c.uid,
+        x: c.pos.x,
+        y: c.pos.y,
+        z: c.pos.z,
+        radius: 0.62,
+      });
+    }
+    for (const w of this.workers) {
+      list.push({
+        id: w.uid,
+        x: w.pos.x,
+        y: w.pos.y,
+        z: w.pos.z,
+        radius: 0.62,
+      });
+    }
+    const maxDistSq = 60 * 60;
+    for (const p of this.worldPals) {
+      if (p.isDead || p.hiddenForCapture || !p.rig.root.visible) continue;
+      const dx = p.pos.x - playerPos.x;
+      const dz = p.pos.z - playerPos.z;
+      if (dx * dx + dz * dz > maxDistSq) continue;
+      list.push({
+        id: p.uid,
+        x: p.pos.x,
+        y: p.pos.y,
+        z: p.pos.z,
+        radius: p.isAlpha ? 1.45 : 0.65,
+      });
+    }
+    return list;
+  }
+
+  public syncBaseWorkers(workerPals: PalInstance[], palboxPos: { x: number; y: number; z: number } | null) {
+    this.workers.forEach((w) => this.group.remove(w.rig.root));
+    this.workers = [];
+    if (!palboxPos) return;
+
+    workerPals.slice(0, 10).forEach((p, idx) => {
+      const ang = (idx / Math.max(1, Math.min(10, workerPals.length))) * Math.PI * 2;
+      const sx = palboxPos.x + Math.cos(ang) * 4.5;
+      const sz = palboxPos.z + Math.sin(ang) * 4.5;
+      const rig = createPalVisualRig(p.speciesId, p.isAlpha, p.stars);
+      rig.root.position.set(sx, palboxPos.y, sz);
+      this.group.add(rig.root);
+
+      this.workers.push({
+        uid: `work_${p.uid}`,
+        speciesId: p.speciesId,
+        level: p.level,
+        hp: p.maxHp,
+        maxHp: p.maxHp,
+        attack: p.attack,
+        stars: p.stars,
+        isAlpha: p.isAlpha,
+        role: 'worker',
+        aiState: 'work',
+        pos: new THREE.Vector3(sx, palboxPos.y, sz),
+        vel: new THREE.Vector3(),
+        yaw: ang,
+        homePos: new THREE.Vector3(palboxPos.x, palboxPos.y, palboxPos.z),
+        wanderTarget: new THREE.Vector3(sx, palboxPos.y, sz),
+        wanderTimer: idx * 0.7,
+        attackCooldown: 1,
+        workTimer: 3 + (idx % 5),
+        stunTimer: 0,
+        isDead: false,
+        deathFadeTimer: 0,
+        rig,
+        hiddenForCapture: false,
+        respawnTimer: 0,
+        linkedPalUid: p.uid,
+        hunger: p.hunger ?? Math.max(45, 92 - idx * 5),
+        stamina: p.stamina ?? PAL_SPECIES[p.speciesId].statProfile?.stamina ?? 100,
+        maxStamina: p.maxStamina ?? PAL_SPECIES[p.speciesId].statProfile?.stamina ?? 100,
+        energy: p.energy ?? Math.round(100 + p.level * 4 + p.attack * 0.5),
+        maxEnergy: p.maxEnergy ?? Math.round(100 + p.level * 4 + p.attack * 0.5),
+        workStatus: 'Working',
+      });
+    });
+  }
+
+  public addDamagePopup(pos: THREE.Vector3, value: string, color: string, scale = 1, tag?: string) {
+    this.popups.push({
+      id: this.nextId++,
+      worldPos: pos.clone().add(new THREE.Vector3(0, 1.8, 0)),
+      value,
+      color,
+      scale,
+      tag,
+      life: 1.05,
+    });
+  }
+
+  public spawnBurst(pos: THREE.Vector3, colorHex: string, count = 12) {
+    const mat = getCachedBurstMat(colorHex);
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(_burstGeo, mat);
+      m.position.copy(pos);
+      this.group.add(m);
+      const a = Math.random() * Math.PI * 2;
+      const sp = 3 + Math.random() * 6;
+      this.particles.push({
+        pos: pos.clone(),
+        vel: new THREE.Vector3(Math.cos(a) * sp, 3 + Math.random() * 5, Math.sin(a) * sp),
+        life: 0.85,
+        mesh: m,
+      });
+    }
+  }
+
+  private spawnLootDrop(pos: THREE.Vector3, kind: keyof Inventory, amount: number) {
+    const colorMap: Partial<Record<keyof Inventory, number>> = {
+      berries: 0xf43f5e,
+      apples: 0xef4444,
+      mushrooms: 0xfb923c,
+      cookedFood: 0xfacc15,
+      leather: 0xb45309,
+      wood: 0x92400e,
+      aetherShard: 0x22d3ee,
+      stone: 0x94a3b8,
+      wool: 0xf8fafc,
+      lamballMutton: 0xef4444,
+      chikipiPoultry: 0xfca5a5,
+      ancientCivParts: 0x38bdf8,
+      preciousPelt: 0xd97706,
+      preciousClaw: 0xfef3c7,
+      eggsCommon: 0xf472b6,
+    };
+    const m = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.28, 0),
+      new THREE.MeshStandardMaterial({
+        color: colorMap[kind] ?? 0xfacc15,
+        emissive: colorMap[kind] ?? 0xfacc15,
+        emissiveIntensity: 0.35,
+      })
+    );
+    const dropPos = pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.45, (Math.random() - 0.5) * 1.4));
+    m.position.copy(dropPos);
+    this.group.add(m);
+    this.lootDrops.push({ pos: dropPos, kind, amount, life: 45, mesh: m });
+  }
+
+  private spawnShockwaveRing(pos: THREE.Vector3, colorHex: string | number, startRadius = 0.7, duration = 0.42, growSpeed = 11) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(startRadius * 0.65, startRadius, 24),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.16, pos.z);
+    this.group.add(ring);
+    this.beamVfxs.push({ mesh: ring, life: duration, maxLife: duration, growSpeed });
+  }
+
+  public spawnProjectile(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    speed: number,
+    damage: number,
+    element: ElementType | 'Physical',
+    fromPlayerTeam: boolean,
+    stunPower = 10,
+    isBowArrow = false,
+    attackerLevel?: number,
+    attackerTier: SizeTier = 1,
+    extra?: {
+      radius?: number;
+      gravity?: number;
+      aoeRadius?: number;
+      aoeColorHex?: string;
+      homingDegPerSec?: number;
+      shockSec?: number;
+      life?: number;
+      isAlpha?: boolean;
+      shape?: ProjectileShape;
+      spinRate?: number;
+    }
+  ) {
+    const colHex = element === 'Physical' ? '#fde68a' : ELEMENT_COLORS[element];
+    const orbRad = extra?.radius ?? (fromPlayerTeam ? 0.26 : 0.34);
+    const shape: ProjectileShape = extra?.shape ?? (isBowArrow ? 'arrow' : 'orb');
+    const visual = createProjectileVisual(shape, colHex, orbRad);
+    visual.position.copy(origin);
+    _tmpVec.copy(origin).add(dir);
+    visual.lookAt(_tmpVec);
+    this.group.add(visual);
+
+    this.projectiles.push({
+      pos: origin.clone(),
+      vel: dir.clone().normalize().multiplyScalar(speed),
+      damage,
+      stunPower,
+      element,
+      fromPlayerTeam,
+      isBowArrow,
+      shape,
+      spinRate: extra?.spinRate,
+      attackerLevel,
+      attackerTier,
+      attackerIsAlpha: extra?.isAlpha,
+      life: extra?.life ?? 2.4,
+      mesh: visual,
+      gravity: extra?.gravity,
+      aoeRadius: extra?.aoeRadius,
+      aoeColorHex: extra?.aoeColorHex ?? colHex,
+      homingDegPerSec: extra?.homingDegPerSec,
+      shockSec: extra?.shockSec,
+    });
+  }
+
+  private getGroundSlopeDeg(world: Archipelago, x: number, z: number): { slopeDeg: number; downX: number; downZ: number } {
+    const hL = world.getGroundHeight(x - 0.8, z);
+    const hR = world.getGroundHeight(x + 0.8, z);
+    const hD = world.getGroundHeight(x, z - 0.8);
+    const hU = world.getGroundHeight(x, z + 0.8);
+    const gx = (hR - hL) / 1.6;
+    const gz = (hU - hD) / 1.6;
+    const mag = Math.hypot(gx, gz);
+    const slopeDeg = (Math.atan(mag) * 180) / Math.PI;
+    return {
+      slopeDeg,
+      downX: mag > 0.001 ? -gx / mag : 0,
+      downZ: mag > 0.001 ? -gz / mag : 1,
+    };
+  }
+
+  private pickPalSkill(caster: ActiveWorldPal): NonNullable<typeof PAL_SPECIES.kingpaca.activeSkills>[number] {
+    const spec = PAL_SPECIES[caster.speciesId];
+    const skills = spec.activeSkills && spec.activeSkills.length > 0 ? spec.activeSkills : PAL_SPECIES.kingpaca.activeSkills!;
+    caster.skillCooldowns = caster.skillCooldowns ?? {};
+    const unlocked = skills.filter(
+      (sk) =>
+        caster.level >= sk.level &&
+        (caster.skillCooldowns![sk.name] ?? 0) <= 0 &&
+        caster.energy >= Math.min(caster.maxEnergy * 0.7, Math.max(8, Math.round(sk.power * 0.14)))
+    );
+    if (unlocked.length === 0) return skills[0];
+    if (unlocked.length === 1) return unlocked[0];
+    const pickIdx = Math.random() < 0.6 ? unlocked.length - 1 : Math.floor(Math.random() * unlocked.length);
+    return unlocked[pickIdx];
+  }
+
+  private getElementVfxHex(el: ElementType): number {
+    return new THREE.Color(ELEMENT_COLORS[el] ?? '#f8fafc').getHex();
+  }
+
+  private startPalSkill(caster: ActiveWorldPal, targetPos: THREE.Vector3, isCasterComp: boolean) {
+    const sk = this.pickPalSkill(caster);
+    caster.skillCooldowns = caster.skillCooldowns ?? {};
+    caster.skillCooldowns[sk.name] = sk.ct;
+    const energyCost = Math.max(8, Math.min(48, Math.round(sk.power * 0.14)));
+    caster.energy = Math.max(0, caster.energy - energyCost);
+
+    const dx = targetPos.x - caster.pos.x;
+    const dz = targetPos.z - caster.pos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const dir = new THREE.Vector3(dx / dist, 0.06, dz / dist).normalize();
+    const atkTier = getPalSizeTier(caster.speciesId, caster.isAlpha, caster.level);
+    const origin = caster.pos.clone().add(new THREE.Vector3(0, caster.isAlpha ? 1.35 : 0.95, 0));
+    const powerDmg = Math.max(4, Math.round(caster.attack * (sk.power / 50)));
+    const lowerName = sk.name.toLowerCase();
+
+    const badgeCol = ELEMENT_COLORS[sk.element] ?? '#f8fafc';
+    this.addDamagePopup(caster.pos, `${sk.name}!`, badgeCol, 0.96);
+
+    // 0a. Lamball Roly Poly rolling ball charge
+    if (lowerName.includes('roly poly')) {
+      caster.stamina = Math.max(0, caster.stamina - 14);
+      caster.rollingTimer = 0.95;
+      caster.rollDirX = dx / dist;
+      caster.rollDirZ = dz / dist;
+      caster.rollAngle = 0;
+      this.spawnBurst(origin, '#f8fafc', 10);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0b. Tanzee Cheery Rifle (5-round AK-47 tracer burst!)
+    if (lowerName.includes('cheery rifle')) {
+      caster.stamina = Math.max(0, caster.stamina - 10);
+      const spreads = [-0.09, -0.045, 0, 0.045, 0.09];
+      const perBullet = Math.max(4, Math.round(powerDmg / 3.0));
+      spreads.forEach((ang, idx) => {
+        const bDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        const startPt = origin.clone().addScaledVector(bDir, 0.35 + idx * 0.55);
+        this.spawnProjectile(startPt, bDir, 54, perBullet, sk.element, isCasterComp, 6, false, caster.level, atkTier, {
+          shape: 'plasma_dart',
+          radius: 0.16,
+          aoeColorHex: sk.element === 'Fire' ? '#f97316' : '#facc15',
+          life: 1.2,
+          isAlpha: caster.isAlpha,
+        });
+      });
+      this.spawnBurst(origin.clone().addScaledVector(dir, 0.6), '#facc15', 8);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0b2. Sibelyx Air Blade (3-way sharp spinning air crescent fan)
+    if (lowerName.includes('air blade')) {
+      const spreads = [-0.22, 0, 0.22];
+      const perBlade = Math.max(5, Math.round(powerDmg / 2.2));
+      spreads.forEach((ang) => {
+        const bDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(origin, bDir, 42, perBlade, 'Neutral', isCasterComp, 14, false, caster.level, atkTier, {
+          shape: 'plasma_dart',
+          radius: 0.32,
+          spinRate: 14,
+          aoeColorHex: '#e2e8f0',
+          life: 1.9,
+          isAlpha: caster.isAlpha,
+        });
+      });
+      this.spawnShockwaveRing(origin, '#e2e8f0', 0.7, 0.3, 10);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0b3. Sibelyx Diamond Rain (5 falling ice meteors onto target area)
+    if (lowerName.includes('diamond rain')) {
+      const perShard = Math.max(8, Math.round(powerDmg / 2.6));
+      for (let i = 0; i < 5; i++) {
+        const ox = (Math.random() - 0.5) * 3.8;
+        const oz = (Math.random() - 0.5) * 3.8;
+        const dropOrigin = new THREE.Vector3(targetPos.x + ox, targetPos.y + 11 + i * 2.4, targetPos.z + oz);
+        const dropDir = new THREE.Vector3(0, -1, 0);
+        this.spawnProjectile(dropOrigin, dropDir, 18, perShard, 'Ice', isCasterComp, 22, false, caster.level, atkTier, {
+          shape: 'boulder',
+          radius: 0.44,
+          spinRate: 8,
+          gravity: 16,
+          aoeRadius: 3.4,
+          aoeColorHex: '#38bdf8',
+          life: 1.8,
+          isAlpha: caster.isAlpha,
+        });
+      }
+      this.spawnShockwaveRing(targetPos, '#38bdf8', 1.4, 0.55, 12);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0b4. Grizzbolt Minigun Burst (8-round rapid electric tracer spray)
+    if (lowerName.includes('minigun burst')) {
+      caster.stamina = Math.max(0, caster.stamina - 14);
+      const spreads = [-0.14, -0.1, -0.06, -0.02, 0.02, 0.06, 0.1, 0.14];
+      const perRound = Math.max(4, Math.round(powerDmg / 4.0));
+      spreads.forEach((ang, idx) => {
+        const bDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        const startPt = origin.clone().addScaledVector(bDir, 0.4 + idx * 0.45);
+        this.spawnProjectile(startPt, bDir, 52, perRound, 'Electric', isCasterComp, 7, false, caster.level, atkTier, {
+          shape: 'plasma_dart',
+          radius: 0.18,
+          aoeColorHex: '#facc15',
+          shockSec: 1.4,
+          life: 1.3,
+          isAlpha: caster.isAlpha,
+        });
+      });
+      this.spawnShockwaveRing(origin, '#facc15', 0.85, 0.3, 10);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0c. Fenglope Cloud Tempest / Anubis Forceful Charge / Surfing Slam / Emperor Slide / Cthulhu Dash / Chicken Rush / Punch Flurry / Hard Head
+    if (
+      lowerName.includes('cloud tempest') ||
+      lowerName.includes('forceful charge') ||
+      lowerName.includes('surfing slam') ||
+      lowerName.includes('emperor slide') ||
+      lowerName.includes('cthulhu dash') ||
+      lowerName.includes('chicken rush') ||
+      lowerName.includes('punch flurry') ||
+      lowerName.includes('reckless charge') ||
+      lowerName.includes('slime bounce')
+    ) {
+      caster.stamina = Math.max(0, caster.stamina - 16);
+      caster.flurryTimer = lowerName.includes('cloud tempest') ? 0.92 : 0.78;
+      caster.flurryHitsDone = 0;
+      caster.rollDirX = dx / dist;
+      caster.rollDirZ = dz / dist;
+      this.spawnBurst(origin, badgeCol, 14);
+      this.spawnShockwaveRing(caster.pos, badgeCol, 0.95, 0.38, 11);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0d. Fire skills: Huggy Fire, Ignis Blast, Ignis Breath, Flare Arrow, Flare Storm, Fire Ball
+    if (
+      lowerName.includes('huggy fire') ||
+      lowerName.includes('ignis') ||
+      lowerName.includes('flare') ||
+      lowerName.includes('fire ball')
+    ) {
+      const count = lowerName.includes('flare arrow') ? 3 : lowerName.includes('huggy fire') || lowerName.includes('ignis breath') ? 5 : 1;
+      const perShot = Math.max(4, Math.round(powerDmg / (count > 1 ? count * 0.65 : 1)));
+      for (let i = 0; i < count; i++) {
+        const ang = count === 1 ? 0 : (i - (count - 1) * 0.5) * 0.14;
+        const fDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(origin, fDir, lowerName.includes('fire ball') ? 22 : 36, perShot, 'Fire', isCasterComp, 18, false, caster.level, atkTier, {
+          shape: lowerName.includes('fire ball') ? 'power_bomb' : 'orb',
+          radius: lowerName.includes('fire ball') ? 0.5 : 0.28,
+          aoeRadius: lowerName.includes('fire ball') || lowerName.includes('flare storm') ? 4.2 : 2.2,
+          aoeColorHex: '#f97316',
+          homingDegPerSec: lowerName.includes('flare arrow') ? 45 : undefined,
+          life: 2.1,
+          isAlpha: caster.isAlpha,
+        });
+      }
+      this.spawnBurst(origin, '#f97316', 12);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0e. Water & Ice skills: Aqua Gun, Aqua Burst, Ice Missile, Icicle Cutter, Frost Burst, Blizzard Spike
+    if (
+      lowerName.includes('aqua gun') ||
+      lowerName.includes('aqua burst') ||
+      lowerName.includes('ice missile') ||
+      lowerName.includes('icicle cutter') ||
+      lowerName.includes('frost burst') ||
+      lowerName.includes('blizzard spike')
+    ) {
+      const isGiant = lowerName.includes('aqua burst') || lowerName.includes('blizzard spike') || lowerName.includes('frost burst');
+      const count = lowerName.includes('ice missile') ? 3 : 1;
+      const perShot = Math.max(4, Math.round(powerDmg / (count > 1 ? 2.1 : 1)));
+      for (let i = 0; i < count; i++) {
+        const ang = count === 1 ? 0 : (i - 1) * 0.16;
+        const wDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(origin, wDir, isGiant ? 23 : 38, perShot, sk.element, isCasterComp, isGiant ? 30 : 14, false, caster.level, atkTier, {
+          shape: isGiant ? 'power_bomb' : 'plasma_dart',
+          radius: isGiant ? 0.54 : 0.28,
+          aoeRadius: lowerName.includes('blizzard spike') ? 5.6 : isGiant ? 4.2 : undefined,
+          aoeColorHex: badgeCol,
+          life: 2.4,
+          isAlpha: caster.isAlpha,
+        });
+      }
+      this.spawnBurst(origin, badgeCol, 10);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0f. Electric Shockwave / Spark Blast / Lightning Streak
+    if (lowerName.includes('shockwave') || lowerName.includes('spark blast') || lowerName.includes('lightning streak')) {
+      this.spawnProjectile(origin, dir, 38, powerDmg, 'Electric', isCasterComp, 18, false, caster.level, atkTier, {
+        shape: 'orb',
+        radius: 0.34,
+        aoeRadius: lowerName.includes('shockwave') ? 4.5 : 2.6,
+        aoeColorHex: '#facc15',
+        shockSec: 2.2,
+        life: 2.0,
+        isAlpha: caster.isAlpha,
+      });
+      if (lowerName.includes('shockwave')) {
+        this.spawnShockwaveRing(caster.pos, '#facc15', 0.85, 0.38, 12);
+      }
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0g. Dark homing & Blade Beam
+    if (lowerName.includes('nightmare ball') || lowerName.includes('spirit flame') || lowerName.includes('shadow burst') || lowerName.includes('poison blast') || lowerName.includes('blade beam')) {
+      const count = lowerName.includes('spirit flame') ? 3 : 1;
+      const perShot = Math.max(4, Math.round(powerDmg / (count > 1 ? 2.1 : 1)));
+      for (let i = 0; i < count; i++) {
+        const ang = count === 1 ? 0 : (i - 1) * 0.18;
+        const dDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(origin, dDir, lowerName.includes('nightmare') ? 22 : 38, perShot, sk.element, isCasterComp, 20, false, caster.level, atkTier, {
+          shape: lowerName.includes('nightmare') ? 'power_bomb' : 'plasma_dart',
+          radius: lowerName.includes('nightmare') ? 0.48 : 0.32,
+          homingDegPerSec: lowerName.includes('nightmare') || lowerName.includes('spirit flame') ? 55 : undefined,
+          aoeRadius: lowerName.includes('shadow burst') || lowerName.includes('nightmare') ? 3.8 : undefined,
+          aoeColorHex: badgeCol,
+          life: 2.3,
+          isAlpha: caster.isAlpha,
+        });
+      }
+      this.spawnBurst(origin, badgeCol, 9);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 1. Exclusive Antler Uppercut / Rush Dash (High-speed cyan horn lunge launching foes upward)
+    if (
+      lowerName.includes('antler uppercut') ||
+      lowerName.includes('flurry') ||
+      lowerName.includes('rush') ||
+      lowerName.includes('dash') ||
+      lowerName.includes('charge') ||
+      lowerName.includes('dive')
+    ) {
+      caster.flurryTimer = 0.88;
+      caster.flurryHitsDone = 0;
+      caster.rollDirX = dx / dist;
+      caster.rollDirZ = dz / dist;
+      this.spawnBurst(origin, lowerName.includes('antler') ? '#22d3ee' : badgeCol, 12);
+      this.spawnShockwaveRing(caster.pos, '#22d3ee', 0.85, 0.35, 9);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 2. Bog Blast (Bumpy sticky mud globs arced with brown splatter)
+    if (lowerName.includes('bog blast')) {
+      [-0.08, 0.08].forEach((ang) => {
+        const arcDir = new THREE.Vector3(dx / dist, 0.34, dz / dist).applyAxisAngle(new THREE.Vector3(0, 1, 0), ang).normalize();
+        this.spawnProjectile(origin, arcDir, 25, Math.max(4, Math.round(powerDmg * 0.65)), 'Ground', isCasterComp, 18, false, caster.level, atkTier, {
+          shape: 'mud_glob',
+          radius: 0.34,
+          spinRate: 6,
+          gravity: 12,
+          aoeRadius: 2.6,
+          aoeColorHex: '#78350f',
+          life: 2.2,
+          isAlpha: caster.isAlpha,
+        });
+      });
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 3. Seed Machine Gun (6 rapid sharp green pointed seed darts)
+    if (lowerName.includes('seed machine gun')) {
+      const spreads = [-0.22, -0.13, -0.04, 0.04, 0.13, 0.22];
+      const perBolt = Math.max(4, Math.round(powerDmg / 2.8));
+      spreads.forEach((ang, idx) => {
+        const bDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        const startPt = origin.clone().addScaledVector(bDir, idx * 0.45);
+        this.spawnProjectile(startPt, bDir, 44, perBolt, 'Grass', isCasterComp, 7, false, caster.level, atkTier, {
+          shape: 'seed_dart',
+          radius: 0.2,
+          life: 1.4,
+          isAlpha: caster.isAlpha,
+        });
+      });
+      this.spawnBurst(origin, '#22c55e', 8);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 4. Stone Blast (5-way tumbling jagged polygonal stone shard barrage)
+    if (lowerName.includes('stone blast')) {
+      const spreads = [-0.24, -0.12, 0, 0.12, 0.24];
+      const perStone = Math.max(4, Math.round(powerDmg / 2.3));
+      spreads.forEach((ang) => {
+        const sDir = new THREE.Vector3(dx / dist, 0.18, dz / dist).applyAxisAngle(new THREE.Vector3(0, 1, 0), ang).normalize();
+        this.spawnProjectile(origin, sDir, 28, perStone, 'Ground', isCasterComp, 12, false, caster.level, atkTier, {
+          shape: 'rock_shard',
+          radius: 0.28,
+          spinRate: 11,
+          gravity: 8,
+          life: 1.9,
+          isAlpha: caster.isAlpha,
+        });
+      });
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 5. Stone Cannon (Massive heavy tumbling boulder arcing down with rock shockwave)
+    if (lowerName.includes('stone cannon') || lowerName.includes('boulder')) {
+      const arcDir = new THREE.Vector3(dx / dist, 0.36, dz / dist).normalize();
+      this.spawnProjectile(origin, arcDir, 21, powerDmg, 'Ground', isCasterComp, 30, false, caster.level, atkTier, {
+        shape: 'boulder',
+        radius: 0.56,
+        spinRate: 7.5,
+        gravity: 14,
+        aoeRadius: 4.1,
+        aoeColorHex: '#d97706',
+        life: 2.6,
+        isAlpha: caster.isAlpha,
+      });
+      this.spawnBurst(origin, '#b45309', 8);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 6. Power Bomb (Charged giant rotating multi-ring energy sphere)
+    if (lowerName.includes('power bomb')) {
+      const arcDir = new THREE.Vector3(dx / dist, 0.18, dz / dist).normalize();
+      this.spawnProjectile(origin, arcDir, 18, Math.round(powerDmg * 1.1), 'Neutral', isCasterComp, 34, false, caster.level, atkTier, {
+        shape: 'power_bomb',
+        radius: 0.52,
+        spinRate: 9,
+        gravity: 5.5,
+        aoeRadius: 4.8,
+        aoeColorHex: '#38bdf8',
+        life: 3.1,
+        isAlpha: caster.isAlpha,
+      });
+      this.spawnBurst(origin, '#38bdf8', 10);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 7. Charged Telegraphed Powers: Power Shot (fast plasma bolt), Ground Pound / Kingly Slam, Rock Lance, Tri-Lightning, Pal Blast, Holy Burst
+    const isBeamSkill =
+      lowerName.includes('pal blast') ||
+      lowerName.includes('beam') ||
+      lowerName.includes('laser') ||
+      lowerName.includes('solar blast');
+    const isSlamSkill =
+      lowerName.includes('ground pound') ||
+      lowerName.includes('kingly slam') ||
+      lowerName.includes('ground smash') ||
+      lowerName.includes('earth impact');
+    const isEruptionSkill =
+      isSlamSkill ||
+      lowerName.includes('holy burst') ||
+      lowerName.includes('tri-lightning') ||
+      lowerName.includes('rock lance') ||
+      lowerName.includes('acid rain') ||
+      lowerName.includes('seed mine') ||
+      lowerName.includes('burst') ||
+      lowerName.includes('thunder') ||
+      lowerName.includes('storm') ||
+      (sk.aoeRadius ?? 0) >= 4.2;
+
+    if (isBeamSkill || isEruptionSkill || lowerName.includes('power shot') || sk.power >= 80) {
+      const maxCharge = isBeamSkill ? 1.0 : lowerName.includes('power shot') ? 0.42 : 0.65;
+      if (lowerName.includes('kingly slam')) {
+        caster.vel.y = 10.5;
+      } else if (lowerName.includes('ground pound')) {
+        caster.vel.y = 7.4;
+      }
+      caster.pendingSkill = {
+        skillName: sk.name,
+        skillElement: sk.element,
+        skillPower: sk.power,
+        aoeRadius: sk.aoeRadius,
+        chargeTimer: maxCharge,
+        maxCharge,
+        targetPos: targetPos.clone(),
+        isCasterComp,
+      };
+      this.spawnBurst(origin, badgeCol, 6);
+      return;
+    }
+
+    // 8. Fallback Sharp Bolt
+    this.spawnProjectile(origin, dir, 30, powerDmg, sk.element, isCasterComp, 16, false, caster.level, atkTier, {
+      shape: 'plasma_dart',
+      radius: 0.3,
+      aoeRadius: sk.aoeRadius,
+      shockSec: sk.element === 'Electric' ? 2.0 : undefined,
+      life: 2.3,
+      isAlpha: caster.isAlpha,
+    });
+    soundFX.playAttack(true);
+  }
+
+  private resolvePalPendingSkill(
+    caster: ActiveWorldPal,
+    targetPos: THREE.Vector3,
+    isCasterComp: boolean,
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    callbacks: {
+      onPlayerDamaged: (dmg: number, attackerMeta?: { level: number; isAlpha: boolean }) => void;
+      onCompanionUpdated?: (linkedPalUid: string, hp: number, hunger: number) => void;
+      onCompanionKO?: (linkedPalUid: string) => void;
+    }
+  ) {
+    const pend = caster.pendingSkill;
+    if (!pend) return;
+    const skName = pend.skillName;
+    const skEl = pend.skillElement;
+    const lowerName = skName.toLowerCase();
+    const atkTier = getPalSizeTier(caster.speciesId, caster.isAlpha, caster.level);
+    const origin = caster.pos.clone().add(new THREE.Vector3(0, caster.isAlpha ? 1.35 : 0.95, 0));
+    const dx = targetPos.x - caster.pos.x;
+    const dz = targetPos.z - caster.pos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const flatDir = new THREE.Vector3(dx / dist, 0.03, dz / dist).normalize();
+    const colorHex = this.getElementVfxHex(skEl);
+    const badgeHex = ELEMENT_COLORS[skEl] ?? '#f8fafc';
+    const powerDmg = Math.max(6, Math.round(caster.attack * (pend.skillPower / 48)));
+
+    if (lowerName.includes('power shot')) {
+      this.spawnProjectile(origin, flatDir, 44, powerDmg, skEl, isCasterComp, 20, false, caster.level, atkTier, {
+        shape: 'plasma_dart',
+        radius: 0.36,
+        aoeColorHex: '#38bdf8',
+        life: 2.0,
+        isAlpha: caster.isAlpha,
+      });
+      this.spawnShockwaveRing(origin, '#38bdf8', 0.45, 0.25, 7);
+      soundFX.playAttack(true);
+    } else if (
+      lowerName.includes('pal blast') ||
+      lowerName.includes('beam') ||
+      lowerName.includes('laser') ||
+      lowerName.includes('solar blast')
+    ) {
+      // Wide dual-layer Energy Hyper-Beam (bright core + glowing elemental energy sheath)
+      const beamLen = 24;
+      const beamRadius = Math.min(0.82, 0.44 + pend.skillPower * 0.0018);
+      const beamGroup = new THREE.Group();
+      const coreGeo = new THREE.CylinderGeometry(beamRadius * 0.52, beamRadius * 0.52, beamLen, 12);
+      coreGeo.rotateX(Math.PI / 2);
+      const coreMesh = new THREE.Mesh(
+        coreGeo,
+        new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.95 })
+      );
+      const sheathGeo = new THREE.CylinderGeometry(beamRadius, beamRadius * 1.15, beamLen, 14, 1, true);
+      sheathGeo.rotateX(Math.PI / 2);
+      const sheathMesh = new THREE.Mesh(
+        sheathGeo,
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.58,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      beamGroup.add(coreMesh, sheathMesh);
+      const mid = origin.clone().addScaledVector(flatDir, beamLen * 0.5);
+      beamGroup.position.copy(mid);
+      beamGroup.lookAt(origin.clone().addScaledVector(flatDir, beamLen));
+      this.group.add(beamGroup);
+      this.beamVfxs.push({ mesh: beamGroup, life: 0.52, maxLife: 0.52 });
+      this.spawnShockwaveRing(origin, badgeHex, 0.9, 0.38, 12);
+
+      const beamDmg = Math.round(powerDmg * 1.15);
+      const segEnd = origin.clone().addScaledVector(flatDir, beamLen);
+      const line = new THREE.Line3(origin, segEnd);
+      const closestPt = new THREE.Vector3();
+      if (isCasterComp) {
+        for (const wp of this.worldPals) {
+          if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+          line.closestPointToPoint(wp.pos, true, closestPt);
+          if (closestPt.distanceTo(wp.pos) <= (wp.isAlpha ? 2.8 : 2.0)) {
+            this.damageWildPal(wp, beamDmg, skEl, true, 38, false, caster.level, atkTier, caster.pos);
+          }
+        }
+      } else {
+        line.closestPointToPoint(playerPos, true, closestPt);
+        if (closestPt.distanceTo(playerPos) <= 2.1) {
+          const hitDmg = this.interceptFluffyShieldHit(caster.pos, playerPos, playerYaw, Math.round(beamDmg * 0.42), callbacks);
+          if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: caster.level, isAlpha: caster.isAlpha });
+        }
+      }
+      this.spawnBurst(segEnd, '#38bdf8', 14);
+      soundFX.playHit(true);
+    } else if (
+      lowerName.includes('ground pound') ||
+      lowerName.includes('kingly slam') ||
+      lowerName.includes('ground smash') ||
+      lowerName.includes('earth impact')
+    ) {
+      // Immediate crushing slam around impact position with shockwave ring + jagged rock/crown spikes!
+      const slamCenter = lowerName.includes('kingly slam') ? caster.pos.clone() : targetPos.clone();
+      const slamRad = lowerName.includes('kingly slam') ? 5.2 : 4.8;
+      const slamCol = lowerName.includes('kingly slam') ? '#facc15' : '#f97316';
+      this.spawnShockwaveRing(slamCenter, slamCol, 0.9, 0.52, 14);
+      this.spawnBurst(slamCenter.clone().add(new THREE.Vector3(0, 0.6, 0)), slamCol, 18);
+
+      // Ring of 6 jagged stone/energy debris spires tilting outward
+      for (let s = 0; s < 6; s++) {
+        const ang = (s / 6) * Math.PI * 2;
+        const spire = new THREE.Mesh(
+          new THREE.ConeGeometry(0.32, 1.9, 5),
+          new THREE.MeshBasicMaterial({ color: slamCol, transparent: true, opacity: 0.85 })
+        );
+        spire.position.set(slamCenter.x + Math.cos(ang) * 1.9, slamCenter.y + 0.75, slamCenter.z + Math.sin(ang) * 1.9);
+        spire.rotation.z = -Math.cos(ang) * 0.38;
+        spire.rotation.x = Math.sin(ang) * 0.38;
+        this.group.add(spire);
+        this.beamVfxs.push({ mesh: spire, life: 0.42, maxLife: 0.42 });
+      }
+
+      const slamDmg = Math.round(powerDmg * 1.2);
+      if (isCasterComp) {
+        for (const wp of this.worldPals) {
+          if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+          if (wp.pos.distanceTo(slamCenter) <= slamRad) {
+            this.damageWildPal(wp, slamDmg, skEl, true, 42, false, caster.level, atkTier, slamCenter);
+          }
+        }
+      } else if (playerPos.distanceTo(slamCenter) <= slamRad) {
+        const hitDmg = this.interceptFluffyShieldHit(slamCenter, playerPos, playerYaw, Math.round(slamDmg * 0.42), callbacks);
+        if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: caster.level, isAlpha: caster.isAlpha });
+      }
+      soundFX.playHit(true);
+    } else if (
+      lowerName.includes('rock lance') ||
+      lowerName.includes('tri-lightning') ||
+      lowerName.includes('holy burst') ||
+      lowerName.includes('acid rain') ||
+      lowerName.includes('seed mine') ||
+      lowerName.includes('burst') ||
+      lowerName.includes('storm') ||
+      lowerName.includes('thunder') ||
+      (pend.aoeRadius ?? 0) >= 4.2
+    ) {
+      const style: PillarStyle = lowerName.includes('rock lance')
+        ? 'rock_lance'
+        : lowerName.includes('tri-lightning') || skEl === 'Electric'
+        ? 'lightning_bolt'
+        : 'holy_pillar';
+      const ringCol =
+        style === 'rock_lance' ? 0xd97706 : style === 'lightning_bolt' ? 0xfacc15 : colorHex;
+      const ringRad = Math.max(2.6, (pend.aoeRadius ?? 4.8) * 0.65);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(ringRad * 0.72, ringRad, 24),
+        new THREE.MeshBasicMaterial({ color: ringCol, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(targetPos.x, targetPos.y + 0.14, targetPos.z);
+      this.group.add(ring);
+      this.pillarTelegraphs.push({
+        mesh: ring,
+        pos: targetPos.clone(),
+        timer: 0.58,
+        damage: Math.round(powerDmg * 1.15),
+        element: skEl,
+        colorHex: ringCol,
+        aoeRadius: Math.max(5.2, (pend.aoeRadius ?? 5.0) * 1.3),
+        fromPlayerTeam: isCasterComp,
+        attackerLevel: caster.level,
+        attackerTier: atkTier,
+        attackerIsAlpha: caster.isAlpha,
+        style,
+      });
+    } else {
+      this.spawnProjectile(origin, flatDir, 38, powerDmg, skEl, isCasterComp, 22, false, caster.level, atkTier, {
+        shape: 'plasma_dart',
+        radius: 0.42,
+        aoeRadius: pend.aoeRadius,
+        shockSec: skEl === 'Electric' ? 2.5 : undefined,
+        isAlpha: caster.isAlpha,
+      });
+      soundFX.playAttack(true);
+    }
+    caster.pendingSkill = undefined;
+  }
+
+  public interceptFluffyShieldHit(
+    attackerPos: THREE.Vector3,
+    playerPos: THREE.Vector3,
+    _playerYaw: number,
+    rawDmg: number,
+    callbacks: {
+      onCompanionUpdated?: (linkedPalUid: string, hp: number, hunger: number) => void;
+      onCompanionKO?: (linkedPalUid: string) => void;
+    }
+  ): number {
+    if (!this.fluffyShieldActive || this.companions.length === 0) return rawDmg;
+    const shieldPal = this.companions.find((c) => !c.isDead && c.hp > 0);
+    if (!shieldPal) return rawDmg;
+    const absorbed = Math.round(rawDmg * 0.45);
+    const palDmg = Math.max(1, Math.round(absorbed * 0.55));
+    shieldPal.hp = Math.max(0, shieldPal.hp - palDmg);
+    this.addDamagePopup(playerPos, `FLUFFY GUARD -${absorbed}`, '#f8fafc', 0.92);
+    if (shieldPal.linkedPalUid) {
+      callbacks.onCompanionUpdated?.(shieldPal.linkedPalUid, shieldPal.hp, shieldPal.hunger);
+      if (shieldPal.hp <= 0) {
+        shieldPal.isDead = true;
+        this.setFluffyShieldActive(false);
+        callbacks.onCompanionKO?.(shieldPal.linkedPalUid);
+      }
+    }
+    void attackerPos;
+    return Math.max(1, rawDmg - absorbed);
+  }
+
+  public throwAetherSphere(origin: THREE.Vector3, velocity: THREE.Vector3, tier: SphereTier) {
+    const spec = SPHERES[tier];
+    const g = new THREE.Group();
+
+    // Two-tone metallic outer Pal Ball + glowing equatorial ring + front button + outer halo for crisp flight visibility
+    const topHem = new THREE.Mesh(
+      new THREE.SphereGeometry(0.33, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      new THREE.MeshStandardMaterial({
+        color: spec.color,
+        emissive: spec.color,
+        emissiveIntensity: 0.48,
+        roughness: 0.18,
+        metalness: 0.55,
+      })
+    );
+    const botHem = new THREE.Mesh(
+      new THREE.SphereGeometry(0.33, 18, 12, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48),
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.22,
+        metalness: 0.35,
+      })
+    );
+    const eqRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.34, 0.048, 8, 22),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    eqRing.rotation.x = Math.PI / 2;
+
+    const frontBtn = new THREE.Mesh(
+      new THREE.SphereGeometry(0.085, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xe0f2fe })
+    );
+    frontBtn.position.set(0, 0, 0.33);
+
+    const glowHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(0.48, 12, 10),
+      new THREE.MeshBasicMaterial({
+        color: spec.color,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+
+    const beamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.42, 7.5, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beamMesh.position.y = 3.75;
+    beamMesh.visible = false;
+
+    g.add(topHem, botHem, eqRing, frontBtn, glowHalo, beamMesh);
+    g.position.copy(origin);
+    this.group.add(g);
+
+    // Pre-allocated crossed-ribbon 3D flight channel + glowing core trajectory line
+    const trailGeo = new THREE.BufferGeometry();
+    const ribbonPos = new Float32Array(MAX_SPHERE_TRAIL_PTS * 4 * 3);
+    const indices: number[] = [];
+    for (let k = 0; k < MAX_SPHERE_TRAIL_PTS - 1; k++) {
+      const a = k * 4;
+      const b = (k + 1) * 4;
+      // Horizontal ribbon
+      indices.push(a, a + 1, b, a + 1, b + 1, b);
+      // Vertical ribbon
+      indices.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2);
+    }
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(ribbonPos, 3));
+    trailGeo.setIndex(indices);
+    trailGeo.setDrawRange(0, 0);
+
+    const trailMat = new THREE.MeshBasicMaterial({
+      color: spec.color,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const trailMesh = new THREE.Mesh(trailGeo, trailMat);
+    trailMesh.frustumCulled = false;
+    this.group.add(trailMesh);
+
+    const lineGeo = new THREE.BufferGeometry();
+    const linePos = new Float32Array(MAX_SPHERE_TRAIL_PTS * 3);
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+    lineGeo.setDrawRange(0, 0);
+    const trailLineMat = new THREE.LineBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const trailCoreLine = new THREE.Line(lineGeo, trailLineMat);
+    trailCoreLine.frustumCulled = false;
+    this.group.add(trailCoreLine);
+
+    this.spheres.push({
+      id: this.nextId++,
+      tier,
+      pos: origin.clone(),
+      vel: velocity.clone(),
+      state: 'flying',
+      targetPal: null,
+      wobblesDone: 0,
+      wobbleTimer: 0,
+      stageDuration: 0.9,
+      chance: 0,
+      stageStartPct: 0,
+      stageTargetPct: 0,
+      displayPct: 0,
+      bouncedOnce: false,
+      mesh: g,
+      ringMesh: eqRing,
+      beamMesh,
+      trailPoints: [origin.clone()],
+      trailMesh,
+      trailMat,
+      trailCoreLine,
+      trailLineMat,
+      trailFadeTimer: 0.55,
+    });
+    soundFX.playThrowSphere();
+  }
+
+  private updateSphereTrailBuffers(sp: ThrownSphere) {
+    const pts = sp.trailPoints;
+    const n = pts.length;
+    if (n < 2) {
+      sp.trailMesh.geometry.setDrawRange(0, 0);
+      sp.trailCoreLine.geometry.setDrawRange(0, 0);
+      return;
+    }
+
+    const posAttr = sp.trailMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const posArr = posAttr.array as Float32Array;
+    const lineAttr = sp.trailCoreLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const lineArr = lineAttr.array as Float32Array;
+
+    for (let k = 0; k < n; k++) {
+      const p = pts[k];
+      lineArr[k * 3] = p.x;
+      lineArr[k * 3 + 1] = p.y;
+      lineArr[k * 3 + 2] = p.z;
+
+      const prev = pts[Math.max(0, k - 1)];
+      const next = pts[Math.min(n - 1, k + 1)];
+      _trailTangent.subVectors(next, prev);
+      if (_trailTangent.lengthSq() < 1e-6) {
+        _trailTangent.set(0, 0, 1);
+      } else {
+        _trailTangent.normalize();
+      }
+
+      _trailSide.crossVectors(_trailTangent, _tmpVec2.set(0, 1, 0));
+      if (_trailSide.lengthSq() < 1e-4) {
+        _trailSide.set(1, 0, 0);
+      } else {
+        _trailSide.normalize();
+      }
+      _trailUp.crossVectors(_trailSide, _trailTangent).normalize();
+
+      const t = k / (n - 1);
+      const halfW = 0.02 + Math.pow(t, 1.15) * 0.24;
+      const vBase = k * 12;
+
+      // Left / Right (horizontal strip)
+      posArr[vBase] = p.x - _trailSide.x * halfW;
+      posArr[vBase + 1] = p.y - _trailSide.y * halfW;
+      posArr[vBase + 2] = p.z - _trailSide.z * halfW;
+      posArr[vBase + 3] = p.x + _trailSide.x * halfW;
+      posArr[vBase + 4] = p.y + _trailSide.y * halfW;
+      posArr[vBase + 5] = p.z + _trailSide.z * halfW;
+
+      // Down / Up (vertical strip)
+      posArr[vBase + 6] = p.x - _trailUp.x * halfW;
+      posArr[vBase + 7] = p.y - _trailUp.y * halfW;
+      posArr[vBase + 8] = p.z - _trailUp.z * halfW;
+      posArr[vBase + 9] = p.x + _trailUp.x * halfW;
+      posArr[vBase + 10] = p.y + _trailUp.y * halfW;
+      posArr[vBase + 11] = p.z + _trailUp.z * halfW;
+    }
+
+    posAttr.needsUpdate = true;
+    lineAttr.needsUpdate = true;
+    sp.trailMesh.geometry.setDrawRange(0, (n - 1) * 12);
+    sp.trailCoreLine.geometry.setDrawRange(0, n);
+  }
+
+  private disposeThrownSphere(sp: ThrownSphere) {
+    this.group.remove(sp.mesh);
+    this.group.remove(sp.trailMesh);
+    this.group.remove(sp.trailCoreLine);
+    sp.trailMesh.geometry.dispose();
+    sp.trailMat.dispose();
+    sp.trailCoreLine.geometry.dispose();
+    sp.trailLineMat.dispose();
+  }
+
+  public computeCaptureDetails(
+    pal: ActiveWorldPal,
+    tier: SphereTier,
+    throwerPos?: THREE.Vector3
+  ): { chance: number; isBackThrow: boolean; isStunned: boolean } {
+    if (pal.isDead || pal.hp <= 0) {
+      return { chance: 0, isBackThrow: false, isStunned: false };
+    }
+    const hpRatio = pal.hp / Math.max(1, pal.maxHp);
+    const lowHpMult = hpRatio <= 0.34 ? 1.45 + (0.34 - hpRatio) * 1.8 : 0.45 + (1 - hpRatio) * 0.75;
+    const tierPower = SPHERES[tier].capturePower;
+    const bossFactor = pal.isAlpha ? 0.55 : 1.0;
+
+    let isBackThrow = false;
+    if (throwerPos) {
+      const palFwdX = Math.sin(pal.yaw);
+      const palFwdZ = Math.cos(pal.yaw);
+      const toThrowerX = throwerPos.x - pal.pos.x;
+      const toThrowerZ = throwerPos.z - pal.pos.z;
+      const len = Math.hypot(toThrowerX, toThrowerZ) || 1;
+      // Negative dot product means thrower is behind the Pal!
+      const dot = (palFwdX * toThrowerX + palFwdZ * toThrowerZ) / len;
+      if (dot < -0.25) isBackThrow = true;
+    }
+
+    const backBonus = isBackThrow ? 1.5 : 1.0;
+    const isStunned = pal.stunTimer > 0;
+    const stunBonus = isStunned ? 1.25 : 1.0;
+
+    const chance = THREE.MathUtils.clamp(
+      0.32 * tierPower * lowHpMult * backBonus * stunBonus * bossFactor,
+      0.1,
+      0.97
+    );
+    return { chance, isBackThrow, isStunned };
+  }
+
+  public playerMeleeAttack(
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    damage: number,
+    stunPower: number,
+    range: number,
+    element: ElementType | 'Physical',
+    isHeavySlam: boolean,
+    world: Archipelago,
+    onHarvestResource: (
+      kind: 'wood' | 'stone' | 'aetherShard' | 'berries' | 'apples' | 'mushrooms',
+      amount: number
+    ) => void,
+    toolBonus?: { woodBonus?: number; stoneBonus?: number }
+  ) {
+    const fwdX = Math.sin(playerYaw);
+    const fwdZ = Math.cos(playerYaw);
+
+    if (isHeavySlam) {
+      this.spawnBurst(playerPos.clone().add(new THREE.Vector3(fwdX * 1.8, 0.3, fwdZ * 1.8)), '#facc15', 10);
+    }
+
+    let hitAny = false;
+    for (const pal of this.worldPals) {
+      if (pal.isDead || pal.hp <= 0 || pal.hiddenForCapture) continue;
+      const dx = pal.pos.x - playerPos.x;
+      const dz = pal.pos.z - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= range + (pal.isAlpha ? 0.85 : 0.2)) {
+        const dot = (dx * fwdX + dz * fwdZ) / Math.max(0.01, dist);
+        if (dot > 0.35) {
+          this.damageWildPal(
+            pal,
+            damage,
+            element,
+            true,
+            stunPower,
+            false,
+            this.playerLevel,
+            1,
+            playerPos
+          );
+          this.focusedTargetUid = pal.uid;
+          hitAny = true;
+        }
+      }
+    }
+
+    const maxHarvestDist = Math.max(range + 1.4, 4.6);
+    let bestNode: HarvestNode | null = null;
+    let bestNodeScore = Infinity;
+    for (const node of world.harvestNodes) {
+      if (node.cooldown > 0) continue;
+      const dx = node.x - playerPos.x;
+      const dz = node.z - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= maxHarvestDist) {
+        const dot = (dx * fwdX + dz * fwdZ) / Math.max(0.01, dist);
+        if (dot > 0.12 || dist <= 2.35) {
+          const score = dist - dot * 1.4;
+          if (score < bestNodeScore) {
+            bestNodeScore = score;
+            bestNode = node;
+          }
+        }
+      }
+    }
+
+    if (bestNode) {
+      this.lastPlayerTargetNodeId = bestNode.id;
+      this.lastPlayerTargetNodeTimer = 10;
+      const isTree = bestNode.kind === 'wood' || bestNode.kind === 'apples';
+      const isRock = bestNode.kind === 'stone' || bestNode.kind === 'aetherShard';
+      const mult = isTree
+        ? toolBonus?.woodBonus ?? 1
+        : isRock
+        ? toolBonus?.stoneBonus ?? 1
+        : 1;
+      // Wooden Stick breaks trees & rocks slowly (10 dmg per hit = 10 hits); Axe & Pickaxe break fast (35 dmg = 3 hits)
+      const hitDmg =
+        isTree || isRock
+          ? mult <= 1.05
+            ? 10
+            : Math.max(35, Math.round(damage * mult * 0.58))
+          : 20;
+      bestNode.hp = Math.max(0, bestNode.hp - hitDmg);
+      soundFX.playHarvest();
+      world.triggerHarvestNodeShake(bestNode.id);
+
+      const chipColor =
+        bestNode.kind === 'wood'
+          ? '#d97706'
+          : bestNode.kind === 'apples'
+          ? '#ef4444'
+          : bestNode.kind === 'stone'
+          ? '#cbd5e1'
+          : bestNode.kind === 'aetherShard'
+          ? '#22d3ee'
+          : bestNode.kind === 'mushrooms'
+          ? '#fb923c'
+          : '#f43f5e';
+      this.spawnBurst(new THREE.Vector3(bestNode.x, bestNode.y + 1.1, bestNode.z), chipColor, 7);
+
+      const dropLabel =
+        bestNode.kind === 'aetherShard'
+          ? 'Crystal Shard'
+          : bestNode.kind === 'wood'
+          ? 'Wood'
+          : bestNode.kind === 'apples'
+          ? 'Apples'
+          : bestNode.kind === 'stone'
+          ? 'Stone'
+          : bestNode.kind === 'mushrooms'
+          ? 'Mushrooms'
+          : 'Berries';
+      if (bestNode.hp > 0) {
+        this.addDamagePopup(
+          new THREE.Vector3(bestNode.x, bestNode.y + 1.35, bestNode.z),
+          `-${hitDmg}`,
+          chipColor,
+          0.9
+        );
+      } else {
+        bestNode.cooldown = 24;
+        bestNode.mesh.visible = false;
+        world.setHarvestNodeActive(bestNode.id, false);
+        const baseAmt = bestNode.kind === 'aetherShard' || bestNode.kind === 'apples' || bestNode.kind === 'mushrooms' ? 3 : 5;
+        const amount = Math.max(2, Math.round(baseAmt * mult));
+        onHarvestResource(bestNode.kind, amount);
+        this.spawnBurst(new THREE.Vector3(bestNode.x, bestNode.y + 1.2, bestNode.z), chipColor, 14);
+        this.addDamagePopup(
+          new THREE.Vector3(bestNode.x, bestNode.y + 1.4, bestNode.z),
+          `+${amount} ${dropLabel}!`,
+          '#38bdf8',
+          1.15,
+          'BROKEN!'
+        );
+      }
+      hitAny = true;
+    }
+
+    if (!hitAny) {
+      soundFX.playAttack(false);
+    }
+  }
+
+  public damageWildPal(
+    pal: ActiveWorldPal,
+    rawDmg: number,
+    element: ElementType | 'Physical',
+    fromPlayerTeam: boolean,
+    stunPower = 12,
+    isHeadshot = false,
+    attackerLevel?: number,
+    attackerTier: SizeTier = 1,
+    attackerPos?: THREE.Vector3
+  ) {
+    if (pal.isDead || pal.hp <= 0) return;
+
+    const palSpec = PAL_SPECIES[pal.speciesId];
+    const defTier = getPalSizeTier(pal.speciesId, pal.isAlpha, pal.level);
+    const defStats = SIZE_TIER_STATS[defTier];
+    let tag: string | undefined;
+    let col = '#f8fafc';
+
+    let elementMult = 1.0;
+    if (element !== 'Physical') {
+      const elRes = getElementMultiplier(element, palSpec.element, palSpec.secondaryElement);
+      elementMult = elRes.mult;
+      if (elRes.label === 'super') {
+        tag = 'SUPER!';
+        col = '#facc15';
+      } else if (elRes.label === 'resist') {
+        tag = 'Resist';
+        col = '#94a3b8';
+      }
+    }
+
+    if (isHeadshot) {
+      tag = 'HEADSHOT!';
+      col = '#f97316';
+    }
+
+    const atkLvl = attackerLevel ?? this.playerLevel;
+    const skillPower = isHeadshot ? 92 : 50;
+    let dmg = fromPlayerTeam
+      ? calculateCombatDamage({
+          attack: rawDmg,
+          attackerLevel: atkLvl,
+          attackerTier,
+          defenderLevel: pal.level,
+          defenderTier: defTier,
+          skillPower,
+          elementMult,
+        })
+      : Math.max(1, Math.round(rawDmg * elementMult));
+
+    // Power scaling: weak physical stick pokes deal chip damage to Giant Tier 3/4 Bosses
+    if (pal.isAlpha && element === 'Physical' && rawDmg <= 16) {
+      dmg = Math.max(1, Math.min(3, dmg));
+      tag = tag ?? 'ARMORED!';
+      col = '#94a3b8';
+    } else if (fromPlayerTeam && pal.level - atkLvl >= 8 && !tag) {
+      tag = 'LOW LV!';
+      col = '#94a3b8';
+    }
+
+    pal.hp = Math.max(0, pal.hp - dmg);
+    if (fromPlayerTeam && pal.hp > 0 && pal.aiState !== 'retreat' && pal.aiState !== 'flee') {
+      if (pal.isStranger || pal.isRaider || !this.hasActiveWildAggro(pal.uid)) {
+        pal.aiState = 'aggro';
+      }
+    }
+
+    // Raiders drop aggro & retreat once critically wounded (<20% HP)
+    if (pal.isRaider && pal.hp > 0 && pal.hp / Math.max(1, pal.maxHp) < 0.2) {
+      pal.aiState = 'retreat';
+      pal.retreatTimer = 0;
+      tag = 'RETREAT!';
+      col = '#94a3b8';
+    }
+
+    // Physical size-tier knockback impulse (Tier 4 Titans are stagger immune)
+    if (attackerPos && !defStats.staggerImmune && pal.hp > 0) {
+      const kx = pal.pos.x - attackerPos.x;
+      const kz = pal.pos.z - attackerPos.z;
+      const kLen = Math.hypot(kx, kz);
+      if (kLen > 0.05) {
+        const push = Math.min(2.2, defStats.knockbackDist * 0.22);
+        pal.pos.x += (kx / kLen) * push;
+        pal.pos.z += (kz / kLen) * push;
+      }
+    }
+
+    // Apply Stun buildup (Titans immune to stagger)
+    if (!defStats.staggerImmune && pal.hp > 0 && stunPower >= (pal.isAlpha ? 45 : 30)) {
+      pal.stunTimer = pal.isAlpha ? 2.5 : 4.5;
+      tag = tag ?? 'STUNNED!';
+      col = '#fde047';
+    }
+
+    soundFX.playHit(tag === 'SUPER!' || tag === 'HEADSHOT!');
+    const hitVfxCol = element === 'Physical' ? '#f8fafc' : (ELEMENT_COLORS[element] ?? '#f8fafc');
+    this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), hitVfxCol, tag ? 10 : 6);
+    this.spawnShockwaveRing(pal.pos, hitVfxCol, pal.isAlpha ? 0.95 : 0.55, 0.22, tag ? 10 : 7);
+    pal.rig.bodyPivot.rotation.x = -0.32;
+    this.addDamagePopup(pal.pos, `${dmg}`, col, tag ? 1.25 : 1.0, tag);
+
+    if (pal.hp <= 0) {
+      // Knocked Out / Dead: drops loot and CANNOT be captured!
+      pal.isDead = true;
+      pal.deathFadeTimer = pal.isStranger ? 3.0 : 8.0;
+      pal.respawnTimer = pal.isStranger ? 999999 : pal.isAlpha ? 60 : 10 + Math.random() * 6;
+      if (pal.isStranger) {
+        this.spawnLootDrop(pal.pos, 'cookedFood', 1);
+        this.spawnLootDrop(pal.pos, 'aetherShard', 2);
+      } else if (pal.speciesId === 'eikthyrdeer') {
+        this.spawnLootDrop(pal.pos, 'leather', 2 + Math.floor(Math.random() * 2));
+        this.spawnLootDrop(pal.pos, 'cookedFood', 2);
+        this.spawnLootDrop(pal.pos, 'ancientCivParts', pal.isAlpha ? 2 : 1);
+        this.spawnLootDrop(pal.pos, 'aetherShard', pal.isAlpha ? 5 : 2);
+      } else if (pal.speciesId === 'kingpaca') {
+        this.spawnLootDrop(pal.pos, 'wool', 3 + Math.floor(Math.random() * 3));
+        this.spawnLootDrop(pal.pos, 'cookedFood', 1);
+        this.spawnLootDrop(pal.pos, 'ancientCivParts', pal.isAlpha ? 2 : 1);
+        this.spawnLootDrop(pal.pos, 'aetherShard', pal.isAlpha ? 5 : 2);
+      } else if (pal.speciesId === 'gorirat') {
+        this.spawnLootDrop(pal.pos, 'preciousClaw', 1 + Math.floor(Math.random() * 2));
+        this.spawnLootDrop(pal.pos, 'leather', 2);
+        this.spawnLootDrop(pal.pos, 'ancientCivParts', pal.isAlpha ? 2 : 1);
+        this.spawnLootDrop(pal.pos, 'aetherShard', pal.isAlpha ? 5 : 2);
+      } else {
+        this.spawnLootDrop(pal.pos, palSpec.element === 'Grass' ? 'berries' : 'leather', 2);
+        this.spawnLootDrop(pal.pos, 'aetherShard', pal.isAlpha ? 5 : 1);
+      }
+      this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), '#cbd5e1', 10);
+    }
+  }
+
+  public getTargetedPal(
+    camera: THREE.PerspectiveCamera,
+    playerPos: THREE.Vector3,
+    sphereTier: SphereTier
+  ): TargetPalUi | null {
+    let best: ActiveWorldPal | null = null;
+    let bestScore = Infinity;
+    camera.getWorldDirection(_camDir);
+
+    for (const p of this.worldPals) {
+      if (p.hiddenForCapture || !p.rig.root.visible) continue;
+      const dist = p.pos.distanceTo(playerPos);
+      const maxRange = p.aiState === 'aggro' ? 35 : 25;
+      if (dist > maxRange) continue;
+      _projVec.set(p.pos.x, p.pos.y + 1.0, p.pos.z).sub(camera.position).normalize();
+      const angle = Math.acos(THREE.MathUtils.clamp(_camDir.dot(_projVec), -1, 1));
+      if (angle < 0.45 && dist * (1 + angle * 3) < bestScore) {
+        bestScore = dist * (1 + angle * 3);
+        best = p;
+      }
+    }
+
+    if (!best) return null;
+    _tmpVec.set(best.pos.x, best.pos.y + (best.isAlpha ? 3.2 : 2.1), best.pos.z).project(camera);
+    const sx = _tmpVec.x * 0.5 + 0.5;
+    const sy = -_tmpVec.y * 0.5 + 0.5;
+    const spec = PAL_SPECIES[best.speciesId];
+    const details = this.computeCaptureDetails(best, sphereTier, playerPos);
+    const unlockedSkills = (spec.activeSkills ?? []).filter((sk) => best.level >= sk.level);
+    const topSkill = unlockedSkills[unlockedSkills.length - 1] ?? spec.activeSkills?.[0];
+    const topPower = topSkill?.power ?? 45;
+    const powerRating = Math.round(best.attack * (1 + topPower / 100) + (best.isAlpha ? 80 : 0));
+
+    return {
+      uid: best.uid,
+      name: best.isStranger
+        ? 'Stranger Guard'
+        : best.isAlpha
+        ? `Alpha ${spec.name}`
+        : best.isRaider
+        ? `Raider ${spec.name}`
+        : spec.name,
+      element: spec.element,
+      signatureSkill: best.isStranger ? 'Rifle Burst' : topSkill?.name ?? spec.skillName,
+      powerRating,
+      level: best.level,
+      hp: best.hp,
+      maxHp: best.maxHp,
+      stamina: Math.round(best.stamina),
+      maxStamina: Math.round(best.maxStamina),
+      energy: Math.round(best.energy),
+      maxEnergy: Math.round(best.maxEnergy),
+      isAlpha: best.isAlpha,
+      isDead: best.isDead,
+      isStunned: best.stunTimer > 0,
+      isDizzy: (best.dizzyTimer ?? 0) > 0,
+      isRolling: (best.rollingTimer ?? 0) > 0,
+      isShocked: (best.shockTimer ?? 0) > 0,
+      isCritical: !best.isDead && best.hp / Math.max(1, best.maxHp) <= 0.34,
+      catchPct: best.isStranger ? 0 : Math.round(details.chance * 100),
+      x: sx,
+      y: sy,
+    };
+  }
+
+  public getTargetedHarvestNode(
+    camera: THREE.PerspectiveCamera,
+    playerPos: THREE.Vector3,
+    world: Archipelago
+  ): TargetNodeUi | null {
+    let best: HarvestNode | null = null;
+    let bestScore = Infinity;
+    camera.getWorldDirection(_camDir);
+
+    for (const node of world.harvestNodes) {
+      if (node.cooldown > 0 || !node.mesh.visible) continue;
+      const dist = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
+      if (dist > 5.2) continue;
+      _projVec.set(node.x, node.y + 1.1, node.z).sub(camera.position).normalize();
+      const angle = Math.acos(THREE.MathUtils.clamp(_camDir.dot(_projVec), -1, 1));
+      if (angle < 0.42 && dist * (1 + angle * 3.5) < bestScore) {
+        bestScore = dist * (1 + angle * 3.5);
+        best = node;
+      }
+    }
+
+    if (!best) return null;
+    const isTree = best.kind === 'wood' || best.kind === 'apples';
+    const projected = _tmpVec.set(best.x, best.y + (isTree ? 2.5 : 1.7), best.z).project(camera);
+    if (projected.z > 1) return null;
+    const dropLabel =
+      best.kind === 'wood'
+        ? 'Wood'
+        : best.kind === 'apples'
+        ? 'Apples'
+        : best.kind === 'stone'
+        ? 'Stone'
+        : best.kind === 'aetherShard'
+        ? 'Crystal Shard'
+        : best.kind === 'mushrooms'
+        ? 'Mushrooms'
+        : 'Berries';
+    return {
+      id: best.id,
+      name: best.name,
+      kind: best.kind,
+      hp: best.hp,
+      maxHp: best.maxHp,
+      dropLabel,
+      x: projected.x * 0.5 + 0.5,
+      y: -projected.y * 0.5 + 0.5,
+    };
+  }
+
+  public getActiveBossBanner(playerPos: THREE.Vector3): BossBannerUi | null {
+    let closest: ActiveWorldPal | null = null;
+    let bestDist = 35;
+    for (const p of this.worldPals) {
+      if (p.isDead || p.hp <= 0 || !p.isAlpha || p.hiddenForCapture) continue;
+      const d = p.pos.distanceTo(playerPos);
+      const isFighting = p.aiState === 'aggro' || p.hp < p.maxHp;
+      if (d <= 35 && (isFighting || d <= 22) && d < bestDist) {
+        bestDist = d;
+        closest = p;
+      }
+    }
+    if (!closest) return null;
+    const spec = PAL_SPECIES[closest.speciesId];
+    return {
+      uid: closest.uid,
+      name: `Alpha ${spec.name}`,
+      title: spec.title,
+      level: closest.level,
+      element: spec.element,
+      hp: closest.hp,
+      maxHp: closest.maxHp,
+    };
+  }
+
+  private findBestHarvestNode(
+    cx: number,
+    cz: number,
+    maxDist: number,
+    world: Archipelago,
+    speciesId: PalSpeciesId,
+    preferredId?: string | null
+  ): HarvestNode | null {
+    if (preferredId) {
+      const pref = world.harvestNodes.find(
+        (n) =>
+          n.id === preferredId &&
+          n.cooldown <= 0 &&
+          n.mesh.visible &&
+          Math.hypot(n.x - cx, n.z - cz) <= maxDist + 4
+      );
+      if (pref) return pref;
+    }
+
+    let best: HarvestNode | null = null;
+    let bestScore = Infinity;
+    for (const node of world.harvestNodes) {
+      if (node.cooldown > 0 || !node.mesh.visible) continue;
+      const d = Math.hypot(node.x - cx, node.z - cz);
+      if (d > maxDist) continue;
+      let bonus = 0;
+      if (speciesId === 'gorirat') {
+        if (node.kind === 'stone' || node.kind === 'aetherShard') bonus = -9;
+        else if (node.kind === 'wood' || node.kind === 'apples') bonus = -5.5;
+      } else if (speciesId === 'eikthyrdeer') {
+        if (node.kind === 'wood' || node.kind === 'apples') bonus = -9;
+        else if (node.kind === 'berries' || node.kind === 'mushrooms') bonus = -3.5;
+      } else if (speciesId === 'kingpaca') {
+        if (node.kind === 'berries' || node.kind === 'mushrooms' || node.kind === 'apples') bonus = -9;
+        else if (node.kind === 'wood' || node.kind === 'stone') bonus = -3.5;
+      }
+      const score = d + bonus;
+      if (score < bestScore) {
+        bestScore = score;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+  private getNodeChipColor(kind: HarvestNode['kind']): string {
+    return kind === 'wood'
+      ? '#d97706'
+      : kind === 'apples'
+      ? '#ef4444'
+      : kind === 'stone'
+      ? '#cbd5e1'
+      : kind === 'aetherShard'
+      ? '#22d3ee'
+      : kind === 'mushrooms'
+      ? '#fb923c'
+      : '#f43f5e';
+  }
+
+  private strikeHarvestNode(
+    pal: ActiveWorldPal,
+    node: HarvestNode,
+    world: Archipelago,
+    onBroken: (kind: HarvestNode['kind'], amount: number, node: HarvestNode) => void
+  ) {
+    const isTree = node.kind === 'wood' || node.kind === 'apples';
+    const isRock = node.kind === 'stone' || node.kind === 'aetherShard';
+    const specMult =
+      pal.speciesId === 'gorirat' && (isRock || isTree)
+        ? 1.4
+        : pal.speciesId === 'eikthyrdeer' && isTree
+        ? 1.4
+        : pal.speciesId === 'kingpaca' && !isRock && !isTree
+        ? 1.35
+        : 1.05;
+    const hitDmg = Math.max(22, Math.round((20 + pal.attack * 0.45) * specMult));
+    node.hp = Math.max(0, node.hp - hitDmg);
+    world.triggerHarvestNodeShake(node.id);
+    soundFX.playHarvest();
+
+    const chipCol = this.getNodeChipColor(node.kind);
+    this.spawnBurst(new THREE.Vector3(node.x, node.y + 1.0, node.z), chipCol, 7);
+    if (pal.speciesId === 'gorirat' && isRock) {
+      this.spawnShockwaveRing(new THREE.Vector3(node.x, node.y + 0.1, node.z), '#f97316', 0.45, 0.25, 6);
+    } else if (pal.speciesId === 'eikthyrdeer' && isTree) {
+      this.spawnShockwaveRing(new THREE.Vector3(node.x, node.y + 0.1, node.z), '#22d3ee', 0.45, 0.25, 6);
+    }
+
+    if (node.hp > 0) {
+      this.addDamagePopup(new THREE.Vector3(node.x, node.y + 1.3, node.z), `-${hitDmg}`, chipCol, 0.85);
+      return;
+    }
+
+    node.cooldown = 24;
+    node.mesh.visible = false;
+    world.setHarvestNodeActive(node.id, false);
+    const baseAmt =
+      node.kind === 'aetherShard' || node.kind === 'apples' || node.kind === 'mushrooms' ? 3 : 5;
+    const starBonus = (pal.stars ?? 1) >= 3 ? 2 : 0;
+    const amount = Math.max(2, baseAmt + starBonus);
+    this.spawnBurst(new THREE.Vector3(node.x, node.y + 1.15, node.z), chipCol, 14);
+    onBroken(node.kind, amount, node);
+  }
+
+  public update(
+    dt: number,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    world: Archipelago,
+    baseBuilder: BaseBuilder,
+    physics: PhysicsWorld,
+    isNight: boolean,
+    camera: THREE.PerspectiveCamera,
+    inventory: Inventory,
+    callbacks: {
+      onPlayerDamaged: (dmg: number, attackerMeta?: { level: number; isAlpha: boolean }) => void;
+      onPalDefeated: (pal: ActiveWorldPal) => void;
+      onPalCaptured: (pal: ActiveWorldPal) => void;
+      onWorkerGenerated: (item: keyof Inventory, amount: number, pos: THREE.Vector3) => void;
+      onCompanionHarvest?: (item: keyof Inventory, amount: number, nodeName: string) => void;
+      onLootPickedUp: (kind: keyof Inventory, amount: number) => void;
+      onCompanionUpdated?: (linkedPalUid: string, hp: number, hunger: number) => void;
+      onCompanionKO?: (linkedPalUid: string) => void;
+    },
+    playerYaw = Math.PI,
+    isCalmGrace = false,
+    basePalboxPos: { x: number; z: number } | null = null,
+    precomputedDynamics?: DynamicEntityCollider[]
+  ): { floatingDamages: FloatingDamage[]; captureWobbles: CaptureWobbleUi[] } {
+    this.aiTick = (this.aiTick + 1) % 3;
+    if (this.lastPlayerTargetNodeTimer > 0) {
+      this.lastPlayerTargetNodeTimer = Math.max(0, this.lastPlayerTargetNodeTimer - dt);
+    }
+    const playerInBaseSafeZone = Boolean(
+      basePalboxPos && Math.hypot(playerPos.x - basePalboxPos.x, playerPos.z - basePalboxPos.z) <= 35
+    );
+    const dynamicEntities = precomputedDynamics ?? this.getDynamicEntityColliders(playerPos);
+    // 1. Update Wild Pals (alive & KO fade)
+    for (let idx = this.worldPals.length - 1; idx >= 0; idx--) {
+      const p = this.worldPals[idx];
+
+      if (p.isDead) {
+        if (p.deathFadeTimer > 0) {
+          p.deathFadeTimer -= dt;
+          animatePalRig(p.rig, 0, false, false, elapsed, { isDead: true });
+          if (p.deathFadeTimer <= 0) {
+            p.rig.root.visible = false;
+            callbacks.onPalDefeated(p);
+            if (p.isRaider || p.isStranger) {
+              this.group.remove(p.rig.root);
+              this.worldPals.splice(idx, 1);
+              continue;
+            }
+          }
+        } else {
+          p.respawnTimer -= dt;
+          if (p.respawnTimer <= 0) {
+            if (!p.isAlpha && p.zonePool && p.zonePool.length > 0) {
+              const candidates =
+                p.zonePool.length > 1 ? p.zonePool.filter((id) => id !== p.speciesId) : p.zonePool;
+              const nextSpecies = candidates[Math.floor(Math.random() * candidates.length)];
+              const [minLv, maxLv] = p.levelRange ?? [p.level, p.level];
+              p.level = minLv + Math.floor(Math.random() * (maxLv - minLv + 1));
+              const nextSpec = PAL_SPECIES[nextSpecies];
+              const mult = 1 + (p.level - 1) * 0.14;
+              p.maxHp = Math.round(nextSpec.baseHp * mult);
+              p.attack = Math.round(nextSpec.baseAtk * (1 + (p.level - 1) * 0.09));
+              if (nextSpecies !== p.speciesId) {
+                p.speciesId = nextSpecies;
+                this.group.remove(p.rig.root);
+                p.rig = createPalVisualRig(nextSpecies, false, 1);
+                this.group.add(p.rig.root);
+              }
+            }
+            const ang = Math.random() * Math.PI * 2;
+            const offsetR = p.isAlpha ? 0 : 2 + Math.random() * 5;
+            const rx = p.homePos.x + Math.cos(ang) * offsetR;
+            const rz = p.homePos.z + Math.sin(ang) * offsetR;
+            const rGround = world.getGroundHeight(rx, rz);
+            if (rGround >= 0.6) {
+              p.pos.set(rx, Math.max(0.8, rGround), rz);
+            } else {
+              p.pos.copy(p.homePos);
+            }
+            p.isDead = false;
+            p.hp = p.maxHp;
+            p.stunTimer = 0;
+            p.aiState = 'wander';
+            p.hiddenForCapture = false;
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.visible = p.pos.distanceToSquared(playerPos) <= 115 * 115;
+          }
+        }
+        continue;
+      }
+
+      if (p.hiddenForCapture) continue;
+
+      const distSq = p.pos.distanceToSquared(playerPos);
+      if (distSq > 115 * 115) {
+        p.rig.root.visible = false;
+        continue;
+      }
+      p.rig.root.visible = true;
+
+      // Throttle distant calm wandering Pals (>48m) to 20Hz AI + rig updates
+      const isFarCalm =
+        distSq > 48 * 48 &&
+        p.aiState === 'wander' &&
+        !p.isAlpha &&
+        !p.isRaider &&
+        !p.isStranger &&
+        !p.pendingSkill &&
+        !(p.rollingTimer && p.rollingTimer > 0) &&
+        !(p.flurryTimer && p.flurryTimer > 0) &&
+        p.stunTimer <= 0 &&
+        !(p.shockTimer && p.shockTimer > 0) &&
+        !(p.dizzyTimer && p.dizzyTimer > 0);
+      if (isFarCalm && (idx + this.aiTick) % 3 !== 0) {
+        continue;
+      }
+      const stepDt = isFarCalm ? dt * 3 : dt;
+      const distToPlayer = Math.sqrt(distSq);
+
+      if (p.skillCooldowns) {
+        for (const k of Object.keys(p.skillCooldowns)) {
+          if (p.skillCooldowns[k] > 0) p.skillCooldowns[k] = Math.max(0, p.skillCooldowns[k] - dt);
+        }
+      }
+      // Regenerate Pal stamina & skill energy smoothly
+      if (!p.pendingSkill && !(p.flurryTimer && p.flurryTimer > 0) && !(p.rollingTimer && p.rollingTimer > 0)) {
+        p.stamina = Math.min(p.maxStamina, p.stamina + (p.aiState === 'aggro' ? 6 : 14) * dt);
+        p.energy = Math.min(p.maxEnergy, p.energy + 9 * dt);
+      }
+
+      if (p.shockTimer && p.shockTimer > 0) {
+        p.shockTimer -= dt;
+        animatePalRig(p.rig, 0, false, false, elapsed, { isStunned: true });
+        continue;
+      }
+
+      if (p.dizzyTimer && p.dizzyTimer > 0) {
+        p.dizzyTimer -= dt;
+        animatePalRig(p.rig, 0, false, false, elapsed, { isDizzy: true });
+        continue;
+      }
+
+      if (p.stunTimer > 0) {
+        p.stunTimer -= dt;
+        animatePalRig(p.rig, 0, false, false, elapsed, { isStunned: true });
+        continue;
+      }
+
+      if (p.pendingSkill) {
+        p.pendingSkill.chargeTimer -= dt;
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        animatePalRig(p.rig, 0, true, false, elapsed, { expression: 'angry' });
+        if (p.pendingSkill.chargeTimer <= 0) {
+          this.resolvePalPendingSkill(p, p.pendingSkill.targetPos, false, playerPos, playerYaw, callbacks);
+        }
+        continue;
+      }
+
+      if (p.flurryTimer && p.flurryTimer > 0) {
+        p.flurryTimer -= dt;
+        const rvx = p.rollDirX ?? Math.sin(p.yaw);
+        const rvz = p.rollDirZ ?? Math.cos(p.yaw);
+        const fSpd = 9.5;
+        const fRes = physics.resolveMovement(
+          p.uid,
+          p.pos.x,
+          p.pos.y,
+          p.pos.z,
+          p.pos.x + rvx * fSpd * dt,
+          p.pos.z + rvz * fSpd * dt,
+          p.isAlpha ? 1.4 : 0.65,
+          world,
+          baseBuilder,
+          dynamicEntities,
+          false
+        );
+        p.pos.x = fRes.x;
+        p.pos.z = fRes.z;
+        p.pos.y = Math.max(-0.2, physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder));
+        p.yaw = Math.atan2(rvx, rvz);
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        animatePalRig(p.rig, fSpd, true, false, elapsed * 1.8, { expression: 'angry' });
+
+        if (p.pos.distanceTo(playerPos) < 1.6 && (p.flurryHitsDone ?? 0) < 2) {
+          p.flurryHitsDone = (p.flurryHitsDone ?? 0) + 1;
+          const bumpDmg = this.interceptFluffyShieldHit(
+            p.pos,
+            playerPos,
+            playerYaw,
+            Math.max(4, Math.round(p.attack * 0.45)),
+            callbacks
+          );
+          if (bumpDmg > 0) callbacks.onPlayerDamaged(bumpDmg, { level: p.level, isAlpha: p.isAlpha });
+        }
+        continue;
+      }
+
+      if (p.rollingTimer && p.rollingTimer > 0) {
+        p.rollingTimer -= dt;
+        p.rollAngle = (p.rollAngle ?? 0) + dt * 14;
+        const rvx = p.rollDirX ?? Math.sin(p.yaw);
+        const rvz = p.rollDirZ ?? Math.cos(p.yaw);
+        const rSpd = 10.5;
+        const rRes = physics.resolveMovement(
+          p.uid,
+          p.pos.x,
+          p.pos.y,
+          p.pos.z,
+          p.pos.x + rvx * rSpd * dt,
+          p.pos.z + rvz * rSpd * dt,
+          p.isAlpha ? 1.4 : 0.65,
+          world,
+          baseBuilder,
+          dynamicEntities,
+          false
+        );
+        p.pos.x = rRes.x;
+        p.pos.z = rRes.z;
+        p.pos.y = Math.max(-0.2, physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder));
+        p.yaw = Math.atan2(rvx, rvz);
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        animatePalRig(p.rig, rSpd, true, false, elapsed, { isRolling: true, rollAngle: p.rollAngle });
+
+        if (p.pos.distanceTo(playerPos) < 1.35) {
+          const bumpDmg = this.interceptFluffyShieldHit(
+            p.pos,
+            playerPos,
+            playerYaw,
+            Math.max(4, Math.round(p.attack * 0.55)),
+            callbacks
+          );
+          if (bumpDmg > 0) callbacks.onPlayerDamaged(bumpDmg, { level: p.level, isAlpha: p.isAlpha });
+          p.rollingTimer = 0;
+        }
+        if (p.rollingTimer <= 0) {
+          p.dizzyTimer = 3.0;
+          p.stunTimer = 3.0;
+          this.addDamagePopup(p.pos, 'Dizzy!', '#facc15', 1.0);
+        }
+        continue;
+      }
+
+      const spec = PAL_SPECIES[p.speciesId];
+
+      // Calm Spawn Grace (first 15s) & 35m Base Safe Zone keep non-raiders passive
+      if (isCalmGrace && !p.isRaider) {
+        if (p.aiState === 'aggro') p.aiState = 'wander';
+      } else if (playerInBaseSafeZone && !p.isRaider) {
+        if (p.aiState === 'aggro') p.aiState = 'wander';
+      } else {
+        if (p.isStranger) {
+          if (distToPlayer < 24) p.aiState = 'aggro';
+          else if (p.aiState === 'aggro' && distToPlayer > 40) p.aiState = 'wander';
+        } else if (p.isAlpha && distToPlayer < 17) {
+          if (!this.hasActiveWildAggro(p.uid)) {
+            p.aiState = 'aggro';
+          }
+        }
+        if (!p.isRaider && !p.isStranger && p.aiState === 'aggro' && distToPlayer > 36) {
+          p.aiState = 'wander';
+        }
+      }
+
+      let moveSpeed = 0;
+      let nextX = p.pos.x;
+      let nextZ = p.pos.z;
+      if (p.aiState === 'flee') {
+        p.fleeTimer = Math.max(0, (p.fleeTimer ?? 0) - dt);
+        if (p.fleeTimer <= 0) {
+          p.aiState = 'wander';
+        } else {
+          const fx = p.pos.x - playerPos.x;
+          const fz = p.pos.z - playerPos.z;
+          const fLen = Math.hypot(fx, fz) || 1;
+          moveSpeed = spec.speed * 1.18;
+          p.yaw = Math.atan2(fx, fz);
+          nextX += (fx / fLen) * moveSpeed * dt;
+          nextZ += (fz / fLen) * moveSpeed * dt;
+        }
+      } else if (p.aiState === 'retreat') {
+        p.retreatTimer = (p.retreatTimer ?? 0) + dt;
+        const dxHome = p.pos.x - p.homePos.x;
+        const dzHome = p.pos.z - p.homePos.z;
+        const distFromHome = Math.hypot(dxHome, dzHome);
+        if (distFromHome >= 50 || p.retreatTimer >= 12) {
+          this.group.remove(p.rig.root);
+          this.worldPals.splice(idx, 1);
+          continue;
+        }
+        const awayLen = distFromHome || 1;
+        const rx = dxHome / awayLen;
+        const rz = dzHome / awayLen;
+        moveSpeed = spec.speed * 1.15;
+        p.yaw = Math.atan2(rx, rz);
+        nextX += rx * moveSpeed * dt;
+        nextZ += rz * moveSpeed * dt;
+      } else if (p.aiState === 'aggro') {
+        let target = playerPos;
+        let bestTargetDist = distToPlayer;
+        for (const c of this.companions) {
+          if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
+          if (c.isDead || c.hp <= 0) continue;
+          const dc = c.pos.distanceTo(p.pos);
+          if (dc < bestTargetDist) {
+            bestTargetDist = dc;
+            target = c.pos;
+          }
+        }
+        const dx = target.x - p.pos.x;
+        const dz = target.z - p.pos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        p.yaw = Math.atan2(dx, dz);
+
+        if (dist > 6.5) {
+          moveSpeed = spec.speed * (p.isRaider ? 0.85 : 0.72);
+          nextX += (dx / dist) * moveSpeed * dt;
+          nextZ += (dz / dist) * moveSpeed * dt;
+        }
+
+        p.attackCooldown -= dt;
+        if (p.attackCooldown <= 0 && dist < 24) {
+          p.attackCooldown = p.isAlpha ? 1.8 : 2.35;
+          if ((spec.activeSkills?.length ?? 0) > 0) {
+            this.startPalSkill(p, target, false);
+          } else {
+            const dir = new THREE.Vector3(dx, 0.35, dz).normalize();
+            this.spawnProjectile(
+              p.pos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+              dir,
+              21,
+              p.attack,
+              spec.element,
+              false,
+              10,
+              false,
+              p.level,
+              getPalSizeTier(p.speciesId, p.isAlpha, p.level),
+              { isAlpha: p.isAlpha }
+            );
+          }
+        }
+      } else {
+        p.wanderTimer -= stepDt;
+        if (p.wanderTimer <= 0) {
+          p.wanderTimer = 2.5 + Math.random() * 3.5;
+          const a = Math.random() * Math.PI * 2;
+          const r = 3 + Math.random() * 10;
+          p.wanderTarget.set(p.homePos.x + Math.cos(a) * r, p.homePos.y, p.homePos.z + Math.sin(a) * r);
+        }
+        const dx = p.wanderTarget.x - p.pos.x;
+        const dz = p.wanderTarget.z - p.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.8) {
+          moveSpeed = spec.speed * 0.38;
+          p.yaw = Math.atan2(dx, dz);
+          nextX += (dx / d) * moveSpeed * stepDt;
+          nextZ += (dz / d) * moveSpeed * stepDt;
+        }
+      }
+
+      if (distToPlayer <= 60 || p.aiState === 'aggro' || p.aiState === 'flee' || p.aiState === 'retreat') {
+        const resolvedWild = physics.resolveMovement(
+          p.uid,
+          p.pos.x,
+          p.pos.y,
+          p.pos.z,
+          nextX,
+          nextZ,
+          p.isAlpha ? 1.4 : 0.65,
+          world,
+          baseBuilder,
+          dynamicEntities,
+          false
+        );
+        p.pos.x = resolvedWild.x;
+        p.pos.z = resolvedWild.z;
+        const gy = physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder);
+        p.pos.y = Math.max(-0.2, gy);
+      } else {
+        const gy = world.getGroundHeight(nextX, nextZ);
+        if (gy >= 0.4) {
+          p.pos.x = nextX;
+          p.pos.z = nextZ;
+          p.pos.y = gy;
+        }
+      }
+      p.rig.root.position.copy(p.pos);
+      p.rig.root.rotation.y = p.yaw;
+      p.moodTimer = (p.moodTimer ?? 0) - stepDt;
+      if (p.moodTimer <= 0) {
+        const moods: NonNullable<ActiveWorldPal['mood']>[] = ['calm', 'fierce', 'playful', 'proud', 'sleepy'];
+        p.mood = p.aiState === 'aggro'
+          ? (Math.random() < 0.6 ? 'fierce' : Math.random() < 0.5 ? 'playful' : 'proud')
+          : moods[Math.floor(Math.random() * moods.length)];
+        p.moodTimer = 6 + Math.random() * 7;
+      }
+      if ((p.eatingTimer ?? 0) > 0) p.eatingTimer = Math.max(0, p.eatingTimer! - stepDt);
+      animatePalRig(p.rig, moveSpeed, p.attackCooldown > 1.8, false, elapsed + p.homePos.x, {
+        isCritical: p.hp / Math.max(1, p.maxHp) <= 0.34,
+        isFleeing: p.aiState === 'flee',
+        isSleeping: isNight && !spec.nocturnal && p.aiState === 'wander' && moveSpeed < 0.1,
+        isEating: (p.eatingTimer ?? 0) > 0,
+        mood: p.mood ?? 'calm',
+      });
+    }
+
+    // 2. Update Single Active Companion obeying Tactical Command Wheel & 1v1 Wild Rule
+    const totalComps = this.companions.length;
+    const wildAggroActive = this.hasActiveWildAggro();
+    for (let cIdx = 0; cIdx < totalComps; cIdx++) {
+      const c = this.companions[cIdx];
+      if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
+      if (c.isDead || c.hp <= 0) {
+        animatePalRig(c.rig, 0, false, false, elapsed, { isDead: true });
+        continue;
+      }
+
+      if (c.skillCooldowns) {
+        for (const k of Object.keys(c.skillCooldowns)) {
+          if (c.skillCooldowns[k] > 0) c.skillCooldowns[k] = Math.max(0, c.skillCooldowns[k] - dt);
+        }
+      }
+      if (!c.pendingSkill && !(c.flurryTimer && c.flurryTimer > 0) && !(c.rollingTimer && c.rollingTimer > 0)) {
+        c.stamina = Math.min(c.maxStamina, c.stamina + 16 * dt);
+        c.energy = Math.min(c.maxEnergy, c.energy + 12 * dt);
+      }
+
+      if (c.dizzyTimer && c.dizzyTimer > 0) {
+        c.dizzyTimer -= dt;
+        animatePalRig(c.rig, 0, false, false, elapsed + cIdx * 0.7, { isDizzy: true });
+        continue;
+      }
+
+      if (c.pendingSkill) {
+        c.pendingSkill.chargeTimer -= dt;
+        c.rig.root.position.copy(c.pos);
+        c.rig.root.rotation.y = c.yaw;
+        animatePalRig(c.rig, 0, true, false, elapsed + cIdx * 0.7, { expression: 'angry' });
+        if (c.pendingSkill.chargeTimer <= 0) {
+          this.resolvePalPendingSkill(c, c.pendingSkill.targetPos, true, playerPos, playerYaw, callbacks);
+        }
+        continue;
+      }
+
+      if (c.flurryTimer && c.flurryTimer > 0) {
+        c.flurryTimer -= dt;
+        const rvx = c.rollDirX ?? Math.sin(c.yaw);
+        const rvz = c.rollDirZ ?? Math.cos(c.yaw);
+        const fSpd = 11.5;
+        const fRes = physics.resolveMovement(
+          c.uid,
+          c.pos.x,
+          c.pos.y,
+          c.pos.z,
+          c.pos.x + rvx * fSpd * dt,
+          c.pos.z + rvz * fSpd * dt,
+          0.62,
+          world,
+          baseBuilder,
+          dynamicEntities,
+          false
+        );
+        c.pos.x = fRes.x;
+        c.pos.z = fRes.z;
+        c.pos.y = Math.max(-0.2, physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder));
+        c.yaw = Math.atan2(rvx, rvz);
+        c.rig.root.position.copy(c.pos);
+        c.rig.root.rotation.y = c.yaw;
+        animatePalRig(c.rig, fSpd, true, false, elapsed * 1.8, { expression: 'angry' });
+
+        const atkTier = getPalSizeTier(c.speciesId, c.isAlpha, c.level);
+        if ((c.flurryHitsDone ?? 0) < 2) {
+          for (const wp of this.worldPals) {
+            if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+            if (wp.pos.distanceTo(c.pos) < (wp.isAlpha ? 2.2 : 1.5)) {
+              c.flurryHitsDone = (c.flurryHitsDone ?? 0) + 1;
+              if (c.speciesId === 'eikthyrdeer') {
+                wp.vel.y = Math.max(wp.vel.y, 7.5);
+                this.spawnBurst(wp.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), '#22d3ee', 10);
+                this.addDamagePopup(wp.pos, 'UPPERCUT!', '#22d3ee', 1.15);
+              }
+              this.damageWildPal(wp, Math.round(c.attack * 0.72), 'Neutral', true, 16, false, c.level, atkTier, c.pos);
+              break;
+            }
+          }
+        }
+        continue;
+      }
+
+      if (c.rollingTimer && c.rollingTimer > 0) {
+        c.rollingTimer -= dt;
+        c.rollAngle = (c.rollAngle ?? 0) + dt * 14;
+        const rvx = c.rollDirX ?? Math.sin(c.yaw);
+        const rvz = c.rollDirZ ?? Math.cos(c.yaw);
+        const rSpd = 12.0;
+        const rRes = physics.resolveMovement(
+          c.uid,
+          c.pos.x,
+          c.pos.y,
+          c.pos.z,
+          c.pos.x + rvx * rSpd * dt,
+          c.pos.z + rvz * rSpd * dt,
+          0.62,
+          world,
+          baseBuilder,
+          dynamicEntities,
+          false
+        );
+        c.pos.x = rRes.x;
+        c.pos.z = rRes.z;
+        c.pos.y = Math.max(-0.2, physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder));
+        c.yaw = Math.atan2(rvx, rvz);
+        c.rig.root.position.copy(c.pos);
+        c.rig.root.rotation.y = c.yaw;
+        animatePalRig(c.rig, rSpd, true, false, elapsed, { isRolling: true, rollAngle: c.rollAngle });
+
+        const atkTier = getPalSizeTier(c.speciesId, c.isAlpha, c.level);
+        for (const wp of this.worldPals) {
+          if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+          if (wp.pos.distanceTo(c.pos) < (wp.isAlpha ? 2.1 : 1.35)) {
+            this.damageWildPal(wp, Math.round(c.attack * 1.1), 'Neutral', true, 18, false, c.level, atkTier, c.pos);
+            c.rollingTimer = 0;
+            break;
+          }
+        }
+        if (c.rollingTimer <= 0) {
+          c.dizzyTimer = 2.5;
+          this.addDamagePopup(c.pos, 'Dizzy!', '#facc15', 0.9);
+        }
+        continue;
+      }
+
+      const spec = PAL_SPECIES[c.speciesId];
+      let targetEnemy: ActiveWorldPal | null = null;
+
+      if (this.commandMode !== 'passive') {
+        if (this.commandMode === 'focus' && this.focusedTargetUid) {
+          const ft = this.worldPals.find((w) => w.uid === this.focusedTargetUid && !w.isDead && w.hp > 0);
+          if (ft && ft.pos.distanceTo(playerPos) < 34) targetEnemy = ft;
+        }
+        if (!targetEnemy && this.commandMode === 'aggressive') {
+          let bestDist = 24;
+          for (const wp of this.worldPals) {
+            if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture || !wp.rig.root.visible) continue;
+            const d = wp.pos.distanceTo(c.pos);
+            if (wp.aiState === 'aggro' && d < 28) {
+              targetEnemy = wp;
+              break;
+            }
+            if ((wp.isStranger || wp.isRaider || !wildAggroActive) && d < bestDist) {
+              bestDist = d;
+              targetEnemy = wp;
+            }
+          }
+        }
+      }
+
+      c.hunger = Math.max(0, c.hunger - dt * (targetEnemy ? 0.3 : 0.08));
+      if (c.linkedPalUid) {
+        callbacks.onCompanionUpdated?.(c.linkedPalUid, Math.round(c.hp), Math.round(c.hunger));
+      }
+
+      let moveSpeed = 0;
+      let isCompHelping = false;
+      let nextCX = c.pos.x;
+      let nextCZ = c.pos.z;
+      const distToPlayer = c.pos.distanceTo(playerPos);
+      const slotAngle = (cIdx - (totalComps - 1) * 0.5) * 0.95;
+      const followRadius = 2.4 + (cIdx % 2) * 0.6;
+      const followOffsetX = Math.cos(slotAngle + 0.6) * followRadius;
+      const followOffsetZ = Math.sin(slotAngle + 0.6) * followRadius;
+
+      if (distToPlayer > 34) {
+        nextCX = playerPos.x + followOffsetX;
+        nextCZ = playerPos.z + followOffsetZ;
+        c.pos.set(nextCX, playerPos.y, nextCZ);
+      } else if (targetEnemy && distToPlayer < 26) {
+        const dx = targetEnemy.pos.x - c.pos.x;
+        const dz = targetEnemy.pos.z - c.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        c.yaw = Math.atan2(dx, dz);
+        const starveSpeedMult = c.hunger <= 0 ? 0.5 : 1.0;
+        if (d > 5.5) {
+          moveSpeed = spec.speed * 0.95 * starveSpeedMult;
+          nextCX += (dx / d) * moveSpeed * dt;
+          nextCZ += (dz / d) * moveSpeed * dt;
+        }
+        c.attackCooldown -= dt;
+        if (c.attackCooldown <= 0 && d < 22) {
+          c.attackCooldown = spec.isMultiPower ? 1.1 : 1.45;
+          if ((spec.activeSkills?.length ?? 0) > 0) {
+            this.startPalSkill(c, targetEnemy.pos, true);
+          } else {
+            const dmgScale = c.hunger <= 0 ? 0.5 : 1.0;
+            const baseOrigin = c.pos.clone().add(new THREE.Vector3(0, 1.1, 0));
+            const dir = new THREE.Vector3(dx, 0.25, dz).normalize();
+            const projDmg = Math.max(4, Math.round(c.attack * dmgScale));
+            const atkTier = getPalSizeTier(c.speciesId, c.isAlpha, c.level);
+            this.spawnProjectile(
+              baseOrigin,
+              dir,
+              26,
+              projDmg,
+              spec.element,
+              true,
+              10,
+              false,
+              c.level,
+              atkTier
+            );
+            soundFX.playAttack(true);
+          }
+        }
+      } else {
+        // Out of combat: actively help the player break nearby trees, rocks, crystals, & berries!
+        const assistNode =
+          this.commandMode !== 'passive' && distToPlayer <= 20
+            ? this.findBestHarvestNode(
+                playerPos.x,
+                playerPos.z,
+                12.5,
+                world,
+                c.speciesId,
+                this.lastPlayerTargetNodeTimer > 0 ? this.lastPlayerTargetNodeId : null
+              )
+            : null;
+
+        if (assistNode) {
+          const dx = assistNode.x - c.pos.x;
+          const dz = assistNode.z - c.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          c.yaw = Math.atan2(dx, dz);
+          if (d > 2.45) {
+            moveSpeed = spec.speed * 0.92;
+            nextCX += (dx / d) * moveSpeed * dt;
+            nextCZ += (dz / d) * moveSpeed * dt;
+          } else {
+            isCompHelping = true;
+            c.attackCooldown -= dt;
+            if (c.attackCooldown <= 0) {
+              c.attackCooldown = 1.15;
+              this.strikeHarvestNode(c, assistNode, world, (kind, amount, brokenNode) => {
+                inventory[kind] += amount;
+                callbacks.onCompanionHarvest?.(kind, amount, brokenNode.name);
+                this.addDamagePopup(
+                  new THREE.Vector3(brokenNode.x, brokenNode.y + 1.5, brokenNode.z),
+                  `+${amount} ${kind === 'aetherShard' ? 'Crystal Shard' : kind}!`,
+                  '#34d399',
+                  1.05,
+                  `${spec.name} Helped!`
+                );
+              });
+            }
+          }
+        } else {
+          const followX = playerPos.x - followOffsetX;
+          const followZ = playerPos.z + followOffsetZ;
+          const dx = followX - c.pos.x;
+          const dz = followZ - c.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 1.6) {
+            moveSpeed = spec.speed * (d > 7 ? 1.25 : 0.85);
+            c.yaw = Math.atan2(dx, dz);
+            nextCX += (dx / d) * moveSpeed * dt;
+            nextCZ += (dz / d) * moveSpeed * dt;
+          }
+        }
+      }
+
+      const resolvedComp = physics.resolveMovement(
+        c.uid,
+        c.pos.x,
+        c.pos.y,
+        c.pos.z,
+        nextCX,
+        nextCZ,
+        0.62,
+        world,
+        baseBuilder,
+        dynamicEntities,
+        false
+      );
+      c.pos.x = resolvedComp.x;
+      c.pos.z = resolvedComp.z;
+
+      const gy = physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder);
+      c.pos.y = Math.max(-0.2, gy);
+      c.rig.root.position.copy(c.pos);
+      c.rig.root.rotation.y = c.yaw;
+      c.moodTimer = (c.moodTimer ?? 0) - dt;
+      if (c.moodTimer <= 0) {
+        const moods: NonNullable<ActiveWorldPal['mood']>[] = ['calm', 'fierce', 'playful', 'proud'];
+        c.mood = c.aiState === 'aggro'
+          ? (Math.random() < 0.55 ? 'fierce' : 'playful')
+          : moods[Math.floor(Math.random() * moods.length)];
+        c.moodTimer = 5 + Math.random() * 6;
+      }
+      if ((c.eatingTimer ?? 0) > 0) c.eatingTimer = Math.max(0, c.eatingTimer! - dt);
+      animatePalRig(c.rig, moveSpeed, c.attackCooldown > 1.1 && !isCompHelping, isCompHelping, elapsed + cIdx * 0.7, {
+        isCritical: c.hp / Math.max(1, c.maxHp) <= 0.34,
+        isEating: (c.eatingTimer ?? 0) > 0,
+        mood: c.mood ?? 'playful',
+      });
+    }
+
+    // 3. Base Workers & Crossbow Turrets Defense
+    const farms = baseBuilder.getStationsByKind('berry_farm');
+    const quarries = baseBuilder.getStationsByKind('quarry');
+    const loggers = baseBuilder.getStationsByKind('logging_site');
+    const crushers = baseBuilder.getStationsByKind('crusher');
+    const furnaces = baseBuilder.getStationsByKind('furnace');
+    const workbenches = baseBuilder.getStationsByKind('workbench');
+    const turrets = baseBuilder.getStationsByKind('turret');
+    const feedBoxes = baseBuilder.getStationsByKind('feed_box');
+    const chests = baseBuilder.getStationsByKind('chest');
+    const beds = [
+      ...baseBuilder.getStationsByKind('pal_bed'),
+      ...baseBuilder.getStationsByKind('wooden_bed'),
+      ...baseBuilder.getStationsByKind('luxury_bed'),
+    ];
+    const hasSaunaOrFeed =
+      baseBuilder.getStationsByKind('sauna').length > 0 || feedBoxes.length > 0;
+    const workRateMult = hasSaunaOrFeed ? 1.4 : 1.0;
+
+    // Crossbow Turrets fire at nearby aggroed / raider enemies
+    for (const t of turrets) {
+      const cd = (this.turretCooldowns.get(t.id) ?? 0) - dt;
+      if (cd <= 0) {
+        const enemy = this.worldPals.find(
+          (w) => !w.isDead && w.hp > 0 && w.aiState === 'aggro' && Math.hypot(w.pos.x - t.x, w.pos.z - t.z) < 26
+        );
+        if (enemy) {
+          const dir = new THREE.Vector3(enemy.pos.x - t.x, enemy.pos.y + 0.8 - (t.y + 1.3), enemy.pos.z - t.z).normalize();
+          this.spawnProjectile(new THREE.Vector3(t.x, t.y + 1.3, t.z), dir, 32, 22, 'Physical', true, 10, true);
+          this.turretCooldowns.set(t.id, 1.35);
+        } else {
+          this.turretCooldowns.set(t.id, 0.4);
+        }
+      } else {
+        this.turretCooldowns.set(t.id, cd);
+      }
+    }
+
+    this.workers.forEach((w, wIdx) => {
+      const spec = PAL_SPECIES[w.speciesId];
+      if (w.pendingSkill) {
+        w.pendingSkill.chargeTimer -= dt;
+        w.rig.root.position.copy(w.pos);
+        w.rig.root.rotation.y = w.yaw;
+        animatePalRig(w.rig, 0, true, false, elapsed, { expression: 'angry' });
+        if (w.pendingSkill.chargeTimer <= 0) {
+          this.resolvePalPendingSkill(w, w.pendingSkill.targetPos, true, playerPos, playerYaw, callbacks);
+        }
+        return;
+      }
+      let nextWX = w.pos.x;
+      let nextWZ = w.pos.z;
+
+      // 1. Defend camp automatically only if active Raiders/hostiles threaten camp perimeter
+      const nearbyRaider = this.worldPals.find(
+        (r) =>
+          !r.isDead &&
+          r.hp > 0 &&
+          r.aiState === 'aggro' &&
+          (r.isRaider || r.isStranger || Math.hypot(r.pos.x - w.homePos.x, r.pos.z - w.homePos.z) < 18) &&
+          Math.hypot(r.pos.x - w.homePos.x, r.pos.z - w.homePos.z) < 32
+      );
+      if (nearbyRaider) {
+        w.workStatus = 'Defending';
+        const dx = nearbyRaider.pos.x - w.pos.x;
+        const dz = nearbyRaider.pos.z - w.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        w.yaw = Math.atan2(dx, dz);
+        let spd = 0;
+        if (d > 6) {
+          spd = spec.speed * 0.8;
+          nextWX += (dx / d) * spd * dt;
+          nextWZ += (dz / d) * spd * dt;
+        }
+        if (w.skillCooldowns) {
+          for (const k of Object.keys(w.skillCooldowns)) {
+            if (w.skillCooldowns[k] > 0) w.skillCooldowns[k] = Math.max(0, w.skillCooldowns[k] - dt);
+          }
+        }
+        w.attackCooldown -= dt;
+        if (w.attackCooldown <= 0 && d < 20) {
+          w.attackCooldown = 1.6;
+          if ((spec.activeSkills?.length ?? 0) > 0) {
+            this.startPalSkill(w, nearbyRaider.pos, true);
+          } else {
+            this.spawnProjectile(
+              w.pos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+              new THREE.Vector3(dx, 0.25, dz).normalize(),
+              24,
+              w.attack,
+              spec.element,
+              true
+            );
+          }
+        }
+        const resDef = physics.resolveMovement(
+          w.uid,
+          w.pos.x,
+          w.pos.y,
+          w.pos.z,
+          nextWX,
+          nextWZ,
+          0.62,
+          world,
+          baseBuilder,
+          dynamicEntities,
+          false
+        );
+        w.pos.x = resDef.x;
+        w.pos.z = resDef.z;
+        const gy = physics.getSurfaceHeight(w.pos.x, w.pos.y, w.pos.z, world, baseBuilder);
+        w.pos.y = Math.max(0.2, gy);
+        w.rig.root.position.copy(w.pos);
+        w.rig.root.rotation.y = w.yaw;
+        animatePalRig(w.rig, spd, w.attackCooldown > 1.2, false, elapsed);
+        return;
+      }
+
+      w.hunger = Math.max(0, w.hunger - dt * 0.15);
+      let moveSpeed = 0;
+      let isWorking = false;
+      let isSleeping = false;
+
+      const canFarmerForage = (spec.workSuitability.farming ?? 0) > 0 && farms.length > 0;
+      const isNocturnalWorker = Boolean(
+        spec.nocturnal || spec.element === 'Dark' || spec.secondaryElement === 'Dark'
+      );
+      // 2. Sleep at Night (on any built bed or beside camp if no bed yet) and automatically wake at dawn!
+      if (isNight && !isNocturnalWorker) {
+        const sleepSpot =
+          beds.length > 0
+            ? beds[wIdx % beds.length]
+            : {
+                x: w.homePos.x + Math.cos(wIdx * 1.4) * 3.2,
+                z: w.homePos.z + Math.sin(wIdx * 1.4) * 3.2,
+              };
+        const dx = sleepSpot.x - w.pos.x;
+        const dz = sleepSpot.z - w.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 1.35) {
+          w.workStatus = 'Going to Bed';
+          moveSpeed = spec.speed * 0.55;
+          w.yaw = Math.atan2(dx, dz);
+          nextWX += (dx / d) * moveSpeed * dt;
+          nextWZ += (dz / d) * moveSpeed * dt;
+        } else {
+          w.workStatus = 'Sleeping';
+          isSleeping = true;
+          w.hunger = Math.min(100, w.hunger + dt * 2.5);
+          w.hp = Math.min(w.maxHp, w.hp + dt * 3.0);
+        }
+      } else if (w.hunger < 38 && !(inventory.berries <= 0 && canFarmerForage)) {
+        // 3. Walk to Fruit Basket to eat when hungry — or forage berries if no basket yet!
+        if (feedBoxes.length > 0 && inventory.berries > 0) {
+          const box = feedBoxes[0];
+          const dx = box.x - w.pos.x;
+          const dz = box.z - w.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 1.9) {
+            w.workStatus = 'Hungry';
+            moveSpeed = spec.speed * 0.56;
+            w.yaw = Math.atan2(dx, dz);
+            nextWX += (dx / d) * moveSpeed * dt;
+            nextWZ += (dz / d) * moveSpeed * dt;
+          } else {
+            w.workStatus = 'Eating Fruit';
+            w.yaw = Math.atan2(dx, dz);
+            inventory.berries -= 1;
+            w.hunger = 100;
+            this.addDamagePopup(w.pos, 'Ate Fruit!', '#facc15', 0.9);
+          }
+        } else {
+          // Instead of standing idle when low on berries/basket, actively forage nearby wild berry/wood/rock nodes
+          const wildFoodNode = this.findBestHarvestNode(w.homePos.x, w.homePos.z, 30, world, w.speciesId);
+          if (wildFoodNode) {
+            const dx = wildFoodNode.x - w.pos.x;
+            const dz = wildFoodNode.z - w.pos.z;
+            const d = Math.hypot(dx, dz) || 1;
+            w.yaw = Math.atan2(dx, dz);
+            if (d > 2.35) {
+              w.workStatus = 'Foraging';
+              moveSpeed = spec.speed * 0.62;
+              nextWX += (dx / d) * moveSpeed * dt;
+              nextWZ += (dz / d) * moveSpeed * dt;
+            } else {
+              w.workStatus = 'Foraging';
+              isWorking = true;
+              w.attackCooldown -= dt;
+              if (w.attackCooldown <= 0) {
+                w.attackCooldown = 1.2;
+                this.strikeHarvestNode(w, wildFoodNode, world, (kind, amount) => {
+                  inventory[kind] += amount;
+                  w.hunger = Math.min(100, w.hunger + 35);
+                  callbacks.onWorkerGenerated(kind, amount, w.pos);
+                  this.addDamagePopup(w.pos, `+${amount} ${kind}`, '#34d399', 0.85);
+                });
+              }
+            }
+          }
+        }
+      } else if (w.carryingKind && w.carryingAmt) {
+        // 4. Carry gathered items to the Storage Chest (or Home Terminal)
+        const dropOff = chests[0] ?? baseBuilder.getStationsByKind('palbox')[0];
+        if (dropOff) {
+          const dx = dropOff.x - w.pos.x;
+          const dz = dropOff.z - w.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 2.0) {
+            w.workStatus = 'To Chest';
+            moveSpeed = spec.speed * (0.58 + (spec.workSuitability.transport ?? 0) * 0.08);
+            w.yaw = Math.atan2(dx, dz);
+            nextWX += (dx / d) * moveSpeed * dt;
+            nextWZ += (dz / d) * moveSpeed * dt;
+          } else {
+            inventory[w.carryingKind] += w.carryingAmt;
+            callbacks.onWorkerGenerated(w.carryingKind, w.carryingAmt, w.pos);
+            this.addDamagePopup(w.pos, `+${w.carryingAmt} ${w.carryingKind}`, '#34d399', 0.85);
+            w.carryingKind = undefined;
+            w.carryingAmt = undefined;
+            w.workStatus = 'Working';
+          }
+        } else {
+          inventory[w.carryingKind] += w.carryingAmt;
+          callbacks.onWorkerGenerated(w.carryingKind, w.carryingAmt, w.pos);
+          w.carryingKind = undefined;
+          w.carryingAmt = undefined;
+        }
+      } else {
+        // 5. Work Suitability matching across stations OR active real-world resource breaking around camp
+        const suit = spec.workSuitability;
+        let targetStation = null as typeof quarries[0] | null;
+        let suitLevel = 1;
+        const farmLv = Math.max(suit.planting ?? 0, suit.gathering ?? 0, suit.farming ?? 0);
+        if ((suit.kindling ?? 0) > 0 && furnaces[0]) {
+          targetStation = furnaces[0];
+          suitLevel = suit.kindling ?? 1;
+        } else if ((suit.mining ?? 0) > 0 && quarries[0]) {
+          targetStation = quarries[0];
+          suitLevel = suit.mining ?? 1;
+        } else if (farmLv > 0 && farms[0]) {
+          targetStation = farms[0];
+          suitLevel = farmLv;
+        } else if ((suit.watering ?? 0) > 0 && crushers[0]) {
+          targetStation = crushers[0];
+          suitLevel = suit.watering ?? 1;
+        } else if ((suit.lumbering ?? 0) > 0 && loggers[0]) {
+          targetStation = loggers[0];
+          suitLevel = suit.lumbering ?? 1;
+        } else if ((suit.handiwork ?? 0) > 0 && workbenches[0] && wIdx % 2 === 0) {
+          targetStation = workbenches[0];
+          suitLevel = suit.handiwork ?? 1;
+        } else {
+          suitLevel = Math.max(
+            1,
+            suit.handiwork ?? 0,
+            suit.mining ?? 0,
+            suit.lumbering ?? 0,
+            suit.transport ?? 0,
+            suit.farming ?? 0
+          );
+        }
+
+        const starBonus = 1 + ((w.stars ?? 1) - 1) * 0.15;
+        const transportBonus = 1 + (suit.transport ?? 0) * 0.08;
+        const techBonus = 1 + Math.max(suit.handiwork ?? 0, suit.electricity ?? 0) * 0.06;
+        const effectiveRate = workRateMult * (1 + (suitLevel - 1) * 0.35) * starBonus * techBonus;
+        const moveSpeedBoost = transportBonus;
+
+        // Also check real nearby trees/rocks/crystals/berries around camp when no suited station exists
+        const nearbyNode = !targetStation
+          ? this.findBestHarvestNode(w.homePos.x, w.homePos.z, 34, world, w.speciesId)
+          : null;
+
+        if (nearbyNode) {
+          const dx = nearbyNode.x - w.pos.x;
+          const dz = nearbyNode.z - w.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          w.yaw = Math.atan2(dx, dz);
+          const nodeActionLabel =
+            nearbyNode.kind === 'stone' || nearbyNode.kind === 'aetherShard'
+              ? 'Mining Rock'
+              : nearbyNode.kind === 'wood' || nearbyNode.kind === 'apples'
+              ? 'Chopping Tree'
+              : 'Gathering';
+          if (d > 2.35) {
+            w.workStatus = nodeActionLabel;
+            moveSpeed = spec.speed * 0.65 * moveSpeedBoost;
+            nextWX += (dx / d) * moveSpeed * dt;
+            nextWZ += (dz / d) * moveSpeed * dt;
+          } else {
+            w.workStatus = nodeActionLabel;
+            isWorking = true;
+            w.attackCooldown -= dt * effectiveRate;
+            if (w.attackCooldown <= 0) {
+              w.attackCooldown = 1.15;
+              this.strikeHarvestNode(w, nearbyNode, world, (kind, amount) => {
+                w.carryingKind = kind;
+                w.carryingAmt = amount;
+                if (w.speciesId === 'kingpaca') {
+                  const woolAmt = (w.stars ?? 1) >= 4 ? 2 : 1;
+                  inventory.wool = (inventory.wool || 0) + woolAmt;
+                  callbacks.onWorkerGenerated('wool', woolAmt, w.pos);
+                }
+                if (chests.length === 0) {
+                  inventory[kind] += amount;
+                  callbacks.onWorkerGenerated(kind, amount, w.pos);
+                  this.addDamagePopup(w.pos, `+${amount} ${kind}`, '#34d399', 0.9);
+                  w.carryingKind = undefined;
+                  w.carryingAmt = undefined;
+                } else {
+                  w.workStatus = 'To Chest';
+                }
+              });
+            }
+          }
+        } else if (targetStation) {
+          const dx = targetStation.x - w.pos.x;
+          const dz = targetStation.z - w.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 2.2) {
+            w.workStatus = 'Working';
+            moveSpeed = spec.speed * 0.58 * moveSpeedBoost;
+            w.yaw = Math.atan2(dx, dz);
+            nextWX += (dx / d) * moveSpeed * dt;
+            nextWZ += (dz / d) * moveSpeed * dt;
+          } else {
+            w.workStatus = targetStation.pieceId === 'workbench' ? 'Crafting' : 'Working';
+            isWorking = true;
+            w.yaw = Math.atan2(dx, dz);
+            w.workTimer -= dt * effectiveRate;
+            if (w.workTimer <= 0) {
+              w.workTimer = 7.0;
+              if (targetStation.pieceId === 'berry_farm') {
+                w.carryingKind = 'berries';
+                w.carryingAmt = 2;
+              } else if (targetStation.pieceId === 'quarry') {
+                w.carryingKind = 'stone';
+                w.carryingAmt = 3;
+              } else if (targetStation.pieceId === 'logging_site') {
+                w.carryingKind = 'wood';
+                w.carryingAmt = 3;
+              } else if (targetStation.pieceId === 'crusher') {
+                w.carryingKind = 'aetherShard';
+                w.carryingAmt = 2;
+              } else if (targetStation.pieceId === 'furnace') {
+                w.carryingKind = 'ingot';
+                w.carryingAmt = 1;
+              } else if (targetStation.pieceId === 'workbench') {
+                w.carryingKind = 'wood';
+                w.carryingAmt = 2;
+              }
+              if (chests.length === 0 && w.carryingKind && w.carryingAmt) {
+                inventory[w.carryingKind] += w.carryingAmt;
+                callbacks.onWorkerGenerated(w.carryingKind, w.carryingAmt, w.pos);
+                this.addDamagePopup(w.pos, `+${w.carryingAmt} ${w.carryingKind}`, '#34d399', 0.85);
+                w.carryingKind = undefined;
+                w.carryingAmt = undefined;
+              } else {
+                w.workStatus = 'To Chest';
+              }
+            }
+          }
+        } else {
+          // Patrol camp perimeter while actively producing wool/materials (never sitting idle)
+          w.workStatus = w.speciesId === 'kingpaca' ? 'Grazing Wool' : 'Helping Camp';
+          w.wanderTimer -= dt * workRateMult;
+          if (w.wanderTimer <= 0) {
+            w.wanderTimer = 4.2;
+            const a = Math.random() * Math.PI * 2;
+            w.wanderTarget.set(w.homePos.x + Math.cos(a) * 10, w.homePos.y, w.homePos.z + Math.sin(a) * 10);
+            if (w.speciesId === 'kingpaca') {
+              const woolAmt = (w.stars ?? 1) >= 4 ? 2 : 1;
+              inventory.wool = (inventory.wool || 0) + woolAmt;
+              callbacks.onWorkerGenerated('wool', woolAmt, w.pos);
+              this.addDamagePopup(w.pos, `+${woolAmt} Wool`, '#f8fafc', 0.85);
+            } else if (w.speciesId === 'gorirat') {
+              inventory.stone += 1;
+              callbacks.onWorkerGenerated('stone', 1, w.pos);
+              this.addDamagePopup(w.pos, '+1 Stone', '#cbd5e1', 0.85);
+            } else {
+              inventory.wood += 1;
+              callbacks.onWorkerGenerated('wood', 1, w.pos);
+              this.addDamagePopup(w.pos, '+1 Wood', '#fde68a', 0.85);
+            }
+          }
+          const dx = w.wanderTarget.x - w.pos.x;
+          const dz = w.wanderTarget.z - w.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 1.0) {
+            moveSpeed = spec.speed * 0.52;
+            w.yaw = Math.atan2(dx, dz);
+            nextWX += (dx / d) * moveSpeed * dt;
+            nextWZ += (dz / d) * moveSpeed * dt;
+          }
+        }
+      }
+
+      const resolvedWorker = physics.resolveMovement(
+        w.uid,
+        w.pos.x,
+        w.pos.y,
+        w.pos.z,
+        nextWX,
+        nextWZ,
+        0.62,
+        world,
+        baseBuilder,
+        dynamicEntities,
+        false
+      );
+      w.pos.x = resolvedWorker.x;
+      w.pos.z = resolvedWorker.z;
+
+      const gy = physics.getSurfaceHeight(w.pos.x, w.pos.y, w.pos.z, world, baseBuilder);
+      w.pos.y = Math.max(0.2, gy);
+      w.rig.root.position.copy(w.pos);
+      w.rig.root.rotation.y = w.yaw;
+      animatePalRig(w.rig, moveSpeed, false, isWorking, elapsed + w.homePos.x, { isSleeping });
+    });
+
+    // 4. Projectiles (Gravity, Homing, AoE, Shock, Shield Block & Combat Scaling)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.life -= dt;
+      if (pr.gravity) {
+        pr.vel.y -= pr.gravity * dt;
+      }
+      if (pr.homingDegPerSec) {
+        const targetVec = pr.fromPlayerTeam
+          ? this.worldPals.find((w) => !w.isDead && w.hp > 0 && w.pos.distanceTo(pr.pos) < 24)?.pos
+          : playerPos;
+        if (targetVec) {
+          _tmpVec.set(targetVec.x, targetVec.y + 1.0, targetVec.z).sub(pr.pos).normalize();
+          _tmpVec2.copy(pr.vel).normalize();
+          const maxRad = (pr.homingDegPerSec * Math.PI) / 180 * dt;
+          _tmpVec2.lerp(_tmpVec, Math.min(1, maxRad * 3)).normalize();
+          pr.vel.copy(_tmpVec2.multiplyScalar(pr.vel.length()));
+        }
+      }
+      pr.pos.addScaledVector(pr.vel, dt);
+      pr.mesh.position.copy(pr.pos);
+      if (pr.spinRate) {
+        pr.mesh.rotation.x += pr.spinRate * dt;
+        pr.mesh.rotation.y += pr.spinRate * 0.72 * dt;
+        pr.mesh.rotation.z += pr.spinRate * 0.45 * dt;
+      } else {
+        _tmpVec.copy(pr.pos).add(pr.vel);
+        pr.mesh.lookAt(_tmpVec);
+      }
+
+      let remove = pr.life <= 0;
+      const gyProj = world.getGroundHeight(pr.pos.x, pr.pos.z);
+      if (!remove && pr.aoeRadius && pr.pos.y <= gyProj + 0.25) {
+        const hitCol = pr.aoeColorHex ?? '#fef08a';
+        this.spawnBurst(pr.pos, hitCol, 16);
+        this.spawnShockwaveRing(pr.pos, hitCol, 0.75, 0.42, Math.max(8, pr.aoeRadius * 2.5));
+        if (pr.fromPlayerTeam) {
+          for (const wp of this.worldPals) {
+            if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+            if (wp.pos.distanceTo(pr.pos) <= pr.aoeRadius) {
+              this.damageWildPal(wp, pr.damage, pr.element, true, pr.stunPower, false, pr.attackerLevel ?? this.playerLevel, pr.attackerTier ?? 1, pr.pos);
+            }
+          }
+        } else if (playerPos.distanceTo(pr.pos) <= pr.aoeRadius) {
+          const hitDmg = this.interceptFluffyShieldHit(pr.pos, playerPos, playerYaw, Math.max(4, Math.round(pr.damage * 0.65)), callbacks);
+          if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: pr.attackerLevel ?? 1, isAlpha: Boolean(pr.attackerIsAlpha) });
+        }
+        remove = true;
+      }
+
+      if (!remove && pr.fromPlayerTeam) {
+        for (const wp of this.worldPals) {
+          if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+          const hitRadius = wp.isAlpha ? 2.5 : 1.55;
+          const centerY = wp.pos.y + (wp.isAlpha ? 1.5 : 0.95);
+          if (Math.hypot(pr.pos.x - wp.pos.x, pr.pos.z - wp.pos.z) < hitRadius && Math.abs(pr.pos.y - centerY) < hitRadius) {
+            const headY = wp.pos.y + (wp.isAlpha ? 2.2 : 1.35);
+            const isHeadshot = Boolean(pr.isBowArrow && pr.pos.y >= headY - 0.35);
+            this.damageWildPal(
+              wp,
+              pr.damage,
+              pr.element,
+              true,
+              pr.stunPower,
+              isHeadshot,
+              pr.attackerLevel ?? this.playerLevel,
+              pr.attackerTier ?? 1,
+              pr.pos
+            );
+            if (pr.shockSec && wp.hp > 0) {
+              wp.shockTimer = pr.shockSec;
+              this.addDamagePopup(wp.pos, 'SHOCKED!', '#facc15', 1.0);
+            }
+            this.focusedTargetUid = wp.uid;
+            remove = true;
+            break;
+          }
+        }
+      } else if (!remove && !pr.fromPlayerTeam) {
+        let hitComp: ActiveWorldPal | null = null;
+        for (const c of this.companions) {
+          if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
+          if (c.isDead || c.hp <= 0) continue;
+          _tmpVec.set(c.pos.x, c.pos.y + 0.95, c.pos.z);
+          if (pr.pos.distanceTo(_tmpVec) < 1.35) {
+            hitComp = c;
+            break;
+          }
+        }
+
+        if (hitComp) {
+          const compSpec = PAL_SPECIES[hitComp.speciesId];
+          const atkTier = pr.attackerTier ?? 1;
+          const defTier = getPalSizeTier(hitComp.speciesId, hitComp.isAlpha, hitComp.level);
+          const elMult =
+            pr.element === 'Physical'
+              ? 1.0
+              : getElementMultiplier(pr.element, compSpec.element, compSpec.secondaryElement).mult;
+          const compDmg = calculateCombatDamage({
+            attack: pr.damage,
+            attackerLevel: pr.attackerLevel ?? 1,
+            attackerTier: atkTier,
+            defenderLevel: hitComp.level,
+            defenderTier: defTier,
+            skillPower: 45,
+            elementMult: elMult,
+          });
+          hitComp.hp = Math.max(0, hitComp.hp - compDmg);
+          const pushScale = SIZE_TIER_STATS[atkTier].knockbackDist * 0.35;
+          if (pushScale > 0.2) {
+            _tmpVec.set(pr.vel.x, 0, pr.vel.z);
+            if (_tmpVec.lengthSq() > 0.01) {
+              _tmpVec.normalize();
+              hitComp.pos.x += _tmpVec.x * Math.min(4.0, pushScale);
+              hitComp.pos.z += _tmpVec.z * Math.min(4.0, pushScale);
+            }
+          }
+          this.addDamagePopup(hitComp.pos, `-${compDmg}`, '#fb7185', 1.0);
+          soundFX.playHit(false);
+          if (hitComp.linkedPalUid) {
+            callbacks.onCompanionUpdated?.(
+              hitComp.linkedPalUid,
+              Math.round(hitComp.hp),
+              Math.round(hitComp.hunger)
+            );
+          }
+          if (hitComp.hp <= 0) {
+            hitComp.isDead = true;
+            this.addDamagePopup(hitComp.pos, 'KO!', '#ef4444', 1.25);
+            _tmpVec.set(hitComp.pos.x, hitComp.pos.y + 0.7, hitComp.pos.z);
+            this.spawnBurst(_tmpVec, '#fca5a5', 10);
+            if (hitComp.linkedPalUid) {
+              callbacks.onCompanionKO?.(hitComp.linkedPalUid);
+            }
+          }
+          remove = true;
+        } else {
+          _tmpVec.set(playerPos.x, playerPos.y + 1, playerPos.z);
+          if (pr.pos.distanceTo(_tmpVec) < 1.35) {
+            _tmpVec2.copy(pr.vel).normalize().multiplyScalar(2);
+            const hitOrigin = _tmpVec.copy(pr.pos).sub(_tmpVec2);
+            const finalPlayerDmg = this.interceptFluffyShieldHit(
+              hitOrigin,
+              playerPos,
+              playerYaw,
+              Math.max(4, Math.round(pr.damage * 0.65)),
+              callbacks
+            );
+            if (finalPlayerDmg > 0) {
+              callbacks.onPlayerDamaged(finalPlayerDmg, { level: pr.attackerLevel ?? 1, isAlpha: Boolean(pr.attackerIsAlpha) });
+            }
+            remove = true;
+          }
+        }
+      }
+
+      if (remove) {
+        this.group.remove(pr.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // 4b. Beam, Shockwave Ring & Pillar/Spire/Lightning VFX updates
+    for (let i = this.beamVfxs.length - 1; i >= 0; i--) {
+      const bv = this.beamVfxs[i];
+      bv.life -= dt;
+      const alpha = Math.max(0, bv.life / Math.max(0.05, bv.maxLife)) * 0.88;
+      if (bv.growSpeed) {
+        bv.mesh.scale.addScalar(bv.growSpeed * dt);
+      }
+      bv.mesh.traverse((child) => {
+        const m = (child as THREE.Mesh).material;
+        if (m && !Array.isArray(m) && 'opacity' in m) {
+          (m as THREE.MeshBasicMaterial).opacity = alpha;
+        }
+      });
+      if (bv.life <= 0) {
+        this.group.remove(bv.mesh);
+        this.beamVfxs.splice(i, 1);
+      }
+    }
+    for (let i = this.pillarTelegraphs.length - 1; i >= 0; i--) {
+      const pt = this.pillarTelegraphs[i];
+      pt.timer -= dt;
+      pt.mesh.rotation.z += dt * 3.5;
+      if (pt.timer <= 0) {
+        const style = pt.style ?? 'holy_pillar';
+        this.spawnShockwaveRing(pt.pos, pt.colorHex, 1.0, 0.48, 12);
+        if (style === 'rock_lance') {
+          // 4 jagged sharp tapering stone lances erupting from ground
+          for (let k = 0; k < 4; k++) {
+            const ang = (k / 4) * Math.PI * 2 + 0.35;
+            const r = k === 0 ? 0 : 1.7;
+            const lance = new THREE.Mesh(
+              new THREE.ConeGeometry(0.48, 5.4, 5),
+              new THREE.MeshStandardMaterial({ color: 0xa16207, emissive: 0x451a03, emissiveIntensity: 0.25, flatShading: true })
+            );
+            lance.position.set(pt.pos.x + Math.cos(ang) * r, pt.pos.y + 2.3, pt.pos.z + Math.sin(ang) * r);
+            lance.rotation.z = -Math.cos(ang) * 0.24;
+            lance.rotation.x = Math.sin(ang) * 0.24;
+            this.group.add(lance);
+            this.beamVfxs.push({ mesh: lance, life: 0.62, maxLife: 0.62 });
+          }
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), '#d97706', 16);
+        } else if (style === 'lightning_bolt') {
+          // 3 jagged electric sky bolts
+          for (let k = -1; k <= 1; k++) {
+            const bolt = new THREE.Group();
+            const upper = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.18, 0.28, 7, 5),
+              new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.92 })
+            );
+            upper.position.set(0.35, 8.5, 0);
+            upper.rotation.z = -0.22;
+            const lower = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.26, 0.12, 6, 5),
+              new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.92 })
+            );
+            lower.position.set(-0.2, 3.0, 0);
+            lower.rotation.z = 0.24;
+            bolt.add(upper, lower);
+            bolt.position.set(pt.pos.x + k * 1.9, pt.pos.y, pt.pos.z + (k % 2) * 1.2);
+            this.group.add(bolt);
+            this.beamVfxs.push({ mesh: bolt, life: 0.45, maxLife: 0.45 });
+          }
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), '#facc15', 16);
+        } else {
+          // Holy Burst multi-pillar radiant burst
+          for (let k = -1; k <= 1; k++) {
+            const pMesh = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.85, 1.35, 13, 12),
+              new THREE.MeshBasicMaterial({ color: pt.colorHex, transparent: true, opacity: 0.82 })
+            );
+            pMesh.position.set(pt.pos.x + k * 2.1, pt.pos.y + 6.0, pt.pos.z + (k % 2) * 1.4);
+            this.group.add(pMesh);
+            this.beamVfxs.push({ mesh: pMesh, life: 0.58, maxLife: 0.58 });
+          }
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 1.6, 0)), '#fef08a', 18);
+        }
+
+        if (pt.fromPlayerTeam) {
+          for (const wp of this.worldPals) {
+            if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+            if (wp.pos.distanceTo(pt.pos) <= pt.aoeRadius) {
+              this.damageWildPal(wp, pt.damage, pt.element, true, 40, false, pt.attackerLevel, pt.attackerTier, pt.pos);
+              if (pt.element === 'Electric' && wp.hp > 0) wp.shockTimer = 2.6;
+            }
+          }
+        } else if (playerPos.distanceTo(pt.pos) <= pt.aoeRadius) {
+          const hitDmg = this.interceptFluffyShieldHit(pt.pos, playerPos, playerYaw, Math.round(pt.damage * 0.4), callbacks);
+          if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: pt.attackerLevel, isAlpha: Boolean(pt.attackerIsAlpha) });
+        }
+        soundFX.playHit(true);
+        this.group.remove(pt.mesh);
+        this.pillarTelegraphs.splice(i, 1);
+      }
+    }
+
+    // 5. Revolving 3D Capture Spheres & Glowing Flight Channel Trail
+    const captureWobbles: CaptureWobbleUi[] = [];
+    for (let i = this.spheres.length - 1; i >= 0; i--) {
+      const sp = this.spheres[i];
+      if (sp.state === 'flying') {
+        sp.vel.y -= 15 * dt;
+        sp.pos.addScaledVector(sp.vel, dt);
+        sp.mesh.position.copy(sp.pos);
+        sp.mesh.rotation.y += dt * 15;
+        sp.mesh.rotation.x += dt * 11;
+
+        const lastPt = sp.trailPoints[sp.trailPoints.length - 1];
+        if (!lastPt || lastPt.distanceToSquared(sp.pos) >= 0.05) {
+          sp.trailPoints.push(sp.pos.clone());
+          if (sp.trailPoints.length > MAX_SPHERE_TRAIL_PTS) {
+            sp.trailPoints.shift();
+          }
+          this.updateSphereTrailBuffers(sp);
+        }
+
+        let hitPal: ActiveWorldPal | null = null;
+        for (const wp of this.worldPals) {
+          if (wp.hiddenForCapture || !wp.rig.root.visible) continue;
+          const hitR = wp.isAlpha ? 2.7 : 1.85;
+          _tmpVec.set(wp.pos.x, wp.pos.y + 1, wp.pos.z);
+          if (sp.pos.distanceTo(_tmpVec) < hitR) {
+            hitPal = wp;
+            break;
+          }
+        }
+
+        if (hitPal) {
+          if (hitPal.isStranger) {
+            soundFX.playCaptureFail();
+            this.addDamagePopup(hitPal.pos, 'Defeat Strangers! Cannot catch.', '#f87171', 1.05);
+            sp.vel.set(-sp.vel.x * 0.35, 6.5, -sp.vel.z * 0.35);
+            sp.pos.addScaledVector(sp.vel, 0.04);
+            continue;
+          }
+          if (hitPal.isDead || hitPal.hp <= 0) {
+            soundFX.playCaptureFail();
+            this.addDamagePopup(hitPal.pos, 'Defeated! Cannot catch a knocked-out creature.', '#f87171', 1.05);
+            sp.vel.set(-sp.vel.x * 0.35, 6.5, -sp.vel.z * 0.35);
+            sp.pos.addScaledVector(sp.vel, 0.04);
+            continue;
+          }
+
+          if (
+            sp.tier === 'standard' &&
+            hitPal.level - this.playerLevel > 14 &&
+            hitPal.hp / Math.max(1, hitPal.maxHp) > 0.45
+          ) {
+            soundFX.playCaptureFail();
+            this.addDamagePopup(hitPal.pos, 'Too strong! Weaken first or use Mega Ball!', '#fbbf24', 1.05);
+            sp.vel.set(-sp.vel.x * 0.4, 7.2, -sp.vel.z * 0.4);
+            sp.pos.addScaledVector(sp.vel, 0.05);
+            continue;
+          }
+
+          const details = this.computeCaptureDetails(hitPal, sp.tier, playerPos);
+          if (details.isBackThrow) {
+            this.addDamagePopup(hitPal.pos, 'Sneak Bonus! 1.5x', '#38bdf8', 1.15);
+          } else if (details.isStunned) {
+            this.addDamagePopup(hitPal.pos, 'Stunned! 1.25x', '#facc15', 1.1);
+          }
+
+          const basePct = Math.round(details.chance * 100);
+          const stage1Target = Math.min(
+            96,
+            Math.max(basePct + 10, Math.round(basePct + (100 - basePct) * 0.36))
+          );
+
+          sp.state = 'wobbling';
+          sp.targetPal = hitPal;
+          sp.chance = details.chance;
+          sp.wobblesDone = 0;
+          sp.stageDuration = 0.9;
+          sp.wobbleTimer = 0.9;
+          sp.stageStartPct = basePct;
+          sp.stageTargetPct = stage1Target;
+          sp.displayPct = basePct;
+          sp.trailFadeTimer = 0.48;
+          sp.beamMesh.visible = true;
+          hitPal.hiddenForCapture = true;
+          hitPal.rig.root.visible = false;
+          sp.pos.set(hitPal.pos.x, world.getGroundHeight(hitPal.pos.x, hitPal.pos.z) + 0.38, hitPal.pos.z);
+          sp.mesh.position.copy(sp.pos);
+          sp.mesh.rotation.set(0, 0, 0);
+          soundFX.playWobble(0);
+        } else {
+          const gy = world.getGroundHeight(sp.pos.x, sp.pos.z);
+          if (sp.pos.y <= gy + 0.25) {
+            if (!sp.bouncedOnce) {
+              sp.bouncedOnce = true;
+              sp.pos.y = gy + 0.27;
+              sp.vel.y = Math.max(4.6, Math.abs(sp.vel.y) * 0.42);
+              sp.vel.x *= 0.55;
+              sp.vel.z *= 0.55;
+              sp.mesh.position.copy(sp.pos);
+              this.spawnBurst(sp.pos, SPHERES[sp.tier].color, 5);
+            } else {
+              sp.state = 'missed';
+              sp.pos.y = gy + 0.25;
+              sp.mesh.position.copy(sp.pos);
+              sp.trailFadeTimer = 0.45;
+              sp.wobbleTimer = 0.45;
+            }
+          }
+        }
+      } else if (sp.state === 'missed') {
+        sp.wobbleTimer -= dt;
+        sp.trailFadeTimer = Math.max(0, sp.trailFadeTimer - dt);
+        const fadeRatio = sp.trailFadeTimer / 0.45;
+        sp.trailMat.opacity = 0.72 * fadeRatio;
+        sp.trailLineMat.opacity = 0.92 * fadeRatio;
+        if (sp.wobbleTimer <= 0) {
+          this.disposeThrownSphere(sp);
+          this.spheres.splice(i, 1);
+        }
+      } else if (sp.state === 'wobbling' && sp.targetPal) {
+        if (sp.trailFadeTimer > 0) {
+          sp.trailFadeTimer = Math.max(0, sp.trailFadeTimer - dt);
+          const fadeRatio = sp.trailFadeTimer / 0.48;
+          sp.trailMat.opacity = 0.72 * fadeRatio;
+          sp.trailLineMat.opacity = 0.92 * fadeRatio;
+          if (sp.trailFadeTimer <= 0) {
+            sp.trailMesh.visible = false;
+            sp.trailCoreLine.visible = false;
+          }
+        }
+
+        sp.wobbleTimer -= dt;
+        const p = THREE.MathUtils.clamp(1 - sp.wobbleTimer / Math.max(0.01, sp.stageDuration), 0, 1);
+        const eased = 1 - Math.pow(1 - p, 2.1);
+        sp.displayPct = Math.round(THREE.MathUtils.lerp(sp.stageStartPct, sp.stageTargetPct, eased));
+
+        sp.mesh.rotation.z = Math.sin(p * Math.PI * 3.5) * (0.46 * (1 - p * 0.4));
+        sp.mesh.position.y = sp.pos.y + Math.abs(Math.sin(p * Math.PI * 2)) * 0.14;
+        sp.ringMesh.scale.setScalar(1 + Math.sin(elapsed * 14) * 0.18);
+        const beamMat = sp.beamMesh.material as THREE.MeshBasicMaterial;
+        beamMat.opacity = 0.26 + sp.wobblesDone * 0.1 + Math.sin(elapsed * 12) * 0.08;
+        sp.beamMesh.rotation.y += dt * 2.5;
+
+        if (sp.wobbleTimer <= 0) {
+          sp.wobblesDone++;
+          const roll = Math.random();
+          const perStepSurvival = Math.pow(sp.chance, 1 / 3);
+          if (roll > perStepSurvival) {
+            sp.targetPal.hiddenForCapture = false;
+            sp.targetPal.rig.root.visible = true;
+            sp.targetPal.aiState = 'aggro';
+            soundFX.playCaptureFail();
+            sp.state = 'escaped';
+            sp.wobbleTimer = 0.65;
+            sp.beamMesh.visible = false;
+            _tmpVec.set(sp.pos.x, sp.pos.y + 0.5, sp.pos.z);
+            this.spawnBurst(_tmpVec, '#f87171', 10);
+          } else if (sp.wobblesDone < 3) {
+            sp.stageStartPct = sp.stageTargetPct;
+            const basePct = Math.round(sp.chance * 100);
+            sp.stageTargetPct =
+              sp.wobblesDone === 1
+                ? Math.min(99, Math.max(sp.stageStartPct + 10, Math.round(basePct + (100 - basePct) * 0.72)))
+                : 100;
+            sp.stageDuration = 0.9;
+            sp.wobbleTimer = 0.9;
+            soundFX.playWobble(sp.wobblesDone);
+          } else {
+            const caughtPal = sp.targetPal;
+            caughtPal.hp = 0;
+            caughtPal.isDead = true;
+            caughtPal.deathFadeTimer = 0;
+            caughtPal.hiddenForCapture = false;
+            caughtPal.respawnTimer = caughtPal.isAlpha ? 75 : 12 + Math.random() * 5;
+            soundFX.playCaptureSuccess();
+            sp.state = 'caught';
+            sp.displayPct = 100;
+            sp.wobbleTimer = 0.68;
+            sp.mesh.rotation.set(0, 0, 0);
+            sp.mesh.position.y = sp.pos.y + 0.35;
+            (sp.beamMesh.material as THREE.MeshBasicMaterial).color.setHex(0xfacc15);
+            (sp.beamMesh.material as THREE.MeshBasicMaterial).opacity = 0.55;
+            _tmpVec.set(sp.pos.x, sp.pos.y + 0.6, sp.pos.z);
+            this.spawnBurst(_tmpVec, '#facc15', 18);
+            callbacks.onPalCaptured(caughtPal);
+          }
+        }
+
+        _projVec.set(sp.pos.x, sp.pos.y + 1.45, sp.pos.z).project(camera);
+        if (_projVec.z < 1 && sp.targetPal) {
+          const stageLabels = ['Catching...', 'Hold on...', 'Almost there!'];
+          captureWobbles.push({
+            id: sp.id,
+            x: _projVec.x * 0.5 + 0.5,
+            y: -_projVec.y * 0.5 + 0.5,
+            chancePct: sp.displayPct,
+            wobblesDone: Math.min(2, sp.wobblesDone),
+            status: sp.state === 'caught' ? 'caught' : sp.state === 'escaped' ? 'escaped' : 'wobbling',
+            speciesName: PAL_SPECIES[sp.targetPal.speciesId].name,
+            stageLabel:
+              sp.state === 'caught'
+                ? 'CAPTURED!'
+                : sp.state === 'escaped'
+                ? 'Broke Free!'
+                : stageLabels[Math.min(2, sp.wobblesDone)],
+          });
+        }
+      } else if ((sp.state === 'caught' || sp.state === 'escaped') && sp.targetPal) {
+        sp.wobbleTimer -= dt;
+        sp.beamMesh.rotation.y += dt * 4;
+        if (sp.wobbleTimer <= 0) {
+          this.disposeThrownSphere(sp);
+          this.spheres.splice(i, 1);
+          continue;
+        }
+        _projVec.set(sp.pos.x, sp.pos.y + 1.45, sp.pos.z).project(camera);
+        if (_projVec.z < 1) {
+          captureWobbles.push({
+            id: sp.id,
+            x: _projVec.x * 0.5 + 0.5,
+            y: -_projVec.y * 0.5 + 0.5,
+            chancePct: sp.displayPct,
+            wobblesDone: sp.wobblesDone,
+            status: sp.state,
+            speciesName: PAL_SPECIES[sp.targetPal.speciesId].name,
+            stageLabel: sp.state === 'caught' ? 'CAPTURED!' : 'Broke Free!',
+          });
+        }
+      }
+    }
+
+    // 6. Ground Loot Pickups (Auto-collect near player)
+    for (let i = this.lootDrops.length - 1; i >= 0; i--) {
+      const ld = this.lootDrops[i];
+      ld.life -= dt;
+      ld.mesh.rotation.y += dt * 2.5;
+      if (ld.pos.distanceTo(playerPos) < 2.6) {
+        inventory[ld.kind] += ld.amount;
+        soundFX.playHarvest();
+        callbacks.onLootPickedUp(ld.kind, ld.amount);
+        this.group.remove(ld.mesh);
+        this.lootDrops.splice(i, 1);
+        continue;
+      }
+      if (ld.life <= 0) {
+        this.group.remove(ld.mesh);
+        this.lootDrops.splice(i, 1);
+      }
+    }
+
+    // 7. Burst Particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      pt.vel.y -= 14 * dt;
+      pt.pos.addScaledVector(pt.vel, dt);
+      pt.mesh.position.copy(pt.pos);
+      pt.mesh.scale.setScalar(Math.max(0.01, pt.life));
+      if (pt.life <= 0) {
+        this.group.remove(pt.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+
+    // 8. Floating Damage Popups
+    const floatingDamages: FloatingDamage[] = [];
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.life -= dt;
+      pop.worldPos.y += dt * 1.4;
+      if (pop.life <= 0) {
+        this.popups.splice(i, 1);
+        continue;
+      }
+      _projVec.copy(pop.worldPos).project(camera);
+      if (_projVec.z < 1) {
+        floatingDamages.push({
+          id: pop.id,
+          x: _projVec.x * 0.5 + 0.5,
+          y: -_projVec.y * 0.5 + 0.5,
+          value: pop.value,
+          color: pop.color,
+          scale: pop.scale,
+          tag: pop.tag,
+        });
+      }
+    }
+
+    return { floatingDamages, captureWobbles };
+  }
+}

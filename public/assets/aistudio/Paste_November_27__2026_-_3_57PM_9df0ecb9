@@ -1,0 +1,349 @@
+Palworld Lite (WebGL / Three.js) — Master Game Design & Gemini 4 Hydrogen Prompt Blueprint
+1. Visual Diagnosis: Why the Current Prototype Looks Flat & Messy (vs. Target Style)
+To transform a generic block-based prototype into a commercial-grade, anime-stylized open-world creature survival game, the engine rendering pipeline and asset generation architecture must undergo five fundamental shifts.
+Visual & Technical Comparison
+Feature Vector
+Flat/Blocky Prototype
+Target Palworld Lite Engine Pipeline
+Camera & Control
+First-Person rigid voxel camera with linear grid locking.
+Smooth 3rd-Person Spring-Arm Action Camera (Over-the-Shoulder), Dynamic Field-of-View (FOV) lerp on sprint, dynamic tilt during glider flight, and target lock-on.
+Terrain & Environment
+Flat white ground plane (PlaneGeometry) with basic unshaded cone trees.
+Sculpted heightmap archipelagos using vertex displacement, multi-texture vertex color blending (grass, dirt paths, slate rock, beach sand), mossy stone ruins, glowing travel shrines, and THREE.InstancedMesh vegetation.
+Lighting & Sky
+Flat ambient light (#ffffff), zero shadows, static white background.
+THREE.HemisphereLight (Sky Azure #7EC8E3 + Ground Warm Bounce #556B2F), Directional Sun with 2048x2048 cascaded soft PCF shadows, custom sky dome shader with volumetric horizon fog (THREE.FogExp2), and selective bloom.
+Creature Mesh Tech
+Rigid BoxGeometry stacked hierarchically with flat hex colors.
+Smooth organic primitives (LatheGeometry, TubeGeometry, dynamic SphereGeometry with vertex noise), MeshToonMaterial featuring 3-step gradient maps, dark rim lighting, canvas-painted anime eyes, and skeletal joint hierarchies.
+Visual Identity
+Derivative Minecraft/Voxel visual layout.
+High-art anime stylized aesthetic under an original IP framework (AetherPals: Sky Isles), engineered for commercial web publishing.
+
+Creature Modeling: Moving Beyond Primitive Cubes
+Generic LLM prompts default to THREE.BoxGeometry because it is computationally simple and structurally explicit in code. To generate organic, stylized anime creatures using pure JavaScript in standard Three.js, Gemini 4 Hydrogen must be instructed to use smooth procedural primitives combined with parametric vertex manipulation:
+
+Body & Limbs: Built using THREE.SphereGeometry with localized non-uniform scaling (e.g., squashed spheroids for torso/head) and THREE.TubeGeometry mapped along catmull-rom splines for curving tails, tentacles, and necks.
+Wings, Ears & Horns: Constructed via THREE.LatheGeometry or dynamic THREE.ExtrudeGeometry derived from smooth 2D vector shapes (THREE.Shape), allowing for crisp, swept anime geometry.
+Toon Shading & Outlines: Every creature mesh uses a 3-stop gradient map fed into THREE.MeshToonMaterial. An inverted-hull outline pass (rendering a slightly scaled-up black mesh with backface culling enabled) provides the classic cell-shaded border look.
+Expressive Anime Eyes: Procedural facial features are dynamically rendered to an in-memory 512x512 HTML5 CanvasRenderingContext2D (generating high-contrast anime pupil gradient rings, catch-light white specular dots, and expressive eyebrows) mapped directly to creature head UV coordinates as a THREE.CanvasTexture.
+Originality & Copyright Safety (Monetization Architecture)
+To ensure zero risk of DMCA strikes from Nintendo/Pokémon Company or Pocketpair while retaining maximum player conversion across web game portals (CrazyGames, Poki, itch.io), the game operates under an original intellectual property umbrella:
+
+Title: AetherPals: Sky Isles (or WildKin Isles)
+Elemental Archetypes: Flora (Plant/Grass), Ignis (Fire), Aero (Wind/Air), Tide (Water), and Volt (Electric).
+Signature Creature Designs:
+FloraBelle: A sleek, bipedal floral spirit featuring petal skirts, vine tendrils, and a blossoming head crest (inspired by nature spirits).
+IgnisRex: A compact, fiery bipedal dragon with obsidian horns, ember-emitting chest plates, and flame-shaped tail tips.
+AeroWing: A high-speed avian glider featuring stylized swept swept-back plumage, a wind-carved beak, and trail particle anchors.
+TideCoil: A leviathan-style sea serpent built from smooth linked tube primitives, equipped with aquatic fin sweeps and glowing bioluminescent patterns.
+VoltPuff: An electric rodent/cloud hybrid featuring floating spherical orb ears and zig-zag lightning tail geometry.
+
+
+2. The 5-Island Archipelago World Design
+The game world is constructed as five distinct, visually compelling biome islands arranged around a central oceanic updraft hub. The water is powered by a custom fragment shader featuring directional wave displacement, animated specular glints, depth fog, and shoreline foam edge detection.
+
+                   [ Island 5: Frostcrown ]
+                     (World-Tree & Snow)
+                             |
+   [ Island 3: Sky-Spires ]  |  [ Island 4: Cinderpeak ]
+     (Floating Isles/Rope)   |   (Lava & Obsidian)
+              \              |              /
+               \             |             /
+                [ Island 1: Emerald Meadows ]
+                  (Starter / Ancient Ruins)
+                             |
+                [ Island 2: Zephyr Cliffs ]
+                 (Turf / Wind Turbines)
+Biome Specifications
+1. Emerald Meadows & Ancient Ruins (Starter Island)
+Visual Palette: Deep emerald grass (#4EA832), slate grey cobble (#718096), weathered oak bark (#5D4037), glowing orange shrines (#ED8936).
+Landmarks: Circular mossy stone amphitheater, glowing orange-gold Fast-Travel Beacon, dense pine clusters (InstancedMesh), calm turquoise freshwater pond.
+Pals Present: FloraBelle (Grass), VoltPuff (Electric).
+2. Zephyr Cliffs & Turbine Coast (Wind & Sea Island)
+Visual Palette: Ocean-washed grey slate (#4A5568), seafoam green turf (#38A169), bright white turbine metal (#F7FAFC), pale gold sand (#ECC94B).
+Landmarks: Layered overhanging coastal cliffs, triple spinning wind turbines on ridges, winding gravel paths, updraft wind rings for gliders.
+Pals Present: AeroWing (Wind), TideCoil (Water).
+3. Shattered Sky-Spires & Floating Isles (Aether Island)
+Visual Palette: Terracotta/Crimson earth (#5C3A3A), cyan crystal light (#00B5D8), deep sky blue mist (#3182CE).
+Landmarks: Chain of anti-gravity island fragments suspended above cloud layers, glowing crystal veins, wooden suspension bridges, central vertical updraft tornado column.
+Pals Present: AeroWing (Wind), High-tier rare elemental variants.
+4. Cinderpeak Volcano & Amber Ridge (Fire Island)
+Visual Palette: Scorched charcoal basalt (#1A202C), glowing molten lava fissures (#FF5500), burnt orange grass (#DD6B20).
+Landmarks: Active volcano caldera with bubbling lava plane, jagged obsidian spires, smoke particle chimneys, high-level metal ore nodes.
+Pals Present: IgnisRex (Fire).
+5. Frostcrown & Sky-Tree Sanctuary (Endgame Island)
+Visual Palette: Pristine snow fields (#EEF6FF), glacier blue ice (#63B3ED), golden leaves (#D69E2E).
+Landmarks: Snow-covered mountain peaks overlooking a colossal glowing World Tree (Yggdrasil) rooted on an unreachable central sanctuary island; home to Alpha Boss encounters.
+Pals Present: Alpha Boss Variants of all elements.
+
+
+3. Lightweight Performance Architecture (60 FPS in Browser)
+To guarantee consistent 60 FPS performance across lower-spec laptops and integrated mobile/desktop browsers without external asset downloads, the codebase relies entirely on procedurally generated assets and strict optimization limits.
+
+ ┌────────────────────────────────────────────────────────────────────────┐
+ │                    BROWSER GRAPHICS ENGINE PIPELINE                     │
+ └────────────────────────────────────────────────────────────────────────┘
+                                    │
+       ┌────────────────────────────┴────────────────────────────┐
+       ▼                                                         ▼
+┌──────────────────────────────┐                         ┌──────────────────────────────┐
+│  Procedural Asset Engine     │                         │  Render & Spatial Engine     │
+├──────────────────────────────┤                         ├──────────────────────────────┤
+│ • Canvas Texture Generator   │                         │ • THREE.InstancedMesh        │
+│   (Grass, Stone, Eyes, Bark) │                         │   (Foliage, Rocks, Turbines)  │
+│ • Dynamic Geometry Factory   │                         │ • Dual Distance Culling      │
+│   (Tube, Lathe, Extrude)     │                         │   (Physics 120m / Mesh 300m) │
+│ • Lightweight Audio Synth    │                         │ • Single Pass Toon + Fog     │
+│   (Web Audio API Synthesizer)│                         │   (PCF Shadows 2048x2048)    │
+└──────────────────────────────┘                         └──────────────────────────────┘
+                                    │
+                                    ▼
+ ┌────────────────────────────────────────────────────────────────────────┐
+ │                   DIEGETIC UI & EVENT CONTROLLER                       │
+ │ • HUD: Health/Stamina/Pals    • State Machine: Wander/Aggro/Work       │
+ └────────────────────────────────────────────────────────────────────────┘
+Engineering Guidelines
+Zero External Heavy .glb Assets:
+No external 3D files (FBX/GLTF/GLB) are downloaded. All models, textures, animations, and sound effects are generated via JavaScript at startup in <500ms.
+Textures are created on off-screen HTML5 canvases (512x512 or 256x256) using procedural noise, canvas gradients, and vector shape routines, then converted to THREE.CanvasTexture.
+Draw Call Budget (<120 Total Calls):
+Every environmental instance (pines, oaks, grass clumps, boulders, small ruins) is managed via THREE.InstancedMesh.
+Matrix transforms (setPosition, setScale, setRotation) are set at boot. Color variations per tree/rock are assigned via .setColorAt().
+Distance Culling & Physics Streaming:
+High-Frequency Zone (<120m): Full raycast physics, skeletal joint animation loops, AI decision trees, and particle effects.
+Medium-Frequency Zone (120m - 300m): Static geometry, simplified movement vectors, visual instancing enabled.
+Far-Frequency Zone (>300m): Terrain heightmap low-poly rendering, volumetric beacon lights, full AI logic paused.
+Diegetic & Sleek UI Overlay:
+Bottom-Left: Curved HTML/CSS overlay displaying Player HP bar (green), Stamina bar (amber), Active Pal Selector (radial icon wheel mapped to keys 1-3).
+Bottom-Right: Equipped Sphere indicator (Standard / Great / Giga) + Durability/Ammo count.
+Top-Center: Minimalist horizontal compass showing cardinal directions, marker icons for Fast-Travel Shrines, and active boss markers.
+Modal Drawers: Clean glassmorphism overlays opened via hotkeys: M (Map), B (Base Build Mode), P (Paldeck Registry).
+
+
+4. Strict Multi-Step Prompting Strategy for Gemini 4 Hydrogen
+To build a project of this scale using Gemini 4 Hydrogen in Google AI Studio without triggering code truncations, context decay, or spaghetti architecture, follow this modular build pipeline.
+Core Architectural Rules for Prompt Execution
+Never ask Gemini to "build the entire game" in one prompt.
+Require modular Vanilla JS / ES Modules code structure (Engine.js, World.js, Creatures.js, Player.js, UI.js).
+Lock the data schema at Step 1 and maintain explicit variable naming across every system.
+
+
+Prompt 1: Core Engine, Third-Person Controller, Sky/Water Shaders & Island 1 (Emerald Ruins)
+You are a Lead WebGL/Three.js Graphics Engineer. Build the core boilerplate architecture for "AetherPals: Sky Isles", a lightweight 3D anime-style open-world game using ES module structure within a single HTML container file containing inline JS modules.
+
+TECH STACK & CORE RULES:
+1. Import Three.js (r128) via CDN using ES modules.
+2. Zero external asset files (.gltf, .png, .mp3). All textures must be generated procedurally via HTML5 OffscreenCanvas.
+3. Draw call target: <50 draw calls for the initial environment.
+
+INCLUDED SYSTEMS:
+1. RENDERER & LIGHTING:
+   - WebGLRenderer with shadowMap enabled (THREE.PCFSoftShadowMap).
+   - HemisphereLight (Sky: #7EC8E3, Ground: #556B2F, Intensity: 0.8).
+   - Directional Sunlight (#FFF5E0, Intensity: 1.2) with shadow camera following player, 2048x2048 shadow map.
+   - FogExp2 (#A0C4E2, density: 0.0035).
+
+2. THIRD-PERSON ACTION CAMERA & CONTROLLER:
+   - Explorer Character: Sleek low-poly stylized character model (Head, Torso, Limbs, Glider backpack).
+   - Controls: WASD for movement, Shift to Sprint (increases FOV from 60 to 72 with smooth lerp), Space to Jump / Deploy Glider when airborne.
+   - Glider State: Reduces gravity by 80%, tilts camera down, spawns trailing wing particle lines.
+   - Smooth Spring-Arm Camera: Rotates around player with Mouse Movement (Pointer Lock), handles smooth collision pulling.
+
+3. ISLAND 1 (EMERALD MEADOWS PROCEDURAL TERRAIN):
+   - Terrain: Procedural 256x256 vertex-displaced heightmap island (approx 400x400 units size). Blend vertex colors based on height: Beach Sand (#ECC94B) -> Grass (#4EA832) -> Slate Rock (#718096).
+   - Water Plane: Custom ShaderMaterial ocean with animated vertex displacement (waves), sky glints, and transparent depth blending.
+   - Instanced Foliage: THREE.InstancedMesh populating 400 Pine Trees (conical multi-tiered leaves) and 200 Rock Boulders across the island.
+   - Ancient Ruins Landmark: Circular stone pillar ruins with mossy textures, surrounding a glowing orange-gold Fast-Travel Beacon shrine (emitting vertical light pillar).
+
+Provide complete, fully working, syntactically perfect code in a single executable HTML document containing clean inline script tags.
+
+
+Prompt 2: Smooth Procedural Creature (Pal) Builder & Reference-Image Style Transfer
+You are a Senior 3D Character Artist and Technical Animator specializing in Three.js procedural geometry. Extend the existing codebase with a complete creature generation system: `PalMeshFactory.js`.
+
+STRICT GEOMETRY RULES:
+- ABSOLUTELY NO BASIC BOXGEOMETRY FOR CREATURE BODIES OR HEADS.
+- Use THREE.SphereGeometry (with localized vertex noise scaling), THREE.TubeGeometry along Splines, THREE.LatheGeometry, and ExtrudeGeometry.
+- Materials: THREE.MeshToonMaterial with custom 3-step gradient maps + Dark Inverted-Hull Rim Outline pass (backface culling rendering scaled black mesh).
+- Eyes: Generate procedural anime eyes on a 512x512 Canvas (pupil gradients, highlights) applied as canvas textures to head meshes.
+
+CREATE THE FOLLOWING 4 ORIGINAL CREATURE TYPES:
+1. "FloraBelle" (Grass Element): Bipedal, organic teardrop body, leafy collar, petal skirts, curled vine horns, emerald-green color palette (#48BB78).
+2. "IgnisRex" (Fire Element): Compact bipedal dragon silhouette, obsidian horns, chest plates with glowing lava channels, flame-shaped tail tip, crimson/amber palette (#E53E3E, #DD6B2F).
+3. "AeroWing" (Wind Element): Sleek swept-back bird body, sharp stylized wings, double plume tail feathers, sky-blue and white palette (#3182CE, #FFFFFF).
+4. "VoltPuff" (Electric Element): Spherical rodent body, large floating orb-ears, zig-zag tail extruded geometry, bright yellow/cyan palette (#D69E2E, #00B5D8).
+
+ANIMATION & RIGGING RIG:
+- Build a hierarchical joint node system (Root -> Torso -> Head/Wings/Legs/Tail).
+- Implement dynamic procedural animation functions per creature state:
+  - Idle: Breathing scale pulse (Y-axis oscillation) + gentle head tilting.
+  - Walk/Run: Limb keyframe rotation curves (Math.sin time loops).
+  - Flight (AeroWing): Rhythmic wing-flapping sweep curves.
+
+Provide the complete executable JS module structure ready for instant integration into the main project.
+
+
+Prompt 3: Combat, Capture Spheres, AI Behavior & Party Summoning
+You are a Principal Game AI & Combat Systems Engineer. Implement the complete Pal interactions, combat, sphere capture mechanics, and AI state machine for "AetherPals: Sky Isles".
+
+SYSTEM REQUIREMENTS:
+
+1. PAL AI STATE MACHINE:
+   - States: `WANDER`, `FLEE` (if attacked and low HP), `AGGRO` (target player/active Pal), `ATTACK` (cast elemental projectile), `FOLLOW` (follow master player), `WORK` (target base node).
+   - Implement spatial partition grid or raycast distance checks to manage state transitions efficiently.
+
+2. COMBAT & ELEMENTAL SYSTEM:
+   - Element Matrix: Fire > Grass > Ground > Electric > Water > Fire.
+   - Attack Spells: Instantiate elemental projectiles:
+     - Fireball: Glowing red sphere with trailing flame particles.
+     - Leaf Razor: Spinning green extrusion mesh blades.
+     - Water Jet: Stream of blue scaling spheroids.
+   - Floating Combat Text: HTML/Canvas-rendered damage numbers popping up and fading out in 3D space above targets.
+
+3. CAPTURE SPHERE MECHANICS:
+   - Aiming System: Hold Right Mouse Button to project an arc trajectory line (parabolic path renderer).
+   - Throwing: Left-click releases capture sphere following parabolic physics.
+   - Capture Logic: Upon striking a wild Pal:
+     1. Pal converts to energy particle stream and is drawn into the sphere.
+     2. Sphere drops to ground and performs 3 wobble checks (Math.random probability based on Pal remaining HP %: Lower HP = higher capture chance).
+     3. Success: Flash green particle halo, add Pal to Player Inventory / Party Slot.
+     4. Fail: Sphere breaks, Pal bursts out with high aggro state.
+
+4. PARTY SUMMONING MECHANIC:
+   - Keys 1, 2, 3 select equipped Pals from party wheel.
+   - Key 'E' throws active Pal sphere forward to summon chosen Pal into world.
+   - Summoned Pal acts as player companion, attacking targets engaged by player. Pressing 'E' again recalls Pal with beam VFX.
+
+Deliver complete, modular, high-performance JS code.
+
+
+Prompt 4: Expanding to All 5 Distinct Islands, Gliding Updrafts & Fast-Travel Shrines
+You are an Open-World Systems Architect. Expand the single starter island into a massive 5-Island Archipelago environment with real-time streaming, wind gliding dynamics, and teleportation shrines.
+
+WORLD MAP ARCHITECTURE & ISLE SPECIFICATIONS:
+Generate 5 distinct island heightmaps positioned across world coordinates:
+
+1. Island 1 (Emerald Meadows) - Center (0, 0, 0): Lush starter green hills, oak trees, ruins.
+2. Island 2 (Zephyr Cliffs) - West (-600, 20, 300): Layered slate cliffs, wind turbines with rotating blades, sandy beaches.
+3. Island 3 (Sky-Spires) - North (0, 150, -800): Crimson earth floating islands suspended above clouds, connected by rope suspension bridges, central vertical Updraft Tornado.
+4. Island 4 (Cinderpeak Volcano) - East (700, 40, -200): Scorched charcoal terrain, lava rivers (animated glowing red/orange fragment shader), obsidian pillars.
+5. Island 5 (Frostcrown Sanctuary) - Far North-East (500, 200, -1200): Snow peaks, glacier ice shader, central towering glowing World-Tree silhouette visible across the map.
+
+GLIDER UPDRAFT TUNNELS:
+- Place glowing cyan wind-particle rings around cliffs and between islands.
+- When player glides (`Space` in air) through a ring, apply strong upward velocity boost (+Y impulse) and FOV zoom kick, enabling long-distance flight between islands.
+
+FAST-TRAVEL SHRINES:
+- Place 1 glowing shrine structure per island.
+- Approaching an undiscovered shrine activates it (color shifts from red to orange-gold with beacon flare).
+- Interacting (`F` key) opens a World Map Overlay (`M`), allowing instant click-to-teleport between unlocked shrines.
+
+OPTIMIZATION ENGINE:
+- Distance-based terrain LOD culling: Hide instanced sub-meshes for islands further than 400m.
+- Far-distance silhouettes: Render low-poly proxy meshes for distant islands.
+
+Provide clean, modular code integrating seamlessly into the engine architecture.
+
+
+Prompt 5: Lightweight Base Building, Pal Automation & Progression Economy
+You are a Lead Gameplay Systems & Economy Designer. Implement the Base Building, Resource Harvesting, Pal Automation, and Player Progression loops.
+
+SYSTEM SPECIFICATIONS:
+
+1. RESOURCE HARVESTING & NODES:
+   - Place interactive nodes: Trees (Wood), Rock Formations (Stone), Blue Crystal Veins (Paldium Ore).
+   - Player can strike nodes with equipped tools (Axe/Pickaxe) or attack spells to yield raw materials into inventory.
+   - Floating resource acquisition notices pop up on HUD bottom-left.
+
+2. BASE BUILDING SYSTEM (Build Mode - Hotkey 'B'):
+   - Placing Palbox Core: Defines a 60m radius blue translucent home territory ring.
+   - Grid Snapping Placement System: Hologram preview mesh (Green = Valid, Red = Blocked).
+   - Buildable Structures:
+     - Wooden / Stone Foundation, Wall, Doorway, Ramp.
+     - Workbench (Crafts Spheres, Axes, Pickaxes).
+     - Berry Farm (Grows food crops).
+     - Feeder Box & Straw Bed (Restores Pal stamina/sanity).
+
+3. PAL BASE AUTOMATION & ASSIGNMENT:
+   - Assigning Pals: Pals in base territory evaluate nearby tasks based on their Element:
+     - Grass Pals -> Auto-water and harvest Berry Farms.
+     - Fire Pals -> Auto-smelt ore at furnace / cook food.
+     - Physical/Rock Pals -> Mine stone and chop wood nodes within base perimeter.
+   - Automated Pals pathfind to targets, execute work animations, and transfer gathered resources directly into Base Storage Chests.
+
+4. PROGRESSION & INVENTORY HUD:
+   - Inventory System: Grid array tracking items (Wood, Stone, Paldium, Wood Axe, Spheres, Berries).
+   - Player Stats: XP gained from harvesting, capturing Pals, and discovering shrines. Level Up increases Health, Stamina, or Attack power via UI allocation panel.
+
+Provide complete modular JavaScript implementation.
+
+
+Prompt 6: Polish, Sound Effects (Web Audio API Synth), Save/Load & Monetization Readiness
+You are a Technical Director & Web Game Publishing Specialist. Implement final audio synthesis, save system, graphics quality scaler, and commercial monetization integrations to complete "AetherPals: Sky Isles".
+
+1. PROCEDURAL WEB AUDIO API SYNTHESIZER (ZERO EXTERNAL AUDIO FILES):
+   - Build an audio engine `SoundFX.js` generating synthetic Web Audio API nodes:
+     - Footsteps: Low-frequency noise bursts with quick gain envelope.
+     - Glider Open: Low-pass wind noise swoosh with rising pitch.
+     - Sphere Catch Chime: Arpeggiated 3-note major chord synth sweep.
+     - Elemental Blasts: Sine wave pitch drops (Fire), high-frequency noise snaps (Electric), deep sub-sine bumps (Impacts).
+     - Ambient Music: Soft procedural ambient chords using dual detuned sine waves with slow attack/release cycles.
+
+2. SAVE / LOAD STATE SYSTEM:
+   - Implement continuous background serialization to `localStorage`.
+   - Track: Player position, unlocked shrines, inventory counts, captured Pal array (level, stats, nickname), constructed base structures.
+   - Auto-load on boot with seamless instant spawner.
+
+3. GRAPHICS QUALITY SCALER & CONTROL TOGGLES:
+   - Settings Drawer: Toggle between Low (No shadows, 0.75x pixel ratio, 60m draw distance), Medium (PCF shadows, 1.0x ratio), and High (Selective bloom enabled, 2048 shadow maps, 2.0x DPR).
+   - Dynamic Touch Controls: Mobile OS detection auto-spawns virtual movement joystick on left, action buttons (Jump, Glider, Sphere Throw) on right.
+
+4. WEB GAME PORTAL MONETIZATION HOOKS (Poki / CrazyGames / HTML5 SDK Ready):
+   - Ad Trigger Integration Interface:
+     - `AdManager.showRewardedAd(rewardType, callback)`: Triggers rewarded video ad to revive on death, double capture rate for 3 minutes, or unlock exclusive Glider skins.
+     - `AdManager.showMidrollAd()`: Safe interstitial ad hook called during Fast-Travel transitions or Base teleportation.
+
+Provide the complete final master code assembly.
+
+
+5. Monetization & Publishing Roadmap
+Converting a lightweight 3D browser game into a profitable commercial asset requires a targeted distribution strategy across HTML5 portals, paired with robust IP safety practices.
+
+┌────────────────────────────────────────────────────────────────────────┐
+│                      DISTRIBUTION & REVENUE FUNNEL                     │
+└────────────────────────────────────────────────────────────────────────┘
+                                    │
+       ┌────────────────────────────┼────────────────────────────┐
+       ▼                            ▼                            ▼
+┌──────────────┐             ┌──────────────┐             ┌──────────────┐
+│ Web Portals  │             │ Direct Web   │             │ Viral Media  │
+│ (Poki, CG)   │             │ (AdSense/    │             │ (TikTok /    │
+│ RevShare/Lic │             │  Patreon)    │             │  YouTube)    │
+└──────────────┘             └──────────────┘             └──────────────┘
+Monetization Channels
+1. Web Game Portals (Primary Revenue Stream)
+Target Platforms: Poki, CrazyGames, GameDistribution, Poki Direct, itch.io.
+Revenue Models:
+Direct Licensing Deals: Exclusive or non-exclusive upfront license fees ($2,000–$15,000) for high-performing, high-retention 3D titles.
+Ad Revenue Share: Integration of CrazyGames / Poki SDKs for midroll interstitial ads (between island teleports) and rewarded video ads (e.g., instant high-tier sphere refills, double XP boosts, legendary glider skins).
+Technical Advantage: Because the entire game is under 1MB (procedural geometry, procedural textures, zero external assets), it loads in <1 second, yielding significantly higher user retention and ad fill rates compared to heavy 50MB+ WebGL builds.
+2. Self-Hosted Web Portal & Direct Traffic
+Setup: Host the game on a custom domain (e.g., AetherPals.com) using Cloudflare Pages / Vercel (free hosting edge tiers).
+Monetization: Google AdSense for web banner borders around the game canvas + optional Patreon/Stripe integration for supporter cosmetic badges and early feature access.
+3. Social Devlog & Media Marketing
+Content Loop: Produce short, high-energy devlog clips for YouTube Shorts, TikTok, and X (Twitter) showcasing key technical milestones:
+"Building an open-world creature game that loads instantly in your browser."
+"Adding procedural wind gliding and flying bosses using Three.js."
+Conversion: Direct viewers to a single-click playable web link in bio (zero installation friction drives high conversion rates).
+
+
+IP Protection & Compliance Pre-Launch Checklist
+To maintain full compliance with platform guidelines (CrazyGames, Poki, Google AdSense) and avoid trademark or copyright disputes:
+
+Zero Copyrighted Names: Ensure the terms "Pokémon", "Palworld", "Pokéball", "Nintendo", or official creature names do not appear anywhere in code, UI strings, metadata, HTML tags, or promotional materials.
+Original Model Topologies: Verify all 3D mesh geometries are generated procedurally from dynamic primitive primitives, shapes, and lathe structures rather than ripped or cloned directly from trademarked 3D models.
+Unique UI & Icon Design: Maintain custom diegetic HUD components, custom color schemes, and distinct iconography for capture devices (e.g., octahedron-shaped "Aether Spheres" or glowing crystal prisms instead of standard red/white split spheres).
+Independent Audio Assets: Ensure all audio cues, ambient tracks, and sound effects are synthesized purely in real time using the browser's Web Audio API.
+

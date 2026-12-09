@@ -1,0 +1,3190 @@
+import * as THREE from 'three';
+import {
+  BUILD_PIECES,
+  BiomeKind,
+  BuildPieceId,
+  CRAFT_GEAR,
+  CraftGearId,
+  CaptureWobbleUi,
+  CompassMarker,
+  EGG_SPECS,
+  EggKind,
+  FloatingDamage,
+  GameHudSnapshot,
+  GamePhase,
+  INCUBATION_DURATION_SEC,
+  IncubatorOverlayUi,
+  IncubatorState,
+  Inventory,
+  PAL_SPECIES,
+  PalCommandMode,
+  PalInstance,
+  PalSpeciesId,
+  PlayerAppearance,
+  QualityLevel,
+  SPHERES,
+  STRANGER_CAMPS,
+  SphereTier,
+  TECH_NODES,
+  WEAPONS,
+  WeaponId,
+  getMaxActiveSquad,
+  getPalAttackMultiplier,
+  getPalXpRequired,
+} from '../types/aether';
+import { RendererRig } from './RendererRig';
+import { Archipelago } from './Archipelago';
+import { EXPLORE_CELL_SIZE, getExploreCellKey, prewarmWorldTerrainCache } from './worldTerrain';
+import { PlayerController } from './PlayerController';
+import { ActiveWorldPal, PalAIManager } from './PalAI';
+import { BaseBuilder } from './BaseBuilder';
+import { PhysicsWorld } from './PhysicsWorld';
+import {
+  SavedGameState,
+  SaveSystem,
+  createEmptyPaldeckAlphaSeen,
+  createEmptyPaldeckCaught,
+  createStarterSaveState,
+  rollPalPassives,
+  rollPassiveTraits,
+} from '../services/SaveSystem';
+import { SettingsManager } from '../services/SettingsManager';
+import { soundFX } from '../audio/SoundFX';
+
+const _throwOrigin = new THREE.Vector3();
+const _throwVel = new THREE.Vector3();
+const _projDir = new THREE.Vector3();
+
+const WEAPON_ORDER: WeaponId[] = [
+  'club',
+  'axe',
+  'pickaxe',
+  'spear',
+  'bow',
+  'fire_bow',
+  'shock_baton',
+  'staff',
+  'musket',
+  'handgun',
+  'assault_rifle',
+];
+const SPHERE_ORDER: SphereTier[] = ['standard', 'mega', 'giga', 'ultra'];
+
+function getSphereInvKey(tier: SphereTier): keyof Inventory {
+  if (tier === 'standard') return 'spheresStandard';
+  if (tier === 'mega') return 'spheresMega';
+  if (tier === 'giga') return 'spheresGiga';
+  return 'spheresUltra';
+}
+
+export class AetherGameEngine {
+  private container: HTMLElement;
+  private rig: RendererRig;
+  private world: Archipelago;
+  private player: PlayerController;
+  private palAI: PalAIManager;
+  private baseBuilder: BaseBuilder;
+  private physics = new PhysicsWorld();
+  private onHudUpdate: (hud: GameHudSnapshot) => void;
+
+  private phase: GamePhase = 'title';
+  private modalOpen = false;
+  private clock = new THREE.Clock();
+  private elapsed = 0;
+  private frameId = 0;
+  private disposed = false;
+
+  // Player Progression & Combat State
+  private state: SavedGameState;
+  private playerHp = 500;
+  private playerMaxHp = 500;
+  private playerIFrameTimer = 0;
+  private calmGraceTimer = 15;
+  private shield = 0;
+  private maxShield = 0;
+  private outOfCombatTimer = 5;
+  private stamina = 100;
+  private maxStamina = 100;
+  private equippedSphere: SphereTier = 'standard';
+  private buildMode = false;
+  private selectedBuildPiece: BuildPieceId = 'wood_foundation';
+  private touchControlsEnabled = false;
+
+  // Combat Combo & Charge Mechanics
+  private comboStep = 1;
+  private comboResetTimer = 0;
+  private isHoldingLmb = false;
+  private lmbHoldTimer = 0;
+  private isHoldingSphereAim = false;
+  private attackCooldown = 0;
+
+  // Raid, Breeding & Death Beacon
+  private raidTimer = 1350;
+  private raidWarningTimer = 0;
+  private raidDurationTimer = 0;
+  private raidActive = false;
+  private breedingTimer = 0;
+  private deathBeaconMesh: THREE.Group | null = null;
+
+  // Input flags
+  private keys = new Set<string>();
+  private jumpQueued = false;
+  private dodgeQueued = false;
+  private isPointerLocked = false;
+  private isDraggingLook = false;
+  private mouseDragDist = 0;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+
+  // Ephemeral UI feedback
+  private statusBanner: string | null = null;
+  private bannerTimer = 0;
+  private recentLoot: { id: number; text: string; ttl: number }[] = [];
+  private lootSeq = 1;
+  private hudEmitTimer = 0;
+  private saveTimer = 0;
+  private floatingDamages: FloatingDamage[] = [];
+  private captureWobbles: CaptureWobbleUi[] = [];
+  private nearbyStation: GameHudSnapshot['nearbyStation'] = null;
+  private nearbyShrineId: string | null = null;
+  private nearbyDoorId: string | null = null;
+  private nearbyChestId: string | null = null;
+  private nearbyEggId: string | null = null;
+  private nearbyIncubatorId: string | null = null;
+  private nearbyJailCampId: string | null = null;
+  private interactionPrompt: string | null = null;
+  private activeSquadUids: string[] = [];
+  private mountedPalUid: string | null = null;
+  private mountedSpeciesId: PalSpeciesId | null = null;
+  private nearbyRidePalName: string | null = null;
+  private companionKoTimer = 0;
+  private exploredSet = new Set<string>();
+  private lastExploreCellKey = '';
+  private cachedExploredCells: string[] = [];
+  private exploredCacheLen = -1;
+  private mapMetaDirty = true;
+  private cachedMapMetaAt = -10;
+  private cachedAlphaPositions: GameHudSnapshot['alphaPositions'] = [];
+  private cachedStrangerCamps: GameHudSnapshot['strangerCamps'] = [];
+  private cachedWorldChests: GameHudSnapshot['worldChests'] = [];
+  private cachedWorldEggs: GameHudSnapshot['worldEggs'] = [];
+  private readonly _hudProjVec = new THREE.Vector3();
+  private idleSaveTimer: number | null = null;
+
+  // Bound DOM listeners
+  private onKeyDownBound: (e: KeyboardEvent) => void;
+  private onKeyUpBound: (e: KeyboardEvent) => void;
+  private onMouseDownBound: (e: MouseEvent) => void;
+  private onMouseUpBound: (e: MouseEvent) => void;
+  private onMouseMoveBound: (e: MouseEvent) => void;
+  private onWheelBound: (e: WheelEvent) => void;
+  private onContextMenuBound: (e: MouseEvent) => void;
+  private onPointerLockChangeBound: () => void;
+  private onResizeBound: () => void;
+  private onVisibilityChangeBound: () => void;
+  private onPageHideBound: () => void;
+
+  constructor(container: HTMLElement, onHudUpdate: (hud: GameHudSnapshot) => void) {
+    this.container = container;
+    this.onHudUpdate = onHudUpdate;
+
+    this.state = SaveSystem.load() ?? createStarterSaveState();
+    this.touchControlsEnabled =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+
+    this.rig = new RendererRig(container);
+    this.rig.applyQuality(this.state.quality);
+
+    this.world = new Archipelago(this.rig.scene, this.rig.skyUniforms.uSunDir.value);
+    this.player = new PlayerController(this.rig.scene);
+    this.baseBuilder = new BaseBuilder(this.rig.scene);
+    this.palAI = new PalAIManager(this.rig.scene, this.world);
+
+    this.applySavedStateToWorld(this.state);
+
+    this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onMouseDownBound = this.handleMouseDown.bind(this);
+    this.onMouseUpBound = this.handleMouseUp.bind(this);
+    this.onMouseMoveBound = this.handleMouseMove.bind(this);
+    this.onWheelBound = this.handleWheel.bind(this);
+    this.onContextMenuBound = (e: MouseEvent) => e.preventDefault();
+    this.onPointerLockChangeBound = () => {
+      this.isPointerLocked = document.pointerLockElement === this.rig.renderer.domElement;
+    };
+    this.onResizeBound = () => {
+      this.rig.resize(
+        this.container.clientWidth || window.innerWidth,
+        this.container.clientHeight || window.innerHeight
+      );
+    };
+    this.onVisibilityChangeBound = () => {
+      if (document.hidden && this.phase === 'playing') {
+        this.persistState();
+      }
+    };
+    this.onPageHideBound = () => {
+      this.persistState();
+    };
+
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('resize', this.onResizeBound);
+    document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
+    window.addEventListener('pagehide', this.onPageHideBound);
+    window.addEventListener('beforeunload', this.onPageHideBound);
+
+    const canvas = this.rig.renderer.domElement;
+    canvas.addEventListener('mousedown', this.onMouseDownBound);
+    window.addEventListener('mouseup', this.onMouseUpBound);
+    window.addEventListener('mousemove', this.onMouseMoveBound);
+    canvas.addEventListener('wheel', this.onWheelBound, { passive: true });
+    canvas.addEventListener('contextmenu', this.onContextMenuBound);
+
+    this.emitHudSnapshot();
+    prewarmWorldTerrainCache();
+    this.loop();
+  }
+
+  private syncDeathBeaconMesh() {
+    if (this.deathBeaconMesh) {
+      this.rig.scene.remove(this.deathBeaconMesh);
+      this.deathBeaconMesh = null;
+    }
+    const db = this.state.deathBeacon;
+    if (!db) return;
+
+    const g = new THREE.Group();
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.72, 26, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beam.position.y = 13;
+
+    const chest = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+      })
+    );
+    chest.position.y = 0.85;
+    g.add(beam, chest);
+    g.position.set(db.x, db.y, db.z);
+    this.rig.scene.add(g);
+    this.deathBeaconMesh = g;
+  }
+
+  private getArmorBonusHp(): number {
+    if (this.state.ownedGear.includes('metal_armor')) return 160;
+    if (this.state.ownedGear.includes('pelt_armor')) return 90;
+    if (this.state.ownedGear.includes('cloth_armor')) return 40;
+    return 0;
+  }
+
+  private getPlayerDefense(): number {
+    const armorDef = this.state.ownedGear.includes('metal_armor')
+      ? 32
+      : this.state.ownedGear.includes('pelt_armor')
+      ? 18
+      : this.state.ownedGear.includes('cloth_armor')
+      ? 8
+      : 0;
+    return 10 + armorDef;
+  }
+
+  private computePlayerMaxHp(): number {
+    return (
+      500 +
+      this.state.playerStats.hpBonus * 45 +
+      (this.state.playerLevel - 1) * 25 +
+      this.getArmorBonusHp()
+    );
+  }
+
+  private applySavedStateToWorld(saved: SavedGameState) {
+    this.state = saved;
+    this.state.pals = (saved.pals || []).filter((p) => Boolean(PAL_SPECIES[p.speciesId]));
+    const partyLen = this.state.pals.filter((p) => p.slot === 'party').length;
+    this.state.activePartyIndex =
+      partyLen > 0 ? Math.min(this.state.activePartyIndex || 0, partyLen - 1) : 0;
+
+    const nextCaught = createEmptyPaldeckCaught();
+    const nextAlpha = createEmptyPaldeckAlphaSeen();
+    for (const id of Object.keys(nextCaught) as PalSpeciesId[]) {
+      nextCaught[id] = saved.paldeckCaught?.[id] ?? 0;
+      nextAlpha[id] = Boolean(saved.paldeckAlphaSeen?.[id]);
+    }
+    this.state.paldeckCaught = nextCaught;
+    this.state.paldeckAlphaSeen = nextAlpha;
+
+    if (typeof this.state.playerHunger !== 'number') {
+      this.state.playerHunger = 100;
+    }
+    this.playerMaxHp = this.computePlayerMaxHp();
+    this.playerHp = this.playerMaxHp;
+    this.playerIFrameTimer = 0;
+    this.calmGraceTimer = 15;
+    this.maxShield = saved.unlockedTech.includes('tech_shield') ? 60 : 0;
+    this.shield = this.maxShield;
+    this.maxStamina = 100 + saved.playerStats.staminaBonus * 20;
+    this.stamina = this.maxStamina;
+
+    this.player.position.set(saved.playerPos.x, saved.playerPos.y, saved.playerPos.z);
+    this.player.yaw = saved.playerPos.yaw;
+    this.player.cameraYaw = saved.playerPos.yaw;
+    this.player.cameraPitch = 0.25;
+    this.player.velocity.set(0, 0, 0);
+    this.player.isGliding = false;
+    this.player.setEquippedWeapon(saved.equippedWeapon);
+    this.player.setProGlider(saved.ownedGear.includes('glider_pro'));
+    this.player.setTurboSaddle(saved.ownedGear.includes('sky_saddle'));
+    this.player.applyAppearance(saved.appearance);
+    this.player.mountedMode = null;
+    this.player.maxMountJumps = 1;
+    this.mountedPalUid = null;
+    this.mountedSpeciesId = null;
+
+    if (!Array.isArray(this.state.openedJails)) {
+      this.state.openedJails = [];
+    }
+    if (!Array.isArray(this.state.exploredCells)) {
+      this.state.exploredCells = [];
+    }
+    this.exploredSet = new Set(this.state.exploredCells);
+    this.exploredCacheLen = -1;
+    this.lastExploreCellKey = '';
+    this.recordExplorationAround(saved.playerPos.x, saved.playerPos.z);
+
+    this.state.inventory.apples = this.state.inventory.apples ?? 0;
+    this.state.inventory.mushrooms = this.state.inventory.mushrooms ?? 0;
+    this.state.inventory.cookedFood = this.state.inventory.cookedFood ?? 0;
+    this.state.inventory.chikipiPoultry = this.state.inventory.chikipiPoultry ?? 0;
+    this.state.inventory.preciousClaw = this.state.inventory.preciousClaw ?? 0;
+
+    this.baseBuilder.loadStructures(saved.structures);
+    this.world.shrines.forEach((s) =>
+      this.world.setShrineDiscovered(s.id, saved.discoveredShrines.includes(s.id))
+    );
+    this.world.strangerJails.forEach((j) =>
+      this.world.setJailOpened(j.campId, this.state.openedJails.includes(j.campId))
+    );
+    this.world.worldChests.forEach((c) =>
+      this.world.setChestOpened(c.id, saved.openedChests.includes(c.id))
+    );
+    this.world.worldEggs.forEach((eg) =>
+      this.world.setEggCollected(eg.id, saved.collectedEggs.includes(eg.id))
+    );
+
+    const workers = this.state.pals.filter((p) => p.slot === 'base');
+    this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    this.palAI.commandMode = 'aggressive';
+    this.palAI.playerLevel = saved.playerLevel;
+    this.palAI.isCompanionMounted = false;
+
+    this.activeSquadUids = [];
+    this.raidWarningTimer = 0;
+    this.raidDurationTimer = 0;
+    this.raidActive = false;
+    this.palAI.syncCompanions([], this.player.position);
+    if (!this.state.incubatingEggs) {
+      this.state.incubatingEggs = {};
+    }
+    this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
+    this.syncDeathBeaconMesh();
+  }
+
+  public startNewGame() {
+    this.startNewGameWithAppearance(createStarterSaveState().appearance);
+  }
+
+  private resetRuntimeWorldState() {
+    this.elapsed = 0;
+    this.outOfCombatTimer = 5;
+    this.playerIFrameTimer = 0;
+    this.calmGraceTimer = 15;
+    this.attackCooldown = 0;
+    this.comboStep = 1;
+    this.comboResetTimer = 0;
+    this.companionKoTimer = 0;
+    this.raidTimer = 1350;
+    this.raidWarningTimer = 0;
+    this.raidDurationTimer = 0;
+    this.raidActive = false;
+    this.buildMode = false;
+    this.selectedBuildPiece = 'wood_foundation';
+    this.equippedSphere = 'standard';
+    this.modalOpen = false;
+    this.floatingDamages = [];
+    this.captureWobbles = [];
+    this.recentLoot = [];
+    this.statusBanner = null;
+    this.bannerTimer = 0;
+    this.resetTransientInputs();
+    this.world.resetHarvestNodes();
+    this.palAI.resetWorld(this.world);
+  }
+
+  public startNewGameWithAppearance(appearance: PlayerAppearance) {
+    SaveSystem.clear();
+    this.resetRuntimeWorldState();
+    const fresh = createStarterSaveState(appearance);
+    this.applySavedStateToWorld(fresh);
+    this.calmGraceTimer = 15;
+    this.phase = 'playing';
+    this.showBanner('Scout flat land and press [B] to place your Home Terminal!');
+    soundFX.playShrineDiscover();
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public continueGame() {
+    const saved = SaveSystem.load();
+    if (saved) {
+      this.applySavedStateToWorld(saved);
+    }
+    this.calmGraceTimer = 15;
+    this.phase = 'playing';
+    this.summonActivePartyPal(true);
+    this.showBanner(
+      `Welcome back! Exploring ${this.world.getIslandAt(this.player.position.x, this.player.position.z).name}`
+    );
+    this.emitHudSnapshot();
+  }
+
+  public pauseGame() {
+    if (this.phase === 'playing') {
+      this.phase = 'paused';
+      this.resetTransientInputs();
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      this.emitHudSnapshot();
+    }
+  }
+
+  public resumeGame() {
+    if (this.phase === 'paused') {
+      this.phase = 'playing';
+      this.emitHudSnapshot();
+    }
+  }
+
+  public returnToTitle() {
+    this.persistState();
+    this.resetTransientInputs();
+    this.phase = 'title';
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.emitHudSnapshot();
+  }
+
+  private resetTransientInputs() {
+    this.keys.clear();
+    this.isHoldingLmb = false;
+    this.lmbHoldTimer = 0;
+    this.isHoldingSphereAim = false;
+    this.player.isAimingSphere = false;
+    this.player.isAimingWeapon = false;
+    this.player.isGuarding = false;
+    this.player.isFluffyShield = false;
+    this.palAI.setFluffyShieldActive(false, undefined, this.player.position);
+    this.player.chargeRatio = 0;
+  }
+
+  public setModalOpen(open: boolean) {
+    this.modalOpen = open;
+    if (open) {
+      this.mapMetaDirty = true;
+      this.resetTransientInputs();
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      this.emitHudSnapshot();
+    }
+  }
+
+  public setQuality(q: QualityLevel) {
+    this.state.quality = q;
+    this.rig.applyQuality(q);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public setTouchControls(enabled: boolean) {
+    this.touchControlsEnabled = enabled;
+    this.emitHudSnapshot();
+  }
+
+  public setTouchMove(nx: number, ny: number) {
+    this.touchMoveX = nx;
+    this.touchMoveY = ny;
+  }
+
+  public setTouchLook(dx: number, dy: number) {
+    this.player.cameraYaw -= dx * 0.005;
+    this.player.cameraPitch = THREE.MathUtils.clamp(this.player.cameraPitch + dy * 0.004, -0.35, 1.05);
+  }
+
+  public triggerJump() {
+    this.jumpQueued = true;
+  }
+
+  public triggerDodge() {
+    this.dodgeQueued = true;
+  }
+
+  public triggerAttackOrBuild() {
+    if (this.buildMode) {
+      this.tryPlaceSelectedBuild();
+    } else {
+      this.executeWeaponAttack(false, false);
+    }
+  }
+
+  public triggerThrowSphere() {
+    this.performThrowSphere();
+  }
+
+  public triggerInteract() {
+    this.handleInteract();
+  }
+
+  public setPalCommandMode(mode: PalCommandMode) {
+    this.palAI.commandMode = mode;
+    soundFX.playUiClick();
+    const label =
+      mode === 'aggressive'
+        ? 'Attack Aggressively'
+        : mode === 'focus'
+        ? 'Focus Same Target'
+        : 'Passive (Do Not Attack)';
+    this.showBanner(`Pal Command: ${label}`);
+    this.emitHudSnapshot();
+  }
+
+  public toggleBuildMode() {
+    this.buildMode = !this.buildMode;
+    this.resetTransientInputs();
+    soundFX.playUiClick();
+    if (this.buildMode) {
+      this.showBanner('Build Mode [B] · [R] Rotate · [LMB] Place');
+    }
+    this.emitHudSnapshot();
+  }
+
+  public selectBuildPiece(id: BuildPieceId) {
+    this.selectedBuildPiece = id;
+    if (!this.buildMode) this.buildMode = true;
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  public rotateBuildPiece() {
+    this.baseBuilder.previewRotY += Math.PI / 2;
+    soundFX.playUiClick();
+  }
+
+  public selectWeapon(id: WeaponId) {
+    if (!this.state.ownedWeapons.includes(id)) return;
+    this.state.equippedWeapon = id;
+    this.player.setEquippedWeapon(id);
+    this.player.isAimingWeapon = false;
+    this.player.isGuarding = false;
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  public selectSphere(tier: SphereTier) {
+    this.equippedSphere = tier;
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  private dismountCompanion(silent = false) {
+    if (!this.mountedPalUid) return;
+    this.mountedPalUid = null;
+    this.mountedSpeciesId = null;
+    this.player.mountedMode = null;
+    this.player.maxMountJumps = 1;
+    this.palAI.isCompanionMounted = false;
+    if (!silent) {
+      soundFX.playUiClick();
+      this.showBanner('Dismounted companion');
+    }
+  }
+
+  private syncActiveSquadToAI() {
+    const maxSquad = getMaxActiveSquad(this.state.playerLevel);
+    const partyMap = new Map(
+      this.state.pals.filter((p) => p.slot === 'party').map((p) => [p.uid, p])
+    );
+    this.activeSquadUids = this.activeSquadUids
+      .filter((uid) => {
+        const p = partyMap.get(uid);
+        return Boolean(p && p.hp > 0);
+      })
+      .slice(0, maxSquad);
+    const activePals = this.activeSquadUids.map((uid) => partyMap.get(uid)!);
+    this.palAI.syncCompanions(activePals, this.player.position);
+  }
+
+  public isNearWorkbench(): boolean {
+    const benches = this.baseBuilder.getStationsByKind('workbench');
+    return benches.some(
+      (b) => Math.hypot(b.x - this.player.position.x, b.z - this.player.position.z) <= 4.5
+    );
+  }
+
+  public cyclePartySlot(idx: number) {
+    const party = this.state.pals.filter((p) => p.slot === 'party');
+    if (party.length === 0) return;
+    this.dismountCompanion(true);
+    this.companionKoTimer = 0;
+    this.state.activePartyIndex = ((idx % party.length) + party.length) % party.length;
+    if (this.activeSquadUids.length > 0 && getMaxActiveSquad(this.state.playerLevel) === 1) {
+      const nextPal = party[this.state.activePartyIndex];
+      if (nextPal && nextPal.hp <= 0) {
+        this.activeSquadUids = [];
+        this.palAI.syncCompanions([], this.player.position);
+        this.showBanner(`${nextPal.nickname} is KO (0 HP)! Press [H] or click Revive with Food to bring it back!`);
+      } else {
+        this.summonActivePartyPal(true);
+      }
+    }
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  public togglePartyPalOut(uid: string) {
+    const party = this.state.pals.filter((p) => p.slot === 'party');
+    const pal = party.find((p) => p.uid === uid);
+    if (!pal) return;
+    const idx = party.findIndex((p) => p.uid === uid);
+    if (idx >= 0) this.state.activePartyIndex = idx;
+
+    if (this.activeSquadUids.includes(uid)) {
+      if (this.mountedPalUid === uid) this.dismountCompanion(true);
+      this.activeSquadUids = this.activeSquadUids.filter((id) => id !== uid);
+      this.syncActiveSquadToAI();
+      soundFX.playUiClick();
+      this.showBanner(`${pal.nickname} returned.`);
+      this.emitHudSnapshot();
+      return;
+    }
+
+    if (pal.hp <= 0) {
+      soundFX.playCaptureFail();
+      this.showBanner(`${pal.nickname} is KO (0 HP)! Feed it Food [H] or click Revive to restore it!`);
+      return;
+    }
+
+    const maxSquad = getMaxActiveSquad(this.state.playerLevel);
+    while (this.activeSquadUids.length >= maxSquad) {
+      const removedUid = this.activeSquadUids.shift();
+      if (removedUid && this.mountedPalUid === removedUid) {
+        this.dismountCompanion(true);
+      }
+    }
+    this.activeSquadUids.push(uid);
+    this.syncActiveSquadToAI();
+    soundFX.playSummon();
+    this.showBanner(`Go, ${pal.nickname}! (1 Active Fighter)`);
+    this.emitHudSnapshot();
+  }
+
+  public summonActivePartyPal(forceSummon = false) {
+    const party = this.state.pals.filter((p) => p.slot === 'party');
+    if (party.length === 0) {
+      this.showBanner('No pets in your party yet!');
+      return;
+    }
+
+    if (!forceSummon && this.activeSquadUids.length > 0) {
+      this.dismountCompanion(true);
+      this.companionKoTimer = 0;
+      this.activeSquadUids = [];
+      this.palAI.syncCompanions([], this.player.position);
+      soundFX.playUiClick();
+      this.showBanner('Active pet returned to your bag.');
+    } else {
+      const maxSquad = getMaxActiveSquad(this.state.playerLevel);
+      const startIdx = this.state.activePartyIndex % party.length;
+      const picked: PalInstance[] = [];
+      for (let i = 0; i < party.length && picked.length < maxSquad; i++) {
+        const candidate = party[(startIdx + i) % party.length];
+        if (candidate.hp > 0) picked.push(candidate);
+      }
+      if (picked.length === 0) {
+        this.dismountCompanion(true);
+        this.activeSquadUids = [];
+        this.palAI.syncCompanions([], this.player.position);
+        soundFX.playCaptureFail();
+        this.showBanner('Your party pets are KO (0 HP)! Feed them Food [H] or heal at Camp to revive!');
+        this.emitHudSnapshot();
+        return;
+      }
+      this.dismountCompanion(true);
+      this.companionKoTimer = 0;
+      this.activeSquadUids = picked.map((p) => p.uid);
+      this.syncActiveSquadToAI();
+      soundFX.playSummon();
+      this.showBanner(`Go, ${picked[0].nickname}!`);
+    }
+    this.emitHudSnapshot();
+  }
+
+  public fastTravelToShrine(shrineId: string, allowFromStation = false) {
+    const box = this.baseBuilder.getPalboxPos();
+    const nearPalbox = Boolean(
+      box && Math.hypot(this.player.position.x - box.x, this.player.position.z - box.z) <= 10.5
+    );
+    const nearAnyDiscoveredShrine = this.world.shrines.some(
+      (s) =>
+        this.state.discoveredShrines.includes(s.id) &&
+        Math.hypot(this.player.position.x - s.x, this.player.position.z - s.z) <= 10.5
+    );
+    if (!allowFromStation && !nearPalbox && !nearAnyDiscoveredShrine) {
+      soundFX.playCaptureFail();
+      this.showBanner('Walk up to a Fast-Travel Statue or Home Terminal [F] to travel!');
+      this.emitHudSnapshot();
+      return;
+    }
+
+    if (shrineId === 'palbox') {
+      if (!box) return;
+      this.dismountCompanion(true);
+      this.player.position.set(box.x + 2.5, box.y + 0.6, box.z + 2.5);
+      this.player.velocity.set(0, 0, 0);
+      this.player.isGliding = false;
+      if (this.activeSquadUids.length > 0) {
+        this.palAI.syncCompanions([], this.player.position);
+        this.syncActiveSquadToAI();
+      }
+      soundFX.playShrineDiscover();
+      this.showBanner('Fast-Traveled to Home Camp');
+      this.persistState();
+      this.emitHudSnapshot();
+      return;
+    }
+    if (!this.state.discoveredShrines.includes(shrineId)) return;
+    const shrine = this.world.shrines.find((s) => s.id === shrineId);
+    if (!shrine) return;
+    this.dismountCompanion(true);
+    this.player.position.set(shrine.x + 2.5, shrine.y + 0.5, shrine.z + 2.5);
+    this.player.velocity.set(0, 0, 0);
+    this.player.isGliding = false;
+    if (this.activeSquadUids.length > 0) {
+      this.palAI.syncCompanions([], this.player.position);
+      this.syncActiveSquadToAI();
+    }
+    soundFX.playShrineDiscover();
+    this.showBanner(`Fast-Traveled to ${shrine.name}`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public craftWeapon(id: WeaponId): boolean {
+    const spec = WEAPONS[id];
+    if (this.state.ownedWeapons.includes(id)) {
+      this.state.equippedWeapon = id;
+      this.player.setEquippedWeapon(id);
+      soundFX.playUiClick();
+      this.showBanner(`Equipped ${spec.name}`);
+      this.emitHudSnapshot();
+      return true;
+    }
+    if (spec.requiresWorkbench && !this.isNearWorkbench()) {
+      this.showBanner('Stand near a Crafting Bench [F] to craft this!');
+      return false;
+    }
+    if (spec.techId && !this.state.unlockedTech.includes(spec.techId)) {
+      this.showBanner(`Unlock ${spec.name} in Tech Tree [Tab] first!`);
+      return false;
+    }
+    if (!this.baseBuilder.canAfford(spec.cost, this.state.inventory)) {
+      this.showBanner('Missing crafting materials!');
+      return false;
+    }
+    this.baseBuilder.spendCost(spec.cost, this.state.inventory);
+    this.state.ownedWeapons.push(id);
+    this.state.equippedWeapon = id;
+    this.player.setEquippedWeapon(id);
+    soundFX.playBuild();
+    this.showBanner(`Crafted & Equipped ${spec.name}!`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public craftSphere(tier: SphereTier, count = 1): boolean {
+    const spec = SPHERES[tier];
+    if (spec.requiresWorkbench && !this.isNearWorkbench()) {
+      this.showBanner('Stand near a Crafting Bench [F] to craft this Ball!');
+      return false;
+    }
+    if (spec.techId && !this.state.unlockedTech.includes(spec.techId)) {
+      this.showBanner(`Unlock ${spec.name} in Tech Tree [Tab] first!`);
+      return false;
+    }
+    const totalCost: Partial<Inventory> = {};
+    for (const [k, v] of Object.entries(spec.cost)) {
+      totalCost[k as keyof Inventory] = (v || 0) * count;
+    }
+    if (!this.baseBuilder.canAfford(totalCost, this.state.inventory)) {
+      this.showBanner('Not enough resources!');
+      return false;
+    }
+    this.baseBuilder.spendCost(totalCost, this.state.inventory);
+    const invKey = getSphereInvKey(tier);
+    this.state.inventory[invKey] += count;
+    this.equippedSphere = tier;
+    soundFX.playBuild();
+    this.showBanner(`Crafted ${count}x ${spec.name}`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public craftGear(id: CraftGearId): boolean {
+    const spec = CRAFT_GEAR[id];
+    if (this.state.ownedGear.includes(id)) {
+      this.showBanner(`Already crafted ${spec.name}!`);
+      return true;
+    }
+    if (spec.requiresWorkbench && !this.isNearWorkbench()) {
+      this.showBanner('Stand near a Crafting Bench [F] to craft gear!');
+      return false;
+    }
+    if (!this.baseBuilder.canAfford(spec.cost, this.state.inventory)) {
+      this.showBanner('Missing crafting materials!');
+      return false;
+    }
+    this.baseBuilder.spendCost(spec.cost, this.state.inventory);
+    this.state.ownedGear.push(id);
+    const oldMax = this.playerMaxHp;
+    this.playerMaxHp = this.computePlayerMaxHp();
+    if (this.playerMaxHp > oldMax) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + (this.playerMaxHp - oldMax));
+    }
+    this.player.setProGlider(this.state.ownedGear.includes('glider_pro'));
+    this.player.setTurboSaddle(this.state.ownedGear.includes('sky_saddle'));
+    soundFX.playBuild();
+    this.grantXp(25);
+    this.showBanner(`Crafted ${spec.name}!`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public craftMaterial(kind: 'gunpowder'): boolean {
+    if (kind === 'gunpowder') {
+      if (!this.isNearWorkbench()) {
+        this.showBanner('Stand near a Crafting Bench [F] to craft Gunpowder!');
+        return false;
+      }
+      const cost: Partial<Inventory> = { coal: 2, sulfur: 1 };
+      if (!this.baseBuilder.canAfford(cost, this.state.inventory)) {
+        this.showBanner('Need 2 Coal and 1 Sulfur to craft Gunpowder!');
+        return false;
+      }
+      this.baseBuilder.spendCost(cost, this.state.inventory);
+      this.state.inventory.gunpowder += 2;
+      soundFX.playBuild();
+      this.pushLoot('+2 Gunpowder');
+      this.showBanner('Crafted +2 Gunpowder!');
+      this.persistState();
+      this.emitHudSnapshot();
+      return true;
+    }
+    return false;
+  }
+
+  public unlockTech(techId: string): boolean {
+    const node = TECH_NODES.find((n) => n.id === techId);
+    if (!node) return false;
+    if (this.state.unlockedTech.includes(techId)) return true;
+    if (this.state.playerLevel < node.reqLevel) {
+      this.showBanner(`Requires Player Level ${node.reqLevel}`);
+      return false;
+    }
+    if (this.state.techPoints < node.costPoints) {
+      this.showBanner('Not enough Tech Points!');
+      return false;
+    }
+    this.state.techPoints -= node.costPoints;
+    this.state.unlockedTech.push(techId);
+    if (techId === 'tech_shield') {
+      this.maxShield = 60;
+      this.shield = 60;
+    }
+    soundFX.playLevelUp();
+    this.showBanner(`Unlocked Blueprint: ${node.name}`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public allocateStat(stat: 'hpBonus' | 'staminaBonus' | 'attackBonus' | 'workBonus') {
+    if (this.state.statPoints <= 0) return;
+    this.state.statPoints -= 1;
+    this.state.playerStats[stat] += 1;
+    this.playerMaxHp = this.computePlayerMaxHp();
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 45);
+    this.maxStamina = 100 + this.state.playerStats.staminaBonus * 20;
+    this.stamina = this.maxStamina;
+    soundFX.playLevelUp();
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public assignPalSlot(uid: string, slot: 'party' | 'base' | 'box') {
+    const pal = this.state.pals.find((p) => p.uid === uid);
+    if (!pal) return;
+    if (slot === 'party') {
+      const currentParty = this.state.pals.filter((p) => p.slot === 'party');
+      if (currentParty.length >= 5) {
+        this.showBanner('Party full (max 5 pets). Move one to Pet Box first.');
+        return;
+      }
+    }
+    if (slot === 'base') {
+      if (pal.hp <= 0) {
+        this.showBanner(`${pal.nickname} is KO! Revive it with Food first before assigning camp work.`);
+        return;
+      }
+      if (!this.baseBuilder.getPalboxPos()) {
+        this.showBanner('Place a Home Terminal first to assign camp helpers!');
+        return;
+      }
+      const currentBase = this.state.pals.filter((p) => p.slot === 'base');
+      if (currentBase.length >= 10) {
+        this.showBanner('Camp helper slots are full (max 10).');
+        return;
+      }
+    }
+    pal.slot = slot;
+    if (slot === 'box' && pal.hp <= 0) {
+      pal.reviveTimerSec = pal.reviveTimerSec ?? 600;
+    } else if (pal.hp > 0) {
+      pal.reviveTimerSec = undefined;
+    }
+    const workers = this.state.pals.filter((p) => p.slot === 'base');
+    this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    if (this.activeSquadUids.length > 0) {
+      this.syncActiveSquadToAI();
+    }
+    soundFX.playUiClick();
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public condensePal(targetUid: string, fodderUid: string): boolean {
+    if (targetUid === fodderUid) return false;
+    const target = this.state.pals.find((p) => p.uid === targetUid);
+    const fodderIdx = this.state.pals.findIndex((p) => p.uid === fodderUid);
+    if (!target || fodderIdx === -1) return false;
+    const fodder = this.state.pals[fodderIdx];
+    if (target.speciesId !== fodder.speciesId || target.stars >= 4) return false;
+
+    this.state.pals.splice(fodderIdx, 1);
+    target.stars += 1;
+    target.maxHp = Math.round(target.maxHp * 1.2);
+    target.hp = target.maxHp;
+    target.attack = Math.round(target.attack * 1.18);
+
+    const workers = this.state.pals.filter((p) => p.slot === 'base');
+    this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    this.activeSquadUids = this.activeSquadUids.filter((id) => id !== fodderUid);
+    if (this.activeSquadUids.length > 0) this.syncActiveSquadToAI();
+    soundFX.playCaptureSuccess();
+    this.showBanner(`Merged into ${target.nickname} (${target.stars}★ Power)!`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  private computeIncubatorComfort(x: number, z: number): { speedMult: number; comfortLabel: string } {
+    const nearWarmth = this.baseBuilder.structures.some(
+      (st) =>
+        (st.pieceId === 'campfire' || st.pieceId === 'furnace') &&
+        Math.hypot(st.x - x, st.z - z) <= 14
+    );
+    const island = this.world.getIslandAt(x, z);
+    if (nearWarmth || island.id === 'cinderpeak' || island.id === 'sunspire_desert') {
+      return { speedMult: 1.5, comfortLabel: 'Very comfortable!' };
+    }
+    return { speedMult: 1.0, comfortLabel: 'Comfortable' };
+  }
+
+  public startIncubation(structureId: string, kind: EggKind): boolean {
+    const st = this.baseBuilder.structures.find(
+      (s) => s.id === structureId && s.pieceId === 'egg_incubator'
+    );
+    if (!st) {
+      this.showBanner('Place an Egg Incubator [B] in your camp first!');
+      return false;
+    }
+    if (this.state.incubatingEggs[structureId]) {
+      this.showBanner('This Egg Incubator already holds an egg!');
+      return false;
+    }
+    const spec = EGG_SPECS[kind];
+    if ((this.state.inventory[spec.invKey] || 0) <= 0) {
+      this.showBanner(`No ${spec.name}s in bag! Collect wild eggs or explore.`);
+      return false;
+    }
+
+    this.state.inventory[spec.invKey] -= 1;
+    const { speedMult, comfortLabel } = this.computeIncubatorComfort(st.x, st.z);
+    this.state.incubatingEggs[structureId] = {
+      structureId,
+      eggKind: kind,
+      remainingSec: INCUBATION_DURATION_SEC,
+      totalSec: INCUBATION_DURATION_SEC,
+      speedMult,
+      comfortLabel,
+    };
+    this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
+    soundFX.playBuild();
+    this.showBanner(`Put ${spec.name} inside! Creature hatches in 5 minutes.`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public removeIncubatingEgg(structureId: string): boolean {
+    const inc = this.state.incubatingEggs[structureId];
+    if (!inc) return false;
+    const spec = EGG_SPECS[inc.eggKind];
+    this.state.inventory[spec.invKey] = (this.state.inventory[spec.invKey] || 0) + 1;
+    delete this.state.incubatingEggs[structureId];
+    this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
+    soundFX.playUiClick();
+    this.showBanner(`Took ${spec.name} back into your bag.`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public hatchIncubatorEgg(structureId: string): boolean {
+    const inc = this.state.incubatingEggs[structureId];
+    if (!inc) return false;
+    if (inc.remainingSec > 0.05) {
+      const mins = Math.floor(inc.remainingSec / 60);
+      const secs = Math.floor(inc.remainingSec % 60);
+      this.showBanner(`Still hatching (${mins}:${String(secs).padStart(2, '0')} left)! Campfire nearby speeds +50%.`);
+      return false;
+    }
+
+    const spec = EGG_SPECS[inc.eggKind];
+    const pool = spec.speciesPool;
+    const speciesId = pool[Math.floor(Math.random() * pool.length)];
+    const palSpec = PAL_SPECIES[speciesId];
+    const [minLv, maxLv] = spec.levelRange;
+    const level = minLv + Math.floor(Math.random() * (maxLv - minLv + 1));
+    const maxHp = Math.round(palSpec.baseHp * (1 + (level - 1) * 0.12));
+    const passives = rollPalPassives(speciesId, 2);
+    const atk = Math.max(
+      1,
+      Math.round(palSpec.baseAtk * (1 + (level - 1) * 0.1) * getPalAttackMultiplier(passives))
+    );
+
+    const partyCount = this.state.pals.filter((p) => p.slot === 'party').length;
+    const baseCount = this.state.pals.filter((p) => p.slot === 'base').length;
+    const slot: PalInstance['slot'] =
+      partyCount < 5 ? 'party' : this.baseBuilder.getPalboxPos() && baseCount < 10 ? 'base' : 'box';
+
+    const hatched: PalInstance = {
+      uid: `pal_egg_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      speciesId,
+      nickname: palSpec.name,
+      level,
+      xp: 0,
+      stars: 1,
+      hp: maxHp,
+      maxHp,
+      attack: atk,
+      defense: Math.round((palSpec.statProfile?.defense ?? 84) * (1 + (level - 1) * 0.08)),
+      ivHp: Math.floor(Math.random() * 101),
+      ivAtk: Math.floor(Math.random() * 101),
+      ivDef: Math.floor(Math.random() * 101),
+      statueLevel: 0,
+      trustLevel: 0,
+      isAlpha: false,
+      slot,
+      sanity: 100,
+      hunger: 95,
+      passives,
+    };
+
+    const st = this.baseBuilder.structures.find((s) => s.id === structureId);
+    if (st) {
+      this.palAI.spawnBurst(new THREE.Vector3(st.x, st.y + 1.15, st.z), spec.color, 16);
+    }
+
+    delete this.state.incubatingEggs[structureId];
+    this.state.pals.push(hatched);
+    this.state.paldeckCaught[speciesId] = (this.state.paldeckCaught[speciesId] || 0) + 1;
+    this.grantXp(55);
+    if (slot === 'base') {
+      const workers = this.state.pals.filter((p) => p.slot === 'base');
+      this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    }
+    this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
+    soundFX.playCaptureSuccess();
+    this.showBanner(`Hatched ${spec.name}! Lv.${level} ${palSpec.name} came out -> ${slot.toUpperCase()}!`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public hatchEgg(kind: EggKind): boolean {
+    const incubators = this.baseBuilder.getStationsByKind('egg_incubator');
+    if (incubators.length === 0) {
+      this.showBanner('Place an Egg Incubator [B] in your camp first to hatch eggs!');
+      return false;
+    }
+    const empty = incubators.find((inc) => !this.state.incubatingEggs[inc.id]);
+    if (!empty) {
+      const ready = incubators.find((inc) => {
+        const st = this.state.incubatingEggs[inc.id];
+        return Boolean(st && st.remainingSec <= 0);
+      });
+      if (ready) {
+        return this.hatchIncubatorEgg(ready.id);
+      }
+      this.showBanner('All Egg Incubators are busy! Wait for timer or build another Incubator.');
+      return false;
+    }
+    return this.startIncubation(empty.id, kind);
+  }
+
+  private getTotalFoodCount(): number {
+    return (
+      (this.state.inventory.lamballMutton || 0) +
+      (this.state.inventory.chikipiPoultry || 0) +
+      (this.state.inventory.cookedFood || 0) +
+      (this.state.inventory.apples || 0) +
+      (this.state.inventory.mushrooms || 0) +
+      (this.state.inventory.berries || 0)
+    );
+  }
+
+  private consumeOneFood(): { label: string; hpBoost: number; satietyBoost: number } | null {
+    if ((this.state.inventory.lamballMutton || 0) > 0) {
+      this.state.inventory.lamballMutton -= 1;
+      return { label: 'Lamball Mutton', hpBoost: 55, satietyBoost: 60 };
+    }
+    if ((this.state.inventory.chikipiPoultry || 0) > 0) {
+      this.state.inventory.chikipiPoultry -= 1;
+      return { label: 'Chikipi Poultry', hpBoost: 30, satietyBoost: 40 };
+    }
+    if ((this.state.inventory.cookedFood || 0) > 0) {
+      this.state.inventory.cookedFood -= 1;
+      return { label: 'Campfire Skewer', hpBoost: 45, satietyBoost: 60 };
+    }
+    if ((this.state.inventory.apples || 0) > 0) {
+      this.state.inventory.apples -= 1;
+      return { label: 'Crisp Apple', hpBoost: 25, satietyBoost: 42 };
+    }
+    if ((this.state.inventory.mushrooms || 0) > 0) {
+      this.state.inventory.mushrooms -= 1;
+      return { label: 'Forest Mushroom', hpBoost: 25, satietyBoost: 40 };
+    }
+    if ((this.state.inventory.berries || 0) > 0) {
+      this.state.inventory.berries -= 1;
+      return { label: 'Fresh Berry', hpBoost: 15, satietyBoost: 35 };
+    }
+    return null;
+  }
+
+  public feedOrHealPal(uid?: string): boolean {
+    const party = this.state.pals.filter((p) => p.slot === 'party');
+    const koParty = party.find((p) => p.hp <= 0);
+    const target = uid
+      ? this.state.pals.find((p) => p.uid === uid)
+      : koParty || party[this.state.activePartyIndex] || party[0];
+    if (!target) return false;
+
+    if (this.getTotalFoodCount() <= 0) {
+      this.showBanner('No Food left! Gather Berries, Apples, or Mushrooms from bushes & trees.');
+      return false;
+    }
+
+    if (target.hp <= 0) {
+      const food = this.consumeOneFood()!;
+      target.hp = target.maxHp;
+      target.hunger = 100;
+      target.sanity = 100;
+      target.reviveTimerSec = undefined;
+      if (this.activeSquadUids.includes(target.uid)) {
+        this.syncActiveSquadToAI();
+      } else if (target.slot === 'base') {
+        const workers = this.state.pals.filter((p) => p.slot === 'base');
+        this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+      }
+      soundFX.playLevelUp();
+      this.showBanner(`Revived ${target.nickname} back to full life using ${food.label}!`);
+      this.persistState();
+      this.emitHudSnapshot();
+      return true;
+    }
+
+    if (target.hp >= target.maxHp && (target.hunger ?? 100) >= 95 && (target.sanity ?? 100) >= 95) {
+      this.showBanner(`${target.nickname} is already full health & rested!`);
+      return false;
+    }
+
+    const food = this.consumeOneFood()!;
+    target.hp = Math.min(target.maxHp, target.hp + Math.round(target.maxHp * 0.55));
+    target.hunger = Math.min(100, (target.hunger ?? 80) + food.satietyBoost);
+    target.sanity = Math.min(100, (target.sanity ?? 85) + 25);
+    this.palAI.syncCompanionStats(target);
+    soundFX.playHarvest();
+    this.showBanner(`Fed ${target.nickname} ${food.label}! (+HP & +${food.satietyBoost} Satiety)`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public eatBerryHeal() {
+    if (this.getTotalFoodCount() <= 0) {
+      this.showBanner('No Food left! Pick Berries, Apples, or Mushrooms around the world.');
+      return;
+    }
+    const party = this.state.pals.filter((p) => p.slot === 'party');
+    const koPet = party.find((p) => p.hp <= 0);
+
+    // If player is healthy & fed, prioritize reviving any KO pet first!
+    if (this.playerHp >= this.playerMaxHp * 0.95 && this.state.playerHunger >= 95) {
+      if (koPet) {
+        this.feedOrHealPal(koPet.uid);
+        return;
+      }
+      const active = party[this.state.activePartyIndex];
+      const needyPet =
+        active && (active.hp < active.maxHp || (active.hunger ?? 100) < 88)
+          ? active
+          : party.find((p) => p.hp < p.maxHp || (p.hunger ?? 100) < 88);
+      if (needyPet) {
+        this.feedOrHealPal(needyPet.uid);
+      } else {
+        this.showBanner('You and your party are already healthy & full!');
+      }
+      return;
+    }
+
+    const food = this.consumeOneFood()!;
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + food.hpBoost);
+    this.state.playerHunger = Math.min(100, this.state.playerHunger + food.satietyBoost);
+    soundFX.playHarvest();
+    this.showBanner(`Ate ${food.label} (+${food.hpBoost} HP, +${food.satietyBoost} Food)`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public eatFoodItem(
+    kind: 'berries' | 'apples' | 'mushrooms' | 'cookedFood' | 'lamballMutton' | 'chikipiPoultry'
+  ): boolean {
+    if ((this.state.inventory[kind] || 0) <= 0) return false;
+    const stats =
+      kind === 'lamballMutton'
+        ? { label: 'Lamball Mutton', hpBoost: 55, satietyBoost: 60 }
+        : kind === 'chikipiPoultry'
+        ? { label: 'Chikipi Poultry', hpBoost: 30, satietyBoost: 40 }
+        : kind === 'cookedFood'
+        ? { label: 'Campfire Skewer', hpBoost: 45, satietyBoost: 60 }
+        : kind === 'apples'
+        ? { label: 'Crisp Apple', hpBoost: 25, satietyBoost: 42 }
+        : kind === 'mushrooms'
+        ? { label: 'Forest Mushroom', hpBoost: 25, satietyBoost: 40 }
+        : { label: 'Fresh Berry', hpBoost: 15, satietyBoost: 35 };
+    this.state.inventory[kind] -= 1;
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + stats.hpBoost);
+    this.state.playerHunger = Math.min(100, this.state.playerHunger + stats.satietyBoost);
+    soundFX.playHarvest();
+    this.showBanner(`Ate ${stats.label} (+${stats.hpBoost} HP, +${stats.satietyBoost} Food)`);
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  private recordExplorationAround(x: number, z: number, cellRadius = 1, force = false) {
+    const cellKey = getExploreCellKey(x, z);
+    if (!force && cellKey === this.lastExploreCellKey) return;
+    if (!force) this.lastExploreCellKey = cellKey;
+    const cx = Math.floor(x / EXPLORE_CELL_SIZE);
+    const cz = Math.floor(z / EXPLORE_CELL_SIZE);
+    const maxDistSq = cellRadius * cellRadius + 1;
+    for (let dz = -cellRadius; dz <= cellRadius; dz++) {
+      for (let dx = -cellRadius; dx <= cellRadius; dx++) {
+        if (dx * dx + dz * dz > maxDistSq) continue;
+        const key = `${cx + dx},${cz + dz}`;
+        if (!this.exploredSet.has(key)) {
+          this.exploredSet.add(key);
+          this.state.exploredCells.push(key);
+        }
+      }
+    }
+  }
+
+  public grantRewardedSpheres() {
+    this.state.inventory.spheresMega += 5;
+    this.state.inventory.spheresStandard += 5;
+    soundFX.playCaptureSuccess();
+    this.showBanner('Bonus Pack: +5 Mega Balls & +5 Basic Balls!');
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  private triggerPlayerDeath() {
+    // Drop half of raw backpack supplies onto a Golden Death Beacon while keeping Pals & Weapons!
+    const bagKeys: (keyof Inventory)[] = [
+      'wood',
+      'stone',
+      'aetherShard',
+      'ingot',
+      'berries',
+      'apples',
+      'mushrooms',
+      'cookedFood',
+      'lamballMutton',
+      'chikipiPoultry',
+      'leather',
+      'wool',
+      'fiber',
+      'coal',
+      'sulfur',
+      'gunpowder',
+      'ancientCivParts',
+      'preciousPelt',
+      'preciousClaw',
+    ];
+    const bag: Partial<Inventory> = {};
+    let totalDropped = 0;
+
+    for (const k of bagKeys) {
+      const amt = Math.floor(this.state.inventory[k] * 0.5);
+      if (amt > 0) {
+        this.state.inventory[k] -= amt;
+        bag[k] = amt;
+        totalDropped += amt;
+      }
+    }
+
+    if (totalDropped > 0) {
+      this.state.deathBeacon = {
+        x: this.player.position.x,
+        y: this.player.position.y,
+        z: this.player.position.z,
+        droppedItemsCount: totalDropped,
+        bag,
+      };
+      this.syncDeathBeaconMesh();
+    }
+
+    this.dismountCompanion(true);
+    this.phase = 'gameover';
+    this.resetTransientInputs();
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public respawnAtTarget(target: 'palbox' | string) {
+    this.dismountCompanion(true);
+    this.playerHp = this.playerMaxHp;
+    this.playerIFrameTimer = 1.2;
+    this.calmGraceTimer = 15;
+    this.shield = this.maxShield;
+    this.stamina = this.maxStamina;
+    this.companionKoTimer = 0;
+    this.state.playerHunger = 100;
+    this.state.pals.forEach((p) => {
+      p.hp = p.maxHp;
+      p.hunger = 100;
+      p.reviveTimerSec = undefined;
+    });
+
+    if (target === 'palbox') {
+      const box = this.baseBuilder.getPalboxPos();
+      if (box) {
+        this.player.position.set(box.x + 2.5, box.y + 0.6, box.z + 2.5);
+      }
+    } else {
+      const shrine = this.world.shrines.find((s) => s.id === target) ?? this.world.shrines[0];
+      if (shrine) {
+        this.player.position.set(shrine.x + 2.5, shrine.y + 0.6, shrine.z + 2.5);
+      }
+    }
+
+    this.player.velocity.set(0, 0, 0);
+    this.player.isGliding = false;
+    this.phase = 'playing';
+    if (this.activeSquadUids.length > 0) this.syncActiveSquadToAI();
+    soundFX.playLevelUp();
+    this.showBanner(
+      this.state.deathBeacon
+        ? 'Back at camp! Follow the gold beacon to pick up your dropped bag.'
+        : 'Full health restored!'
+    );
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public reviveAllAndHeal() {
+    this.respawnAtTarget('palbox');
+  }
+
+  public resetSave() {
+    SaveSystem.clear();
+    this.resetRuntimeWorldState();
+    this.applySavedStateToWorld(createStarterSaveState());
+    this.showBanner('Saved game reset');
+    this.emitHudSnapshot();
+  }
+
+  private grantXp(amount: number) {
+    this.state.playerXp += amount;
+    let nextReq = 100 + (this.state.playerLevel - 1) * 75;
+    while (this.state.playerXp >= nextReq) {
+      this.state.playerXp -= nextReq;
+      this.state.playerLevel += 1;
+      this.state.statPoints += 1;
+      this.state.techPoints += 2;
+      this.playerMaxHp = this.computePlayerMaxHp();
+      this.playerHp = this.playerMaxHp;
+      soundFX.playLevelUp();
+      this.showBanner(`LEVEL UP! Reached Lv.${this.state.playerLevel} (+1 Stat, +2 Tech Points)`);
+      nextReq = 100 + (this.state.playerLevel - 1) * 75;
+    }
+  }
+
+  private grantCompanionXp(xpGain: number) {
+    if (xpGain <= 0 || this.activeSquadUids.length === 0) return;
+    for (const uid of this.activeSquadUids) {
+      const pal = this.state.pals.find((p) => p.uid === uid && p.hp > 0);
+      if (!pal || pal.level >= 80) continue;
+
+      pal.xp = (pal.xp || 0) + xpGain;
+      const spec = PAL_SPECIES[pal.speciesId];
+      let leveled = false;
+      const unlockedNames: string[] = [];
+
+      while (pal.level < 80) {
+        const req = getPalXpRequired(pal.level);
+        if (pal.xp < req) break;
+        pal.xp -= req;
+        const prevMaxHp = pal.maxHp;
+        pal.level += 1;
+        leveled = true;
+
+        const hpStarMult = Math.pow(1.2, Math.max(0, pal.stars - 1));
+        const atkStarMult = Math.pow(1.18, Math.max(0, pal.stars - 1));
+        const newMaxHp = Math.round(spec.baseHp * (1 + (pal.level - 1) * 0.14) * hpStarMult);
+        const newAtk = Math.max(
+          1,
+          Math.round(
+            spec.baseAtk *
+              (1 + (pal.level - 1) * 0.09) *
+              atkStarMult *
+              getPalAttackMultiplier(pal.passives)
+          )
+        );
+        const newDef = Math.round((spec.statProfile?.defense ?? 84) * (1 + (pal.level - 1) * 0.08));
+
+        pal.maxHp = newMaxHp;
+        pal.hp = Math.min(newMaxHp, pal.hp + Math.max(1, newMaxHp - prevMaxHp));
+        pal.attack = newAtk;
+        pal.defense = newDef;
+
+        if (spec.activeSkills) {
+          for (const sk of spec.activeSkills) {
+            if (sk.level === pal.level) {
+              unlockedNames.push(sk.name);
+            }
+          }
+        }
+      }
+
+      if (pal.level >= 80) pal.xp = 0;
+
+      if (leveled) {
+        this.palAI.syncCompanionStats(pal);
+        const compInfo = this.palAI.getCompanionInfo(this.player.position);
+        if (compInfo) {
+          this.palAI.addDamagePopup(compInfo.pos, `LV.${pal.level}!`, '#38bdf8', 1.25);
+        }
+        soundFX.playLevelUp();
+        const skillNote = unlockedNames.length > 0 ? ` · Learned ${unlockedNames.join(', ')}!` : '';
+        this.showBanner(`${pal.nickname} reached Lv.${pal.level}!${skillNote}`);
+      }
+    }
+  }
+
+  private showBanner(msg: string) {
+    this.statusBanner = msg;
+    this.bannerTimer = 3.0;
+  }
+
+  private pushLoot(text: string) {
+    this.recentLoot.unshift({ id: this.lootSeq++, text, ttl: 3.0 });
+    if (this.recentLoot.length > 4) this.recentLoot.pop();
+  }
+
+  private persistState(): { ok: boolean; savedAt: number } {
+    if (this.phase === 'title') return { ok: false, savedAt: 0 };
+    this.mapMetaDirty = true;
+    this.state.playerPos = {
+      x: this.player.position.x,
+      y: this.player.position.y,
+      z: this.player.position.z,
+      yaw: this.player.yaw,
+    };
+    this.state.structures = [...this.baseBuilder.structures];
+    return SaveSystem.save(this.state);
+  }
+
+  private scheduleAsyncSave() {
+    if (this.idleSaveTimer !== null) return;
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      this.idleSaveTimer = win.requestIdleCallback(
+        () => {
+          this.idleSaveTimer = null;
+          if (!this.disposed) this.persistState();
+        },
+        { timeout: 3500 }
+      );
+    } else {
+      this.idleSaveTimer = window.setTimeout(() => {
+        this.idleSaveTimer = null;
+        if (!this.disposed) this.persistState();
+      }, 250);
+    }
+  }
+
+  public saveNow(): number | null {
+    const res = this.persistState();
+    if (res.ok) {
+      soundFX.playUiClick();
+      this.showBanner('Game progress saved safely!');
+      this.emitHudSnapshot();
+      return res.savedAt;
+    }
+    this.showBanner('Storage is full—could not write save.');
+    this.emitHudSnapshot();
+    return null;
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    if (this.modalOpen || this.phase !== 'playing') return;
+    this.keys.add(e.code);
+
+    if (SettingsManager.isActionCode('jumpGlide', e.code)) {
+      e.preventDefault();
+      this.jumpQueued = true;
+    } else if (SettingsManager.isActionCode('toggleKeyGuide', e.code) && !e.repeat) {
+      const nextMode = SettingsManager.cycleHudViewMode();
+      soundFX.playUiClick();
+      const label =
+        nextMode === 'full' ? 'Full HUD' : nextMode === 'compact' ? 'Compact HUD' : 'Minimal HUD';
+      this.showBanner(`HUD View: ${label} [${e.code.replace('Key', '')}]`);
+      this.emitHudSnapshot();
+    } else if (SettingsManager.isActionCode('dodgeRoll', e.code)) {
+      this.dodgeQueued = true;
+    } else if (SettingsManager.isActionCode('toggleBuild', e.code)) {
+      this.toggleBuildMode();
+    } else if (SettingsManager.isActionCode('rotateOrDemolish', e.code)) {
+      if (this.buildMode) {
+        this.rotateBuildPiece();
+      } else {
+        const cand = this.baseBuilder.getDemolishCandidate(this.player.position, this.player.cameraYaw);
+        if (cand) {
+          const res = this.baseBuilder.demolishStructure(cand.id, this.state.inventory);
+          if (res.ok) {
+            soundFX.playUiClick();
+            this.showBanner(`Removed ${res.name} (Got 75% back)`);
+            if (cand.pieceId === 'palbox') {
+              this.palAI.syncBaseWorkers([], null);
+            }
+            if (cand.pieceId === 'egg_incubator' && this.state.incubatingEggs[cand.id]) {
+              const inc = this.state.incubatingEggs[cand.id];
+              const spec = EGG_SPECS[inc.eggKind];
+              this.state.inventory[spec.invKey] = (this.state.inventory[spec.invKey] || 0) + 1;
+              delete this.state.incubatingEggs[cand.id];
+            }
+            this.persistState();
+            this.emitHudSnapshot();
+          }
+        }
+      }
+    } else if (SettingsManager.isActionCode('interact', e.code) && !e.repeat) {
+      this.handleInteract();
+    } else if (SettingsManager.isActionCode('summonRecall', e.code)) {
+      this.summonActivePartyPal(false);
+    } else if (SettingsManager.isActionCode('aimThrowSphere', e.code) && !e.repeat) {
+      const invKey = getSphereInvKey(this.equippedSphere);
+      if ((this.state.inventory[invKey] || 0) <= 0) {
+        this.showBanner(`Out of ${SPHERES[this.equippedSphere].name}s! Craft at Crafting Bench or press [V] to switch.`);
+      } else {
+        this.isHoldingSphereAim = true;
+        this.player.isAimingSphere = false;
+        this.player.isHoldingSphereReady = true;
+      }
+    } else if (SettingsManager.isActionCode('partyPrev', e.code)) {
+      this.cyclePartySlot(this.state.activePartyIndex - 1);
+    } else if (SettingsManager.isActionCode('partyNext', e.code)) {
+      this.cyclePartySlot(this.state.activePartyIndex + 1);
+    } else if (SettingsManager.isActionCode('eatBerry', e.code)) {
+      this.eatBerryHeal();
+    } else if (e.code === 'Digit1') {
+      this.selectWeapon(WEAPON_ORDER[0]);
+    } else if (e.code === 'Digit2') {
+      this.selectWeapon(WEAPON_ORDER[1]);
+    } else if (e.code === 'Digit3') {
+      this.selectWeapon(WEAPON_ORDER[2]);
+    } else if (e.code === 'Digit4') {
+      this.selectWeapon(WEAPON_ORDER[3]);
+    } else if (e.code === 'Digit5') {
+      this.selectWeapon(WEAPON_ORDER[4]);
+    } else if (e.code === 'Digit6') {
+      this.selectWeapon(WEAPON_ORDER[5]);
+    } else if (e.code === 'Digit7') {
+      this.selectWeapon(WEAPON_ORDER[6]);
+    } else if (e.code === 'Digit8') {
+      this.selectWeapon(WEAPON_ORDER[7]);
+    } else if (e.code === 'Digit9') {
+      this.selectWeapon(WEAPON_ORDER[8]);
+    } else if (e.code === 'Digit0') {
+      this.selectWeapon(WEAPON_ORDER[9]);
+    } else if (e.code === 'Minus') {
+      this.selectWeapon(WEAPON_ORDER[10]);
+    } else if (e.code === 'KeyV') {
+      const next = SPHERE_ORDER[(SPHERE_ORDER.indexOf(this.equippedSphere) + 1) % SPHERE_ORDER.length];
+      this.selectSphere(next);
+    }
+  }
+
+  private handleKeyUp(e: KeyboardEvent) {
+    this.keys.delete(e.code);
+    if (SettingsManager.isActionCode('interact', e.code) && this.player.isFluffyShield) {
+      this.player.isFluffyShield = false;
+      this.palAI.setFluffyShieldActive(false, undefined, this.player.position);
+      this.emitHudSnapshot();
+    }
+    if (SettingsManager.isActionCode('aimThrowSphere', e.code) && this.isHoldingSphereAim) {
+      this.isHoldingSphereAim = false;
+      this.player.isAimingSphere = false;
+      this.player.isHoldingSphereReady = false;
+      this.performThrowSphere();
+    }
+  }
+
+  private handleMouseDown(e: MouseEvent) {
+    if (this.modalOpen || this.phase !== 'playing') return;
+
+    if (e.button === 2) {
+      const wep = WEAPONS[this.state.equippedWeapon];
+      if (!this.buildMode) {
+        if (wep.isRanged) {
+          this.player.isAimingWeapon = true;
+        } else {
+          this.player.isGuarding = true;
+        }
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+
+    if (e.button === 0) {
+      if (!this.isPointerLocked && !this.touchControlsEnabled) {
+        try {
+          this.rig.renderer.domElement.requestPointerLock?.();
+        } catch {
+          // Fallback to drag-look
+        }
+      }
+      this.isDraggingLook = true;
+      this.mouseDragDist = 0;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+
+      if (this.buildMode) {
+        this.tryPlaceSelectedBuild();
+        return;
+      }
+
+      if (this.player.isAimingSphere || this.isHoldingSphereAim) {
+        this.isHoldingSphereAim = false;
+        this.player.isAimingSphere = false;
+        this.player.isHoldingSphereReady = false;
+        this.performThrowSphere();
+        return;
+      }
+
+      const wep = WEAPONS[this.state.equippedWeapon];
+      if (wep.isRanged && this.isPointerLocked) {
+        this.executeWeaponAttack(false, false);
+      } else {
+        this.isHoldingLmb = true;
+        this.lmbHoldTimer = 0;
+      }
+    }
+  }
+
+  private handleMouseUp(e: MouseEvent) {
+    if (e.button === 2) {
+      this.player.isAimingWeapon = false;
+      this.player.isGuarding = false;
+    }
+    if (e.button === 0) {
+      this.isDraggingLook = false;
+      if (this.isHoldingLmb) {
+        const wep = WEAPONS[this.state.equippedWeapon];
+        const isHeavy = !wep.isRanged && this.lmbHoldTimer >= 0.45;
+        const isDash =
+          !isHeavy &&
+          !wep.isRanged &&
+          (this.keys.has(SettingsManager.getKey('sprint')) ||
+            this.keys.has('ShiftLeft') ||
+            this.keys.has('ShiftRight'));
+        this.isHoldingLmb = false;
+        this.lmbHoldTimer = 0;
+        this.player.chargeRatio = 0;
+        const wasCameraDrag = !this.isPointerLocked && this.mouseDragDist > 6;
+        if (!wasCameraDrag && !this.modalOpen && this.phase === 'playing' && !this.buildMode) {
+          this.executeWeaponAttack(isHeavy, isDash);
+        }
+      }
+    }
+  }
+
+  private handleMouseMove(e: MouseEvent) {
+    if (this.modalOpen || this.phase !== 'playing') return;
+    if (this.isPointerLocked) {
+      this.player.cameraYaw -= e.movementX * 0.0028;
+      this.player.cameraPitch = THREE.MathUtils.clamp(
+        this.player.cameraPitch + e.movementY * 0.0024,
+        -0.35,
+        1.05
+      );
+    } else if (this.isDraggingLook) {
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.mouseDragDist += Math.hypot(dx, dy);
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.player.cameraYaw -= dx * 0.0045;
+      this.player.cameraPitch = THREE.MathUtils.clamp(
+        this.player.cameraPitch + dy * 0.0038,
+        -0.35,
+        1.05
+      );
+    }
+  }
+
+  private handleWheel(e: WheelEvent) {
+    if (this.phase !== 'playing' || this.modalOpen) return;
+    const owned = this.state.ownedWeapons;
+    if (owned.length > 1) {
+      const idx = owned.indexOf(this.state.equippedWeapon);
+      const step = e.deltaY > 0 ? 1 : -1;
+      const next = owned[(idx + step + owned.length) % owned.length];
+      this.selectWeapon(next);
+    }
+  }
+
+  private tryPlaceSelectedBuild() {
+    const res = this.baseBuilder.tryPlace(
+      this.selectedBuildPiece,
+      this.state.inventory,
+      this.state.unlockedTech
+    );
+    if (res.ok) {
+      soundFX.playBuild();
+      this.grantXp(15);
+      this.showBanner(`Placed ${BUILD_PIECES.find((b) => b.id === this.selectedBuildPiece)?.name}`);
+      if (this.selectedBuildPiece === 'palbox') {
+        const workers = this.state.pals.filter((p) => p.slot === 'base');
+        this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+      }
+      this.persistState();
+    } else if (res.reason) {
+      this.showBanner(res.reason);
+    }
+    this.emitHudSnapshot();
+  }
+
+  private executeWeaponAttack(isHeavySlam: boolean, isDashStrike: boolean) {
+    if (this.attackCooldown > 0) return;
+    const wep = WEAPONS[this.state.equippedWeapon];
+    this.attackCooldown = isHeavySlam ? wep.cooldown * 1.25 : wep.cooldown;
+
+    const baseDmg = wep.damage + this.state.playerStats.attackBonus * 5;
+    let finalDmg = this.state.playerHunger <= 0 ? Math.max(1, Math.round(baseDmg * 0.5)) : baseDmg;
+    let stunPower = wep.stunPower;
+
+    if (wep.isRanged) {
+      this.player.triggerAttackAnim(1, false);
+      _projDir
+        .set(
+          -Math.sin(this.player.cameraYaw) * Math.cos(this.player.cameraPitch),
+          -Math.sin(this.player.cameraPitch) + 0.04,
+          -Math.cos(this.player.cameraYaw) * Math.cos(this.player.cameraPitch)
+        )
+        .normalize();
+      _throwOrigin.set(this.player.position.x, this.player.position.y + 1.48, this.player.position.z);
+      const isBow = wep.id === 'bow' || wep.id === 'fire_bow';
+      const isGun = wep.id === 'musket' || wep.id === 'handgun' || wep.id === 'assault_rifle';
+      this.palAI.spawnProjectile(
+        _throwOrigin,
+        _projDir,
+        isGun ? 72 : isBow ? 44 : 36,
+        finalDmg,
+        wep.element ?? 'Physical',
+        true,
+        stunPower,
+        isBow || isGun
+      );
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // Melee 3-Hit Combo, Heavy Charged Overhead Slam, or Sprint Dash-Strike
+    if (isHeavySlam) {
+      finalDmg = Math.round(finalDmg * 1.85);
+      stunPower = Math.round(wep.stunPower * 2.0);
+      this.player.triggerAttackAnim(1, true);
+      this.comboStep = 1;
+    } else {
+      if (isDashStrike) {
+        finalDmg = Math.round(finalDmg * 1.35);
+        this.player.velocity.x += -Math.sin(this.player.cameraYaw) * 9;
+        this.player.velocity.z += -Math.cos(this.player.cameraYaw) * 9;
+      } else if (this.comboStep === 3) {
+        finalDmg = Math.round(finalDmg * 1.4);
+      }
+      this.player.triggerAttackAnim(this.comboStep, false);
+      this.comboStep = (this.comboStep % 3) + 1;
+      this.comboResetTimer = 1.15;
+    }
+
+    // Align character toward camera reticle so clicking wood/stone/enemies hits what you aim at
+    this.player.yaw = this.player.cameraYaw + Math.PI;
+
+    this.palAI.playerMeleeAttack(
+      this.player.position,
+      this.player.yaw,
+      finalDmg,
+      stunPower,
+      isDashStrike ? wep.range + 1.1 : wep.range,
+      wep.element ?? 'Physical',
+      isHeavySlam,
+      this.world,
+      (kind, amount) => {
+        const totalAmt = amount;
+        this.state.inventory[kind] += totalAmt;
+        if (kind === 'wood' || kind === 'berries' || kind === 'apples') {
+          const fiberAmt = Math.max(1, Math.floor(totalAmt * 0.5));
+          this.state.inventory.fiber += fiberAmt;
+          this.pushLoot(`+${fiberAmt} Fiber`);
+        } else if (kind === 'stone') {
+          if (Math.random() < 0.7) {
+            this.state.inventory.coal += 1;
+            this.pushLoot('+1 Coal');
+          }
+          if (Math.random() < 0.45) {
+            this.state.inventory.sulfur += 1;
+            this.pushLoot('+1 Sulfur');
+          }
+        } else if (kind === 'aetherShard') {
+          this.state.inventory.sulfur += 1;
+          this.pushLoot('+1 Sulfur');
+        }
+        this.grantXp(8);
+        const labelMap: Record<string, string> = {
+          apples: 'Crisp Apple',
+          mushrooms: 'Mushroom',
+          aetherShard: 'Crystal Shard',
+          fiber: 'Fiber',
+          coal: 'Coal',
+          sulfur: 'Sulfur',
+          gunpowder: 'Gunpowder',
+        };
+        const niceLabel = labelMap[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+        this.pushLoot(`+${totalAmt} ${niceLabel}`);
+      },
+      { woodBonus: wep.woodBonus, stoneBonus: wep.stoneBonus }
+    );
+  }
+
+  private performThrowSphere() {
+    const key = getSphereInvKey(this.equippedSphere);
+    if (this.state.inventory[key] <= 0) {
+      this.showBanner(`Out of ${SPHERES[this.equippedSphere].name}s! Craft at Crafting Bench or press [V] to switch.`);
+      return;
+    }
+    this.state.inventory[key] -= 1;
+    this.player.yaw = this.player.cameraYaw + Math.PI;
+    const origin = this.player.getSphereHandWorldPos(_throwOrigin);
+    this.player.triggerSphereThrowAnim();
+    const vel = this.player.getAimThrowVelocity(_throwVel);
+    this.palAI.throwAetherSphere(origin, vel, this.equippedSphere);
+    this.emitHudSnapshot();
+  }
+
+  private handleInteract() {
+    if (this.mountedPalUid) {
+      this.dismountCompanion();
+      this.updateProximityInteractions();
+      this.emitHudSnapshot();
+      return;
+    }
+    if (this.nearbyStation === 'shrine' && this.nearbyShrineId) {
+      if (!this.state.discoveredShrines.includes(this.nearbyShrineId)) {
+        this.activateShrine(this.nearbyShrineId);
+      } else {
+        window.dispatchEvent(new CustomEvent('aether-open-map', { detail: { canFastTravel: true } }));
+      }
+      return;
+    }
+    if (this.nearbyStation === 'stranger_jail' && this.nearbyJailCampId) {
+      const jail = this.world.strangerJails.find((j) => j.campId === this.nearbyJailCampId);
+      if (!jail || jail.opened) return;
+      const guardsLeft = this.palAI.getCampGuardsAlive(jail.campId);
+      if (guardsLeft > 0) {
+        soundFX.playCaptureFail();
+        this.showBanner(`Defeat all ${guardsLeft} Stranger Guards first to unlock this Jail!`);
+        return;
+      }
+      this.world.setJailOpened(jail.campId, true);
+      if (!this.state.openedJails.includes(jail.campId)) {
+        this.state.openedJails.push(jail.campId);
+      }
+      const palSpec = PAL_SPECIES[jail.rewardSpeciesId];
+      const level = jail.rewardLevel;
+      const maxHp = Math.round(palSpec.baseHp * (1 + (level - 1) * 0.14));
+      const atk = Math.round(palSpec.baseAtk * (1 + (level - 1) * 0.1));
+      const partyCount = this.state.pals.filter((p) => p.slot === 'party').length;
+      const baseCount = this.state.pals.filter((p) => p.slot === 'base').length;
+      const slot: PalInstance['slot'] =
+        partyCount < 5 ? 'party' : this.baseBuilder.getPalboxPos() && baseCount < 10 ? 'base' : 'box';
+
+      const rescued: PalInstance = {
+        uid: `pal_jail_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+        speciesId: jail.rewardSpeciesId,
+        nickname: palSpec.name,
+        level,
+        xp: 0,
+        stars: 2,
+        hp: maxHp,
+        maxHp,
+        attack: atk,
+        defense: Math.round((palSpec.statProfile?.defense ?? 84) * (1 + (level - 1) * 0.08)),
+        ivHp: 75 + Math.floor(Math.random() * 26),
+        ivAtk: 75 + Math.floor(Math.random() * 26),
+        ivDef: 75 + Math.floor(Math.random() * 26),
+        statueLevel: 0,
+        trustLevel: 0,
+        isAlpha: false,
+        slot,
+        sanity: 100,
+        hunger: 100,
+        passives: rollPassiveTraits(3, true),
+      };
+      this.state.pals.push(rescued);
+      this.state.paldeckCaught[jail.rewardSpeciesId] = (this.state.paldeckCaught[jail.rewardSpeciesId] || 0) + 1;
+      this.palAI.spawnBurst(new THREE.Vector3(jail.x, jail.y + 1.5, jail.z), '#fbbf24', 20);
+      this.grantXp(250);
+      if (slot === 'base') {
+        const workers = this.state.pals.filter((p) => p.slot === 'base');
+        this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+      }
+      soundFX.playCaptureSuccess();
+      this.showBanner(
+        `Opened Jail & Rescued Multi-Power Champion ${palSpec.name} (Lv.${level}) -> ${slot.toUpperCase()}!`
+      );
+      this.persistState();
+      this.updateProximityInteractions();
+      this.emitHudSnapshot();
+      return;
+    }
+    if (this.nearbyStation === 'doorway' && this.nearbyDoorId) {
+      const openState = this.baseBuilder.toggleDoor(this.nearbyDoorId);
+      soundFX.playUiClick();
+      this.showBanner(openState ? 'Door Opened' : 'Door Closed');
+      this.persistState();
+      this.updateProximityInteractions();
+      this.emitHudSnapshot();
+      return;
+    }
+    if (this.nearbyStation === 'campfire' || this.nearbyStation === 'kitchen_stove') {
+      const koParty = this.state.pals.find((p) => p.slot === 'party' && p.hp <= 0);
+      if ((this.state.inventory.berries || 0) > 0 || (this.state.inventory.apples || 0) > 0 || (this.state.inventory.mushrooms || 0) > 0) {
+        if ((this.state.inventory.apples || 0) > 0) this.state.inventory.apples -= 1;
+        else if ((this.state.inventory.mushrooms || 0) > 0) this.state.inventory.mushrooms -= 1;
+        else this.state.inventory.berries -= 1;
+        this.state.inventory.cookedFood = (this.state.inventory.cookedFood || 0) + 2;
+        soundFX.playHarvest();
+        this.pushLoot('+2 Campfire Skewers');
+        if (koParty) {
+          this.feedOrHealPal(koParty.uid);
+        } else {
+          this.showBanner(
+            this.nearbyStation === 'kitchen_stove'
+              ? 'Cooked +2 Skewers at Kitchen Stove!'
+              : 'Cooked +2 Campfire Skewers at Campfire!'
+          );
+          this.persistState();
+          this.emitHudSnapshot();
+        }
+      } else if (koParty && (this.state.inventory.cookedFood || 0) > 0) {
+        this.feedOrHealPal(koParty.uid);
+      } else {
+        this.showBanner('Gather Berries, Apples, or Mushrooms to cook tasty Skewers!');
+      }
+      return;
+    }
+    if (this.nearbyStation === 'bed') {
+      this.playerHp = this.playerMaxHp;
+      this.stamina = this.maxStamina;
+      this.state.playerHunger = Math.min(100, this.state.playerHunger + 15);
+      for (const p of this.state.pals) {
+        if (p.slot === 'party' && p.hp > 0) {
+          p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.25));
+        }
+      }
+      soundFX.playLevelUp();
+      this.showBanner('Rested in Bed! Full Health & Stamina restored.');
+      this.persistState();
+      this.emitHudSnapshot();
+      return;
+    }
+    if (this.nearbyStation === 'sofa') {
+      this.stamina = this.maxStamina;
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 35);
+      soundFX.playUiClick();
+      this.showBanner('Relaxed on the Sofa! Stamina & HP recovered.');
+      this.emitHudSnapshot();
+      return;
+    }
+    if (this.nearbyStation === 'drawer') {
+      window.dispatchEvent(new CustomEvent('aether-open-station', { detail: 'bag' }));
+      return;
+    }
+    if (this.nearbyStation === 'workbench' || this.nearbyStation === 'chest') {
+      window.dispatchEvent(new CustomEvent('aether-open-station', { detail: 'workbench' }));
+      return;
+    }
+    if (this.nearbyStation === 'palbox' || this.nearbyStation === 'breeding_farm') {
+      window.dispatchEvent(new CustomEvent('aether-open-station', { detail: 'palbox' }));
+      return;
+    }
+    if (this.nearbyStation === 'egg_incubator' && this.nearbyIncubatorId) {
+      const inc = this.state.incubatingEggs[this.nearbyIncubatorId];
+      if (inc && inc.remainingSec <= 0.05) {
+        this.hatchIncubatorEgg(this.nearbyIncubatorId);
+      } else {
+        window.dispatchEvent(
+          new CustomEvent('aether-open-station', {
+            detail: { tab: 'incubator', structureId: this.nearbyIncubatorId },
+          })
+        );
+      }
+      return;
+    }
+    if (this.nearbyStation === 'wild_egg' && this.nearbyEggId) {
+      const eg = this.world.worldEggs.find((x) => x.id === this.nearbyEggId);
+      if (eg && !eg.collected) {
+        this.world.setEggCollected(eg.id, true);
+        if (!this.state.collectedEggs.includes(eg.id)) {
+          this.state.collectedEggs.push(eg.id);
+        }
+        const spec = EGG_SPECS[eg.kind];
+        this.state.inventory[spec.invKey] += 1;
+        this.grantXp(25);
+        soundFX.playHarvest();
+        this.pushLoot(`+1 ${spec.name}`);
+        this.showBanner(`Found ${spec.name}! Hatch it in your Egg Incubator!`);
+        this.persistState();
+        this.updateProximityInteractions();
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+    if (this.nearbyStation === 'world_chest' && this.nearbyChestId) {
+      const ch = this.world.worldChests.find((c) => c.id === this.nearbyChestId);
+      if (ch && !ch.opened) {
+        this.world.setChestOpened(ch.id, true);
+        if (!this.state.openedChests.includes(ch.id)) {
+          this.state.openedChests.push(ch.id);
+        }
+        this.state.inventory.spheresMega += 3;
+        this.state.inventory.ingot += 2;
+        this.state.inventory.aetherShard += 5;
+        this.state.inventory.leather += 4;
+        this.grantXp(40);
+        soundFX.playCaptureSuccess();
+        this.pushLoot('+3 Mega Balls · +2 Ingots · +5 Shards');
+        this.showBanner('Opened Treasure Chest! +3 Mega Balls, +2 Ingots, +5 Shards, +4 Leather');
+        this.persistState();
+        this.updateProximityInteractions();
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+    // Mount rideable summoned companion (Land Saddle or Sky & Turbo Saddle)
+    const comp = this.palAI.getCompanionInfo(this.player.position);
+    if (comp) {
+      const spec = PAL_SPECIES[comp.speciesId];
+      if (spec.mountable && comp.pos.distanceTo(this.player.position) <= 4.2) {
+        const hasLandSaddle = this.state.ownedGear.includes('ground_saddle');
+        const hasSkySaddle = this.state.ownedGear.includes('sky_saddle');
+        if (spec.mountable === 'flying' && !hasSkySaddle && !hasLandSaddle) {
+          this.showBanner(`Craft ${CRAFT_GEAR.sky_saddle.name} [C] first to fly ${spec.name}!`);
+          return;
+        }
+        if (spec.mountable !== 'flying' && !hasLandSaddle && !hasSkySaddle) {
+          this.showBanner(`Craft ${CRAFT_GEAR.ground_saddle.name} [C] first to ride ${spec.name}!`);
+          return;
+        }
+        this.mountedPalUid = comp.uid;
+        this.mountedSpeciesId = comp.speciesId;
+        const mountMode = spec.mountable;
+        this.player.mountedMode = mountMode;
+        this.player.maxMountJumps = spec.kinematics?.jumpCount ?? (spec.id === 'eikthyrdeer' || spec.id === 'fenglope' ? 2 : 1);
+        this.player.mountRunSpeed = spec.kinematics ? THREE.MathUtils.clamp(spec.kinematics.runSpeed / 50, 11, 18) : 13.8;
+        this.player.mountSprintSpeed = spec.kinematics ? THREE.MathUtils.clamp(spec.kinematics.rideSprintSpeed / 50, 14, 24) : 17.5;
+        this.player.mountJumpVel = spec.kinematics?.jumpPower ? THREE.MathUtils.clamp(spec.kinematics.jumpPower / 74, 11.5, 18.5) : 13.8;
+        this.player.isGliding = mountMode === 'flying';
+        this.palAI.isCompanionMounted = true;
+        soundFX.playSummon();
+        const turbo = hasSkySaddle ? ' (Turbo +35%)' : '';
+        const modeHint =
+          mountMode === 'flying'
+            ? 'Flying · [Space] Climb · [Ctrl] Descend · [F] Dismount'
+            : mountMode === 'aquatic'
+            ? 'Ocean & Land · [Shift] Surge · [F] Dismount'
+            : this.player.maxMountJumps >= 2
+            ? 'Double Jump [Space] · Sprint fast · [F] Dismount'
+            : 'Sprint fast · [F] Dismount';
+        this.showBanner(`Riding ${spec.name}${turbo}! ${modeHint}`);
+        this.updateProximityInteractions();
+        this.emitHudSnapshot();
+      }
+    }
+  }
+
+  private activateShrine(shrineId: string) {
+    if (this.state.discoveredShrines.includes(shrineId)) return;
+    this.state.discoveredShrines.push(shrineId);
+    this.world.setShrineDiscovered(shrineId, true);
+    const shrine = this.world.shrines.find((s) => s.id === shrineId);
+    if (shrine) {
+      this.recordExplorationAround(shrine.x, shrine.z, 2, true);
+    }
+    soundFX.playShrineDiscover();
+    this.grantXp(45);
+    this.nearbyStation = 'shrine';
+    this.nearbyShrineId = shrineId;
+    this.interactionPrompt = `${shrine?.name ?? 'Station'} · [F] Open Fast-Travel Map`;
+    this.showBanner(`Fast-Travel Station Unlocked: ${shrine?.name ?? 'Sanctuary'}! Map region revealed.`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  private onWildPalDefeated(pal: ActiveWorldPal) {
+    const xpGain = pal.isAlpha ? 140 : 28 + pal.level * 3;
+    this.grantXp(xpGain);
+    this.grantCompanionXp(pal.isAlpha ? 110 : 24 + pal.level * 3);
+    if (pal.isAlpha) {
+      this.showBanner(`Alpha ${PAL_SPECIES[pal.speciesId].name} Defeated! (+${xpGain} XP)`);
+    }
+    this.persistState();
+  }
+
+  private onWildPalCaptured(pal: ActiveWorldPal) {
+    const spec = PAL_SPECIES[pal.speciesId];
+    const partyCount = this.state.pals.filter((p) => p.slot === 'party').length;
+    const baseCount = this.state.pals.filter((p) => p.slot === 'base').length;
+    const slot: PalInstance['slot'] =
+      partyCount < 5 ? 'party' : this.baseBuilder.getPalboxPos() && baseCount < 10 ? 'base' : 'box';
+    const passives = rollPalPassives(pal.speciesId, 2);
+
+    const newPal: PalInstance = {
+      uid: `pal_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      speciesId: pal.speciesId,
+      nickname: pal.isAlpha ? `Alpha ${spec.name}` : spec.name,
+      level: pal.level,
+      xp: 0,
+      stars: 1,
+      hp: pal.maxHp,
+      maxHp: pal.maxHp,
+      attack: Math.max(1, Math.round(pal.attack * getPalAttackMultiplier(passives))),
+      defense: pal.defense ?? Math.round((spec.statProfile?.defense ?? 84) * (1 + (pal.level - 1) * 0.08)),
+      ivHp: pal.ivHp ?? Math.floor(Math.random() * 101),
+      ivAtk: pal.ivAtk ?? Math.floor(Math.random() * 101),
+      ivDef: pal.ivDef ?? Math.floor(Math.random() * 101),
+      statueLevel: 0,
+      trustLevel: 0,
+      isAlpha: pal.isAlpha,
+      slot,
+      sanity: 100,
+      hunger: 90,
+      passives,
+    };
+
+    this.state.pals.push(newPal);
+    this.state.paldeckCaught[pal.speciesId] = (this.state.paldeckCaught[pal.speciesId] || 0) + 1;
+    if (pal.isAlpha) this.state.paldeckAlphaSeen[pal.speciesId] = true;
+
+    this.grantXp(pal.isAlpha ? 180 : 50 + pal.level * 4);
+    this.grantCompanionXp(pal.isAlpha ? 130 : 35 + pal.level * 3);
+    if (slot === 'base') {
+      const workers = this.state.pals.filter((p) => p.slot === 'base');
+      this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    }
+    this.showBanner(`Captured ${newPal.nickname} (Lv.${newPal.level}) -> Added to ${slot.toUpperCase()}!`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  private loop = () => {
+    if (this.disposed) return;
+
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    this.elapsed += dt;
+
+    if (this.phase === 'title') {
+      const ang = this.elapsed * 0.14;
+      this.rig.camera.position.set(
+        Math.sin(ang) * 58,
+        24 + Math.sin(this.elapsed * 0.25) * 4,
+        Math.cos(ang) * 58
+      );
+      this.rig.camera.lookAt(12, 8, -28);
+      this.rig.updateAtmosphere(this.rig.camera.position, 'emerald', this.elapsed, dt);
+      this.world.update(
+        this.elapsed,
+        dt,
+        this.rig.camera.position,
+        this.rig.skyUniforms.uSunDir.value,
+        this.rig.skyUniforms.uHorizonColor.value,
+        this.rig.sunLight.color
+      );
+    } else if (this.phase === 'playing') {
+      if (this.attackCooldown > 0) this.attackCooldown -= dt;
+      if (this.comboResetTimer > 0) {
+        this.comboResetTimer -= dt;
+        if (this.comboResetTimer <= 0) this.comboStep = 1;
+      }
+      if (this.isHoldingLmb) {
+        this.lmbHoldTimer += dt;
+        this.player.chargeRatio = THREE.MathUtils.clamp((this.lmbHoldTimer - 0.12) / 0.35, 0, 1);
+      }
+
+      if (this.bannerTimer > 0) {
+        this.bannerTimer -= dt;
+        if (this.bannerTimer <= 0) this.statusBanner = null;
+      }
+      for (let i = this.recentLoot.length - 1; i >= 0; i--) {
+        this.recentLoot[i].ttl -= dt;
+        if (this.recentLoot[i].ttl <= 0) this.recentLoot.splice(i, 1);
+      }
+
+      // Movement input honoring rebindable SettingsManager codes + arrow keys
+      let fwd = 0;
+      let strafe = 0;
+      for (const code of this.keys) {
+        if (SettingsManager.isActionCode('moveForward', code) || code === 'ArrowUp') fwd += 1;
+        if (SettingsManager.isActionCode('moveBackward', code) || code === 'ArrowDown') fwd -= 1;
+        if (SettingsManager.isActionCode('moveRight', code) || code === 'ArrowRight') strafe += 1;
+        if (SettingsManager.isActionCode('moveLeft', code) || code === 'ArrowLeft') strafe -= 1;
+      }
+      fwd += this.touchMoveY;
+      strafe += this.touchMoveX;
+
+      let sprint = false;
+      for (const code of this.keys) {
+        if (SettingsManager.isActionCode('sprint', code)) sprint = true;
+      }
+
+      let jumpHeld = false;
+      for (const code of this.keys) {
+        if (SettingsManager.isActionCode('jumpGlide', code)) jumpHeld = true;
+      }
+      const descendPressed = this.keys.has('ControlLeft') || this.keys.has('ControlRight');
+
+      const equippedSphereCount = this.state.inventory[getSphereInvKey(this.equippedSphere)] || 0;
+      this.player.setHeldSphereState(
+        this.equippedSphere,
+        equippedSphereCount > 0,
+        this.isHoldingSphereAim
+      );
+
+      const dynamicEntities = this.palAI.getDynamicEntityColliders(this.player.position);
+      const moveRes = this.player.update(
+        dt,
+        this.elapsed,
+        {
+          forward: THREE.MathUtils.clamp(fwd, -1, 1),
+          strafe: THREE.MathUtils.clamp(strafe, -1, 1),
+          sprint,
+          jumpPressed: this.jumpQueued,
+          jumpHeld,
+          descendPressed,
+          dodgePressed: this.dodgeQueued,
+        },
+        this.stamina,
+        this.world,
+        this.baseBuilder,
+        this.physics,
+        dynamicEntities,
+        this.rig.camera
+      );
+      this.jumpQueued = false;
+      this.dodgeQueued = false;
+      this.recordExplorationAround(this.player.position.x, this.player.position.z);
+
+      if (this.mountedPalUid) {
+        const horizSpd = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+        this.palAI.setCompanionMountState(
+          true,
+          this.player.position,
+          this.player.yaw,
+          this.elapsed,
+          horizSpd,
+          this.mountedPalUid
+        );
+      }
+
+      const staminaRegenMult = this.state.playerHunger <= 0 ? 0.5 : 1.0;
+      this.stamina = THREE.MathUtils.clamp(
+        this.stamina - moveRes.staminaDrain + moveRes.staminaRegen * staminaRegenMult,
+        0,
+        this.maxStamina
+      );
+
+      // Satiety drain, i-frame & grace countdown, and Decoupled HP / Shield recovery
+      this.outOfCombatTimer += dt;
+      if (this.playerIFrameTimer > 0) this.playerIFrameTimer = Math.max(0, this.playerIFrameTimer - dt);
+      if (this.calmGraceTimer > 0) this.calmGraceTimer = Math.max(0, this.calmGraceTimer - dt);
+      const inCombat = this.outOfCombatTimer < 3.0;
+      const isExerting =
+        sprint || this.player.isSwimming || this.player.isGliding || Boolean(this.mountedPalUid);
+      const hungerDrainRate = inCombat ? 0.3 : isExerting ? 0.15 : 0.05;
+      this.state.playerHunger = Math.max(0, this.state.playerHunger - hungerDrainRate * dt);
+
+      const palboxPos = this.baseBuilder.getPalboxPos();
+      const nearBase = Boolean(
+        palboxPos &&
+          Math.hypot(this.player.position.x - palboxPos.x, this.player.position.z - palboxPos.z) <= 35
+      );
+
+      if (this.maxShield > 0 && this.outOfCombatTimer >= 4.0 && this.shield < this.maxShield) {
+        this.shield = Math.min(this.maxShield, this.shield + dt * 12);
+      }
+
+      if (this.state.playerHunger <= 0) {
+        this.playerHp = Math.max(1, this.playerHp - this.playerMaxHp * 0.005 * dt);
+      } else if (this.outOfCombatTimer >= 4.0 && this.state.playerHunger > 50 && this.playerHp < this.playerMaxHp) {
+        const regenPer10Sec = nearBase ? 0.05 : 0.02;
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + this.playerMaxHp * (regenPer10Sec / 10) * dt);
+      }
+
+      // Reclaim Death Beacon if player walks close
+      if (this.state.deathBeacon) {
+        const db = this.state.deathBeacon;
+        if (Math.hypot(this.player.position.x - db.x, this.player.position.z - db.z) < 3.2) {
+          for (const [k, v] of Object.entries(db.bag)) {
+            this.state.inventory[k as keyof Inventory] += v || 0;
+          }
+          this.state.deathBeacon = null;
+          this.syncDeathBeaconMesh();
+          soundFX.playCaptureSuccess();
+          this.showBanner(`Picked up ${db.droppedItemsCount} dropped items from your Bag!`);
+          this.persistState();
+        }
+      }
+
+      // Rare Base Raid Event Loop: >20-min cooldown (1350s), 30s warning, 90s active limit
+      const baseReadyForRaid =
+        Boolean(palboxPos) && (this.state.playerLevel >= 4 || this.baseBuilder.structures.length >= 6);
+      if (palboxPos && baseReadyForRaid && !this.raidActive) {
+        if (this.raidWarningTimer > 0) {
+          this.raidWarningTimer -= dt;
+          if (this.raidWarningTimer <= 0) {
+            this.raidWarningTimer = 0;
+            this.raidTimer = 1350;
+            this.raidDurationTimer = 90;
+            this.palAI.spawnRaidSquad(palboxPos, this.world, this.state.playerLevel);
+            this.raidActive = true;
+            soundFX.playCaptureFail();
+            this.showBanner('Wild attackers have reached your Home Camp!');
+          }
+        } else {
+          this.raidTimer -= dt;
+          if (this.raidTimer <= 0) {
+            this.raidWarningTimer = 30;
+            soundFX.playUiClick();
+            this.showBanner('Warning: Wild pack heading to Home Camp in 30s!');
+          }
+        }
+      }
+
+      if (this.raidActive && palboxPos) {
+        this.raidDurationTimer -= dt;
+        if (this.raidDurationTimer <= 0) {
+          this.palAI.triggerRaidersRetreat(palboxPos);
+        }
+      }
+
+      const raidersLeft = this.palAI.hasActiveRaiders();
+      if (this.raidActive && !raidersLeft) {
+        this.raidActive = false;
+        this.raidDurationTimer = 0;
+        this.grantXp(45);
+        this.showBanner('Camp Safe! Attackers stopped (+45 XP)');
+      } else {
+        this.raidActive = raidersLeft;
+      }
+
+      this.updateProximityInteractions();
+
+      this.baseBuilder.update(this.elapsed);
+      for (const [structureId, inc] of Object.entries(this.state.incubatingEggs)) {
+        const st = this.baseBuilder.structures.find(
+          (s) => s.id === structureId && s.pieceId === 'egg_incubator'
+        );
+        if (!st) {
+          const spec = EGG_SPECS[inc.eggKind];
+          this.state.inventory[spec.invKey] = (this.state.inventory[spec.invKey] || 0) + 1;
+          delete this.state.incubatingEggs[structureId];
+          continue;
+        }
+        const comfort = this.computeIncubatorComfort(st.x, st.z);
+        inc.speedMult = comfort.speedMult;
+        inc.comfortLabel = comfort.comfortLabel;
+        if (inc.remainingSec > 0) {
+          const prevRem = inc.remainingSec;
+          inc.remainingSec = Math.max(0, inc.remainingSec - dt * comfort.speedMult);
+          if (prevRem > 0 && inc.remainingSec <= 0) {
+            soundFX.playLevelUp();
+            this.showBanner(`${EGG_SPECS[inc.eggKind].name} finished hatching! Press [F] at the Incubator!`);
+          }
+        }
+      }
+      this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
+
+      // Breeding Farm pasture egg-laying loop when 2+ Camp Pals live in camp
+      const hasBreedingFarm = this.baseBuilder.getStationsByKind('breeding_farm').length > 0;
+      const aliveBaseWorkers = this.state.pals.filter((p) => p.slot === 'base' && p.hp > 0);
+      if (hasBreedingFarm && aliveBaseWorkers.length >= 2) {
+        this.breedingTimer += dt;
+        if (this.breedingTimer >= 36) {
+          this.breedingTimer = 0;
+          const parentA = aliveBaseWorkers[Math.floor(Math.random() * aliveBaseWorkers.length)];
+          const parentB = aliveBaseWorkers[Math.floor(Math.random() * aliveBaseWorkers.length)];
+          const specA = PAL_SPECIES[parentA.speciesId];
+          const specB = PAL_SPECIES[parentB.speciesId];
+          let eggKind: EggKind;
+          if (
+            specA.element === 'Fire' ||
+            specB.element === 'Fire' ||
+            specA.element === 'Dragon' ||
+            specB.element === 'Dragon'
+          ) {
+            eggKind = 'flame';
+          } else if (
+            specA.mountable === 'flying' ||
+            specB.mountable === 'flying' ||
+            specA.element === 'Electric' ||
+            specB.element === 'Electric' ||
+            specA.element === 'Dark' ||
+            specB.element === 'Dark'
+          ) {
+            eggKind = 'wind';
+          } else if (
+            specA.element === 'Ground' ||
+            specB.element === 'Ground' ||
+            specA.element === 'Ice' ||
+            specB.element === 'Ice'
+          ) {
+            eggKind = 'rocky';
+          } else {
+            const pool: EggKind[] = ['common', 'wind', 'rocky', 'flame'];
+            eggKind = pool[Math.floor(Math.random() * pool.length)];
+          }
+          const spec = EGG_SPECS[eggKind];
+          this.state.inventory[spec.invKey] = (this.state.inventory[spec.invKey] || 0) + 1;
+          soundFX.playHarvest();
+          this.pushLoot(`+1 ${spec.name} (Breeding Farm)`);
+          this.showBanner(
+            `${specA.name} & ${specB.name} laid a ${spec.name} at the Breeding Farm! Hatch it in an Egg Incubator.`
+          );
+          this.scheduleAsyncSave();
+        }
+      }
+
+      this.baseBuilder.updatePreview(
+        this.buildMode,
+        this.selectedBuildPiece,
+        this.player.position,
+        this.player.cameraYaw,
+        this.world,
+        this.state.inventory,
+        this.state.unlockedTech
+      );
+
+      const currentIsland = this.world.getIslandAt(this.player.position.x, this.player.position.z);
+      this.rig.updateAtmosphere(this.player.position, currentIsland.biomeKind, this.elapsed, dt);
+      this.world.update(
+        this.elapsed,
+        dt,
+        this.player.position,
+        this.rig.skyUniforms.uSunDir.value,
+        this.rig.skyUniforms.uHorizonColor.value,
+        this.rig.sunLight.color
+      );
+      this.palAI.playerLevel = this.state.playerLevel;
+
+      if (this.companionKoTimer > 0) {
+        this.companionKoTimer -= dt;
+        if (this.companionKoTimer <= 0) {
+          const aliveIds = this.activeSquadUids.filter((uid) => {
+            const pal = this.state.pals.find((p) => p.uid === uid);
+            return Boolean(pal && pal.hp > 0);
+          });
+          if (aliveIds.length !== this.activeSquadUids.length) {
+            this.activeSquadUids = aliveIds;
+            this.syncActiveSquadToAI();
+            this.emitHudSnapshot();
+          }
+        }
+      }
+
+      // Pet recovery: 600s KO Pet Box revival timer & decoupled HP regen when Satiety > 50
+      const baseBedsCount = this.baseBuilder.getStationsByKind('pal_bed').length;
+      for (const p of this.state.pals) {
+        if (p.slot === 'box' && p.hp <= 0) {
+          p.reviveTimerSec = Math.max(0, (p.reviveTimerSec ?? 600) - dt);
+          if (p.reviveTimerSec <= 0) {
+            p.hp = p.maxHp;
+            p.hunger = 100;
+            p.reviveTimerSec = undefined;
+            soundFX.playLevelUp();
+            this.showBanner(`${p.nickname} recovered in the Pet Box!`);
+          }
+          continue;
+        }
+        if (p.hp > 0 && p.hp < p.maxHp && (p.hunger ?? 100) > 50) {
+          let pctPer10Sec = 0.01;
+          if (p.slot === 'base' && !this.raidActive) {
+            pctPer10Sec = this.rig.isNight && baseBedsCount > 0 ? 0.1 : 0.05;
+          } else if (this.activeSquadUids.includes(p.uid) && this.outOfCombatTimer >= 4.0) {
+            pctPer10Sec = 0.02;
+          }
+          p.hp = Math.min(p.maxHp, p.hp + p.maxHp * (pctPer10Sec / 10) * dt);
+        }
+      }
+
+      const aiOut = this.palAI.update(
+        dt,
+        this.elapsed,
+        this.player.position,
+        this.world,
+        this.baseBuilder,
+        this.physics,
+        this.rig.isNight,
+        this.rig.camera,
+        this.state.inventory,
+        {
+          onPlayerDamaged: (dmg, attackerMeta) => {
+            if (this.player.dodgeTimer > 0 || this.playerIFrameTimer > 0) return;
+            this.outOfCombatTimer = 0;
+            const defense = this.getPlayerDefense();
+            let finalDmg = Math.max(10, Math.round(dmg * (100 / (100 + defense * 2.2))));
+            if (!attackerMeta?.isAlpha && (attackerMeta?.level ?? 1) <= 10) {
+              finalDmg = THREE.MathUtils.clamp(finalDmg, 45, 55);
+            }
+            if (this.player.isGuarding) {
+              finalDmg = Math.max(6, Math.round(finalDmg * 0.3));
+              this.palAI.addDamagePopup(this.player.position, 'BLOCKED!', '#38bdf8', 0.95);
+            }
+            if (this.shield > 0) {
+              const absorbed = Math.min(this.shield, finalDmg);
+              this.shield -= absorbed;
+              finalDmg -= absorbed;
+            }
+            this.playerIFrameTimer = 0.6;
+            this.playerHp = Math.max(0, this.playerHp - finalDmg);
+            if (finalDmg > 0) {
+              this.palAI.addDamagePopup(this.player.position, `-${finalDmg}`, '#fb7185', 1.08);
+            }
+            soundFX.playHit(false);
+            if (this.playerHp <= 0) {
+              this.triggerPlayerDeath();
+            }
+          },
+          onPalDefeated: (pal) => this.onWildPalDefeated(pal),
+          onPalCaptured: (pal) => this.onWildPalCaptured(pal),
+          onWorkerGenerated: (item, amt) => {
+            this.pushLoot(`Camp +${amt} ${item}`);
+          },
+          onCompanionHarvest: (item, amt) => {
+            this.pushLoot(`Partner +${amt} ${item === 'aetherShard' ? 'Crystal Shard' : item}`);
+          },
+          onLootPickedUp: (kind, amt) => {
+            this.pushLoot(`+${amt} ${kind === 'aetherShard' ? 'Crystal Shard' : kind}`);
+          },
+          onCompanionUpdated: (linkedUid, hp, hunger) => {
+            const pal = this.state.pals.find((p) => p.uid === linkedUid);
+            if (pal) {
+              pal.hp = hp;
+              pal.hunger = hunger;
+            }
+          },
+          onCompanionKO: (linkedUid) => {
+            const pal = this.state.pals.find((p) => p.uid === linkedUid);
+            if (pal) {
+              pal.hp = 0;
+              this.dismountCompanion(true);
+              this.companionKoTimer = 2.2;
+              soundFX.playCaptureFail();
+              this.showBanner(`${pal.nickname} fainted! Feed it Food [H] or click Revive to bring it back!`);
+            }
+          },
+        },
+        this.player.yaw,
+        this.calmGraceTimer > 0,
+        palboxPos,
+        dynamicEntities
+      );
+      if (this.player.isFluffyShield && !this.palAI.fluffyShieldActive) {
+        this.player.isFluffyShield = false;
+      }
+
+      this.floatingDamages = aiOut.floatingDamages;
+      this.captureWobbles = aiOut.captureWobbles;
+
+      this.saveTimer += dt;
+      if (this.saveTimer >= 35) {
+        this.saveTimer = 0;
+        this.scheduleAsyncSave();
+      }
+    }
+
+    this.rig.renderer.render(this.rig.scene, this.rig.camera);
+
+    this.hudEmitTimer += dt;
+    const hudInterval = this.captureWobbles.length > 0 ? 0.045 : 0.14;
+    if (this.hudEmitTimer >= hudInterval && this.phase === 'playing') {
+      this.hudEmitTimer = 0;
+      this.emitHudSnapshot();
+    }
+
+    if (this.rig.isSoftwareGl) {
+      this.rig.scheduleSoftwareFrame(this.loop, (id) => {
+        this.frameId = id;
+      });
+    } else {
+      this.frameId = requestAnimationFrame(this.loop);
+    }
+  };
+
+  private updateProximityInteractions() {
+    this.nearbyStation = null;
+    this.nearbyShrineId = null;
+    this.nearbyDoorId = null;
+    this.nearbyChestId = null;
+    this.nearbyEggId = null;
+    this.nearbyIncubatorId = null;
+    this.nearbyJailCampId = null;
+    this.interactionPrompt = null;
+    this.nearbyRidePalName = null;
+
+    if (this.mountedPalUid) {
+      return;
+    }
+
+    for (const jail of this.world.strangerJails) {
+      if (jail.opened) continue;
+      const d = Math.hypot(this.player.position.x - jail.x, this.player.position.z - jail.z);
+      if (d < 5.2) {
+        this.nearbyStation = 'stranger_jail';
+        this.nearbyJailCampId = jail.campId;
+        const guardsLeft = this.palAI.getCampGuardsAlive(jail.campId);
+        const championName = PAL_SPECIES[jail.rewardSpeciesId].name;
+        this.interactionPrompt =
+          guardsLeft > 0
+            ? `${jail.name} · Defeat ${guardsLeft} Stranger Guards first!`
+            : `[F] Open Jail & Rescue Multi-Power ${championName}!`;
+        return;
+      }
+    }
+
+    for (const eg of this.world.worldEggs) {
+      if (eg.collected) continue;
+      const d = Math.hypot(this.player.position.x - eg.x, this.player.position.z - eg.z);
+      if (d < 3.4) {
+        this.nearbyStation = 'wild_egg';
+        this.nearbyEggId = eg.id;
+        this.interactionPrompt = `[F] Pick Up ${EGG_SPECS[eg.kind].name}`;
+        return;
+      }
+    }
+
+    for (const ch of this.world.worldChests) {
+      if (ch.opened) continue;
+      const d = Math.hypot(this.player.position.x - ch.x, this.player.position.z - ch.z);
+      if (d < 3.5) {
+        this.nearbyStation = 'world_chest';
+        this.nearbyChestId = ch.id;
+        this.interactionPrompt = '[F] Open Treasure Chest';
+        return;
+      }
+    }
+
+    for (const s of this.world.shrines) {
+      const d = Math.hypot(this.player.position.x - s.x, this.player.position.z - s.z);
+      if (d < 6.5) {
+        if (!this.state.discoveredShrines.includes(s.id)) {
+          this.activateShrine(s.id);
+        } else {
+          this.nearbyStation = 'shrine';
+          this.nearbyShrineId = s.id;
+          this.interactionPrompt = `${s.name} · [F] Fast-Travel Map`;
+        }
+        return;
+      }
+    }
+
+    for (const st of this.baseBuilder.structures) {
+      const d = Math.hypot(this.player.position.x - st.x, this.player.position.z - st.z);
+      if (d < 4.2) {
+        if (st.pieceId === 'doorway') {
+          this.nearbyStation = 'doorway';
+          this.nearbyDoorId = st.id;
+          this.interactionPrompt = st.doorOpen ? '[F] Close Door' : '[F] Open Door';
+          return;
+        }
+        if (st.pieceId === 'workbench') {
+          this.nearbyStation = 'workbench';
+          this.interactionPrompt = '[F] Open Crafting Bench';
+          return;
+        }
+        if (st.pieceId === 'chest') {
+          this.nearbyStation = 'chest';
+          this.interactionPrompt = '[F] Open Storage & Crafting';
+          return;
+        }
+        if (st.pieceId === 'palbox') {
+          this.nearbyStation = 'palbox';
+          this.interactionPrompt = '[F] Open Home Terminal & Fast-Travel';
+          return;
+        }
+        if (st.pieceId === 'egg_incubator') {
+          this.nearbyStation = 'egg_incubator';
+          this.nearbyIncubatorId = st.id;
+          const inc = this.state.incubatingEggs[st.id];
+          if (inc && inc.remainingSec <= 0.05) {
+            this.interactionPrompt = '[F] Hatch Creature!';
+          } else if (inc) {
+            const mins = Math.floor(inc.remainingSec / 60);
+            const secs = Math.floor(inc.remainingSec % 60);
+            this.interactionPrompt = `[F] Egg Incubator (${mins}:${String(secs).padStart(2, '0')})`;
+          } else {
+            this.interactionPrompt = '[F] Put Egg in Incubator (5:00)';
+          }
+          return;
+        }
+        if (st.pieceId === 'campfire') {
+          this.nearbyStation = 'campfire';
+          this.interactionPrompt = '[F] Cook Food at Campfire (+2 Skewers / Revive Pet)';
+          return;
+        }
+        if (st.pieceId === 'kitchen_stove') {
+          this.nearbyStation = 'kitchen_stove';
+          this.interactionPrompt = '[F] Cook at Kitchen Stove (+2 Skewers)';
+          return;
+        }
+        if (st.pieceId === 'wooden_bed' || st.pieceId === 'luxury_bed') {
+          this.nearbyStation = 'bed';
+          this.interactionPrompt = '[F] Sleep in Bed (Restore Full HP & Stamina)';
+          return;
+        }
+        if (
+          st.pieceId === 'drawer_chest' ||
+          st.pieceId === 'nightstand' ||
+          st.pieceId === 'wardrobe' ||
+          st.pieceId === 'bookshelf'
+        ) {
+          this.nearbyStation = 'drawer';
+          this.interactionPrompt = '[F] Open Drawers & Bag';
+          return;
+        }
+        if (st.pieceId === 'sofa') {
+          this.nearbyStation = 'sofa';
+          this.interactionPrompt = '[F] Sit & Rest on Sofa (Restore Stamina)';
+          return;
+        }
+        if (st.pieceId === 'breeding_farm') {
+          this.nearbyStation = 'breeding_farm';
+          this.interactionPrompt = '[F] Open Breeding Farm & Pet Box';
+          return;
+        }
+      }
+    }
+
+    const comp = this.palAI.getCompanionInfo(this.player.position);
+    if (comp) {
+      const spec = PAL_SPECIES[comp.speciesId];
+      if (spec.mountable && comp.pos.distanceTo(this.player.position) <= 4.2) {
+        this.nearbyRidePalName = spec.name;
+      }
+    }
+  }
+
+  private buildCompassMarkers(): CompassMarker[] {
+    const markers: CompassMarker[] = [];
+    const camForwardYaw = this.player.cameraYaw;
+
+    const addMarker = (id: string, label: string, x: number, z: number, kind: CompassMarker['kind']) => {
+      const dx = x - this.player.position.x;
+      const dz = z - this.player.position.z;
+      const dist = Math.round(Math.hypot(dx, dz));
+      const worldYaw = Math.atan2(-dx, -dz);
+      let rel = ((worldYaw - camForwardYaw) * 180) / Math.PI;
+      while (rel > 180) rel -= 360;
+      while (rel < -180) rel += 360;
+      markers.push({ id, label, bearingDeg: -rel, distance: dist, kind });
+    };
+
+    for (const s of this.world.shrines) {
+      const dist = Math.hypot(s.x - this.player.position.x, s.z - this.player.position.z);
+      const isOpen = this.state.discoveredShrines.includes(s.id);
+      if (dist < 420 || isOpen) {
+        addMarker(s.id, s.name, s.x, s.z, isOpen ? 'shrine_open' : 'shrine_locked');
+      }
+    }
+    for (const jail of this.world.strangerJails) {
+      if (!jail.opened) {
+        addMarker(jail.campId, jail.name, jail.x, jail.z, 'jail');
+      }
+    }
+    const core = this.baseBuilder.getPalboxPos();
+    if (core) {
+      addMarker('palbox_home', 'Home Camp', core.x, core.z, 'base');
+    }
+    if (this.state.deathBeacon) {
+      addMarker(
+        'death_beacon',
+        'Dropped Supplies',
+        this.state.deathBeacon.x,
+        this.state.deathBeacon.z,
+        'death_bag'
+      );
+    }
+    for (const wp of this.palAI.worldPals) {
+      if (wp.isAlpha && !wp.isDead && wp.hp > 0) {
+        const dist = Math.hypot(wp.pos.x - this.player.position.x, wp.pos.z - this.player.position.z);
+        if (dist < 420) {
+          addMarker(wp.uid, `Alpha ${PAL_SPECIES[wp.speciesId].name}`, wp.pos.x, wp.pos.z, 'boss');
+        }
+      }
+    }
+    return markers;
+  }
+
+  private computePlayerTemp(biomeKind: BiomeKind): -1 | 0 | 1 {
+    const nearFire = this.baseBuilder.structures.some(
+      (st) =>
+        (st.pieceId === 'campfire' || st.pieceId === 'furnace') &&
+        Math.hypot(st.x - this.player.position.x, st.z - this.player.position.z) <= 8
+    );
+    const hasWarmArmor =
+      this.state.ownedGear.includes('pelt_armor') || this.state.ownedGear.includes('metal_armor');
+    if (biomeKind === 'frost' || (this.rig.isNight && biomeKind === 'zephyr')) {
+      return nearFire || hasWarmArmor ? 0 : -1;
+    }
+    if (biomeKind === 'cinder' || biomeKind === 'desert') {
+      return 1;
+    }
+    return 0;
+  }
+
+  private emitHudSnapshot() {
+    const island = this.world.getIslandAt(this.player.position.x, this.player.position.z);
+    const palbox = this.baseBuilder.getPalboxPos();
+    const nearBase = Boolean(
+      palbox && Math.hypot(this.player.position.x - palbox.x, this.player.position.z - palbox.z) <= 35
+    );
+    const baseBedsCount = this.baseBuilder.getStationsByKind('pal_bed').length;
+    const demolishCand =
+      !this.buildMode && this.phase === 'playing'
+        ? this.baseBuilder.getDemolishCandidate(this.player.position, this.player.cameraYaw)
+        : null;
+    const demolishTargetName = demolishCand
+      ? BUILD_PIECES.find((b) => b.id === demolishCand.pieceId)?.name ?? null
+      : null;
+
+    const targetPal =
+      this.phase === 'playing'
+        ? this.palAI.getTargetedPal(this.rig.camera, this.player.position, this.equippedSphere)
+        : null;
+    const targetNode =
+      this.phase === 'playing' && !this.buildMode
+        ? this.palAI.getTargetedHarvestNode(this.rig.camera, this.player.position, this.world)
+        : null;
+
+    const incubatorOverlays: IncubatorOverlayUi[] = [];
+    if (this.phase === 'playing') {
+      for (const [structureId, inc] of Object.entries(this.state.incubatingEggs)) {
+        const st = this.baseBuilder.structures.find(
+          (s) => s.id === structureId && s.pieceId === 'egg_incubator'
+        );
+        if (!st) continue;
+        const dist = Math.hypot(st.x - this.player.position.x, st.z - this.player.position.z);
+        if (dist > 16) continue;
+        this._hudProjVec.set(st.x, st.y + 1.95, st.z).project(this.rig.camera);
+        if (this._hudProjVec.z > 1) continue;
+        const sx = this._hudProjVec.x * 0.5 + 0.5;
+        const sy = -this._hudProjVec.y * 0.5 + 0.5;
+        if (sx < 0.05 || sx > 0.95 || sy < 0.08 || sy > 0.88) continue;
+        const spec = EGG_SPECS[inc.eggKind];
+        incubatorOverlays.push({
+          structureId,
+          eggKind: inc.eggKind,
+          eggName: spec.name,
+          eggColor: spec.color,
+          remainingSec: inc.remainingSec,
+          totalSec: inc.totalSec,
+          speedMult: inc.speedMult,
+          comfortLabel: inc.comfortLabel,
+          ready: inc.remainingSec <= 0.05,
+          x: sx,
+          y: sy,
+        });
+      }
+    }
+
+    if (this.modalOpen || this.mapMetaDirty || this.elapsed - this.cachedMapMetaAt >= 0.75) {
+      this.mapMetaDirty = false;
+      this.cachedMapMetaAt = this.elapsed;
+      this.cachedAlphaPositions = this.palAI.worldPals
+        .filter((p) => p.isAlpha)
+        .map((p) => ({
+          id: p.uid,
+          speciesId: p.speciesId,
+          name: `Alpha ${PAL_SPECIES[p.speciesId].name}`,
+          level: p.level,
+          hp: Math.round(p.hp),
+          maxHp: Math.round(p.maxHp),
+          attack: Math.round(p.attack),
+          powerScore: Math.round(p.maxHp * 0.45 + p.attack * 3.8 + p.level * 6 + 95),
+          x: p.pos.x,
+          z: p.pos.z,
+          defeated: p.isDead || p.hp <= 0,
+        }));
+      this.cachedStrangerCamps = STRANGER_CAMPS.map((c) => {
+        const jail = this.world.strangerJails.find((j) => j.campId === c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          x: c.x,
+          z: c.z,
+          opened: jail ? jail.opened : this.state.openedJails.includes(c.id),
+          guardsAlive: this.palAI.getCampGuardsAlive(c.id),
+          rewardSpeciesId: c.rewardSpeciesId,
+        };
+      });
+      this.cachedWorldChests = this.world.worldChests.map((c) => ({
+        id: c.id,
+        x: c.x,
+        z: c.z,
+        opened: c.opened,
+      }));
+      this.cachedWorldEggs = this.world.worldEggs.map((eg) => ({
+        id: eg.id,
+        kind: eg.kind,
+        x: eg.x,
+        z: eg.z,
+        collected: eg.collected,
+      }));
+    }
+
+    let yawDeg = Math.round(((-this.player.cameraYaw * 180) / Math.PI) % 360);
+    if (yawDeg < 0) yawDeg += 360;
+
+    const workerStatuses = this.palAI.getWorkerStatuses();
+    const workerHungers = this.palAI.getWorkerHungers();
+    const companionVitals = this.palAI.getCompanionVitals();
+
+    if (this.exploredCacheLen !== this.state.exploredCells.length) {
+      this.cachedExploredCells = [...this.state.exploredCells];
+      this.exploredCacheLen = this.state.exploredCells.length;
+    }
+
+    this.onHudUpdate({
+      phase: this.phase,
+      playerName: this.state.appearance.name,
+      appearance: { ...this.state.appearance },
+      playerLevel: this.state.playerLevel,
+      playerXp: this.state.playerXp,
+      playerXpNext: 100 + (this.state.playerLevel - 1) * 75,
+      statPoints: this.state.statPoints,
+      techPoints: this.state.techPoints,
+      playerStats: { ...this.state.playerStats },
+      playerHp: Math.round(this.playerHp),
+      playerMaxHp: this.playerMaxHp,
+      armorBonusHp: this.getArmorBonusHp(),
+      playerDefense: this.getPlayerDefense(),
+      iFrameActive: this.playerIFrameTimer > 0,
+      calmGraceSeconds: Math.ceil(Math.max(0, this.calmGraceTimer)),
+      shield: Math.round(this.shield),
+      maxShield: this.maxShield,
+      stamina: Math.round(this.stamina),
+      maxStamina: this.maxStamina,
+      playerHunger: Math.round(this.state.playerHunger),
+      playerTemp: this.computePlayerTemp(island.biomeKind),
+      chargeRatio: this.player.chargeRatio,
+      comboStep: this.comboStep,
+      isGliding: this.player.isGliding,
+      isAimingSphere: this.player.isAimingSphere,
+      isAimingWeapon: this.player.isAimingWeapon,
+      isGuarding: this.player.isGuarding,
+      fluffyShieldActive: this.player.isFluffyShield,
+      isSwimming: this.player.isSwimming,
+      mountedPalUid: this.mountedPalUid,
+      mountedSpeciesId: this.mountedSpeciesId,
+      isRidingFlight: this.player.mountedMode === 'flying',
+      isRidingAquatic: this.player.mountedMode === 'aquatic',
+      nearbyRidePalName: this.nearbyRidePalName,
+      isPointerLocked: this.isPointerLocked,
+      isNight: this.rig.isNight,
+      timeOfDayLabel: this.rig.timeOfDayLabel,
+      buildMode: this.buildMode,
+      selectedBuildPiece: this.selectedBuildPiece,
+      buildValid: this.baseBuilder.previewValid,
+      demolishTargetName,
+      currentIsland: island,
+      playerX: this.player.position.x,
+      playerY: this.player.position.y,
+      playerZ: this.player.position.z,
+      playerYawDeg: yawDeg,
+      hasPalbox: Boolean(palbox),
+      palboxPos: palbox ? { x: palbox.x, z: palbox.z } : null,
+      nearBase,
+      nearWorkbench: this.isNearWorkbench(),
+      baseBedsCount,
+      raidActive: this.raidActive,
+      raidWarningSeconds: Math.ceil(Math.max(0, this.raidWarningTimer)),
+      equippedWeapon: this.state.equippedWeapon,
+      ownedWeapons: [...this.state.ownedWeapons],
+      ownedGear: [...this.state.ownedGear],
+      equippedSphere: this.equippedSphere,
+      activePartyIndex: this.state.activePartyIndex,
+      activeCompanionUid: this.palAI.getCompanionUid(),
+      activeCompanionUids: this.palAI.getCompanionUids(),
+      maxActiveSquad: getMaxActiveSquad(this.state.playerLevel),
+      palCommandMode: this.palAI.commandMode,
+      inventory: { ...this.state.inventory },
+      pals: this.state.pals.map((p) => {
+        const activeComp = companionVitals[p.uid];
+        const sp = PAL_SPECIES[p.speciesId];
+        const defStam = sp?.statProfile?.stamina ?? 100;
+        const defEng = Math.round(100 + p.level * 4 + p.attack * 0.5);
+        return {
+          ...p,
+          hp: Math.round(p.hp),
+          workStatus: workerStatuses[p.uid] ?? p.workStatus,
+          hunger: workerHungers[p.uid] ?? p.hunger ?? 100,
+          stamina: activeComp ? activeComp.stamina : p.stamina ?? defStam,
+          maxStamina: activeComp ? activeComp.maxStamina : p.maxStamina ?? defStam,
+          energy: activeComp ? activeComp.energy : p.energy ?? defEng,
+          maxEnergy: activeComp ? activeComp.maxEnergy : p.maxEnergy ?? defEng,
+        };
+      }),
+      structures: [...this.baseBuilder.structures],
+      discoveredShrines: [...this.state.discoveredShrines],
+      openedJails: [...this.state.openedJails],
+      exploredCells: this.cachedExploredCells,
+      unlockedTech: [...this.state.unlockedTech],
+      paldeckCaught: { ...this.state.paldeckCaught },
+      paldeckAlphaSeen: { ...this.state.paldeckAlphaSeen },
+      interactionPrompt: this.interactionPrompt,
+      nearbyStation: this.nearbyStation,
+      nearbyShrineId: this.nearbyShrineId,
+      statusBanner: this.statusBanner,
+      recentLoot: this.recentLoot.map(({ id, text }) => ({ id, text })),
+      compassMarkers: this.buildCompassMarkers(),
+      floatingDamages: this.floatingDamages,
+      captureWobbles: this.captureWobbles,
+      targetPal,
+      targetNode,
+      incubatorOverlays,
+      incubatingEggs: Object.fromEntries(
+        Object.entries(this.state.incubatingEggs).map(([k, v]) => [k, { ...v }])
+      ) as Record<string, IncubatorState>,
+      bossBanner: this.phase === 'playing' ? this.palAI.getActiveBossBanner(this.player.position) : null,
+      alphaPositions: this.cachedAlphaPositions,
+      strangerCamps: this.cachedStrangerCamps,
+      worldChests: this.cachedWorldChests,
+      worldEggs: this.cachedWorldEggs,
+      deathBeacon: this.state.deathBeacon
+        ? {
+            x: this.state.deathBeacon.x,
+            y: this.state.deathBeacon.y,
+            z: this.state.deathBeacon.z,
+            droppedItemsCount: this.state.deathBeacon.droppedItemsCount,
+          }
+        : null,
+      quality: this.state.quality,
+      touchControlsEnabled: this.touchControlsEnabled,
+      hasSavedGame: SaveSystem.hasSave(),
+    });
+  }
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    if (this.idleSaveTimer !== null) {
+      const win = window as unknown as { cancelIdleCallback?: (id: number) => void };
+      if (typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(this.idleSaveTimer);
+      }
+      clearTimeout(this.idleSaveTimer);
+      this.idleSaveTimer = null;
+    }
+    this.persistState();
+
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('resize', this.onResizeBound);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
+    window.removeEventListener('pagehide', this.onPageHideBound);
+    window.removeEventListener('beforeunload', this.onPageHideBound);
+
+    const canvas = this.rig.renderer.domElement;
+    canvas.removeEventListener('mousedown', this.onMouseDownBound);
+    window.removeEventListener('mouseup', this.onMouseUpBound);
+    window.removeEventListener('mousemove', this.onMouseMoveBound);
+    canvas.removeEventListener('wheel', this.onWheelBound);
+    canvas.removeEventListener('contextmenu', this.onContextMenuBound);
+
+    this.rig.dispose();
+  }
+}

@@ -1,0 +1,560 @@
+You had to know that when building the main focus is on ui.
+Palworld AI Studio Master Plan Series
+Pal #001 Lamball: Complete 3D Model, Data Schema, Partner Skill, Active Skills, Drops & Breeding Logic Blueprint
+This document defines the architecture and specific entry for Pal #001 Lamball. It serves as a dual-purpose specification: a human-readable engineering document and a structured knowledge base for automated ingestion via Google AI Studio.
+
+                    +---------------------------------------+
+
+                    |        RAW SCREENSHOT INGESTION       |
+                    |  (Visual Identity, Stats, Lore, Drops)|
+                    +-------------------+-------------------+
+                                        |
+                                        v
+                    +---------------------------------------+
+                    |     UNIVERSAL 6-LAYER PAL ENGINE      |
+                    +-------------------+-------------------+
+                                        |
+      +------------------+--------------+--------------+------------------+
+      |                  |                             |                  |
+      v                  v                             v                  v
++-----------+  +-------------------+         +------------------+  +--------------+
+| PAL_DEX   |  | 3D ARTICULATION   |         | COMBAT & PARTNER |  | BREEDING &   |
+| DATA      |  | & RIG ANIMATIONS  |         | PHYSICS ENGINE   |  | LOOT SCHEMA  |
++-----------+  +-------------------+         +------------------+  +--------------+
+
+
+1. Universal Pal Ingestion Architecture
+To allow seamless ingestion of any Pal from raw interface screenshots directly into a game engine environment, Google AI Studio uses a standardized 6-Layer Data Architecture. This decouples entity attributes into modular components while maintaining a single source of truth (PAL_DEX).
+
++-----------------------------------------------------------------------------------+
+|                            LAYER 1: IDENTITY & DEX REGISTRY                       |
+|   Dex ID | Entity Name | Primary/Secondary Element | Rarity Tier | Mass Class     |
++-----------------------------------------------------------------------------------+
+                                          |
++-----------------------------------------------------------------------------------+
+|                        LAYER 2: 3D MESH & ANIMATION BLUEPRINT                     |
+|   Hierarchy Tree | PBR Shader Material IDs | Skeletal Bones | Animation Clips     |
++-----------------------------------------------------------------------------------+
+                                          |
++-----------------------------------------------------------------------------------+
+|                     LAYER 3: BASE STATS & KINEMATICS ENGINE                       |
+|   HP/Atk/Def Base | IV Scaling Formulas (0-100) | Locomotion & Acceleration Caps   |
++-----------------------------------------------------------------------------------+
+                                          |
++-----------------------------------------------------------------------------------+
+|                      LAYER 4: WORK SUITABILITIES & PARTNER SKILL                  |
+|   Base Task Priorities | Ranch Drop Logic | Equipable Attachment / Armor Mechanics|
++-----------------------------------------------------------------------------------+
+                                          |
++-----------------------------------------------------------------------------------+
+|                      LAYER 5: COMBAT SKILLS & STATE MACHINES                      |
+|   Unlock Levels | Cast Times | Range Caps | Projectile Archetypes | Self-Stuns    |
++-----------------------------------------------------------------------------------+
+                                          |
++-----------------------------------------------------------------------------------+
+|                    LAYER 6: DROPS & BREEDING COMBINATORICS ENGINE                 |
+|   Normal Loot | Alpha Loot | Breeding Power Rating | Family Combo Matrices       |
++-----------------------------------------------------------------------------------+
+Layer 1: Identity & Dex Registry (PAL_DEX)
+Stores global identity flags, element types, rarity, species description, and physical bounding tier. Standardizes entity lookups across all engine systems.
+Layer 2: 3D Articulated Mesh & Animation Blueprint
+Deconstructs 2D artwork and UI screenshots into a hierarchical 3D PBR (Physically Based Rendering) structural model. Translates visual components into sub-mesh groupings, material parameters, skeletal bone chains, and state-machine animations (e.g., Idle, Walk, Roll, Equip, Incapacitated).
+Layer 3: Base Stats, Movement Physics & Talent (IV) Scaling Engine
+Establishes the entity's baseline combat stats, stamina consumption, hunger decay rates, maximum speed, acceleration curves, and braking deceleration parameters. Incorporates dynamic mathematical formulas to calculate Individual Value (IV) scaling from IV 0 through IV 100 across all levels (1–80).
+Layer 4: Work Suitabilities & Partner Skill Engine
+Maps base AI work behaviors (e.g., Handiwork, Transporting, Farming) and base production frequencies. Defines unique partner mechanics when activated by the player (e.g., equipping the Pal as an off-hand shield mesh with independent durability and damage mitigation equations).
+Layer 5: Level-Gated Active Skills & Combat Physics
+Tracks active skill unlock thresholds, elemental typing, base power, cooldown (CT), target acquisition ranges, projectile/AoE collision parameters, and non-standard status effects (e.g., self-inflicted dizziness, self-KO explosion states).
+Layer 6: Drop Loot Tables & Breeding Combinatorics Engine
+Defines loot matrices (item ID, quantity ranges, drop probabilities) for standard and Alpha variants. Contains the mathematical breeding power constants and parental pair matrices required by the genetic fusion engine.
+
+
+2. Complete Pal #001 Lamball Data Specification
+A. Core Identity & Lore
+                [ Horn L ]                    [ Horn R ]
+                     \                            /
+                      +--------------------------+
+                      |   Wool Cluster Body Mesh |
+                      |    (Sub-d Spherical PBR) |
+                      |   +------------------+   |
+                      |   | Dark Brown Face  |   |
+                      |   |  [Eye]   [Eye]   |   |
+                      |   |     ( Mouth )    |   |
+                      |   +------------------+   |
+                      +--------------------------+
+                       /     |            |     \
+               [Arm L]   [Chest Braid]  [Tail]   [Arm R]
+                             |        |
+                         [Leg L]    [Leg R]
+
+Dex Number: 001
+Name: Lamball
+Element: Neutral
+Rarity: Common
+Size Class: Tier 1 Small (1.0x scaling factor, approximate mass ~18 kg)
+Natural Habitat / Spawn Zone: Starter Meadows (Lv. 1–5), static Alpha/Boss field spawns.
+Lore & Behavioral Trait: "A walk up a hill tends to end with the Pal tumbling back down. This causes it to become dizzy and unable to move, making it easy to capture and kill. As a result, this Pal has tumbled down to the very bottom of the food chain itself."
+Special Environmental AI Logic: When navigating slopes steeper than 20.0°, Lamball has a 15% per-second chance to lose traction, enter the ROLL_DOWNHILL animation state, and apply a 3.0s Dizzy Stun state upon stopping. During this stun, capture success probability receives a 1.25x multiplier.
+
+
+B. Base Stats & Movement Kinematics
+Stat Attribute
+Base Engine Value
+Description / Physics Impact
+Base HP
+84
+Foundation scaling value for Health Points
+Base Attack
+84
+Multiplier for physical and elemental skill damage
+Base Melee Attack
+84
+Foundation for direct physical contact calculations
+Base Defense
+84
+Damage reduction divisor value
+Support Rating
+100
+Base affinity rating for team aura scaling
+Work Speed
+100
+Baseline execution rate for base tasks
+Stamina
+100
+Energy pool for running and active skill usage
+Food Consumption
+1
+1/10 Index (Requires minimal food, low hunger decay rate)
+Slow Walk Speed
+23
+Casual wandering movement velocity (units/sec)
+Walk Speed
+40
+Standard pathfinding locomotion speed
+Run Speed
+400
+Pursuit and escape sprint velocity
+Ride Sprint Speed
+550
+Mounted sprint speed (overridden if unmountable)
+Max Acceleration
+1,000
+Rate of velocity change from zero to top speed
+Ground Braking Deceleration
+500
+Rate of deceleration upon stopping input
+
+
+
+C. High-Level & Talent (IV) Scaling Engine
+IV Scaling Benchmark Table (Lv. 80, Trust 10, Statue of Power 20, 4★ Rank Enhancement)
+The following dataset specifies total calculated values for Lamball at maximum progression across Talent (IV) steps from 0 to 10:
+
+Talent (IV) Level
+Attack
+Defense
+HP
+Stat Growth Factor
+0
+1,505
+1,409
+11,865
+Baseline (+0.0%)
+1
+1,509
+1,413
+11,896
++0.3%
+2
+1,513
+1,417
+11,926
++0.6%
+3
+1,517
+1,421
+11,956
++0.9%
+4
+1,521
+1,425
+11,987
++1.2%
+5
+1,524
+1,428
+12,017
++1.5%
+6
+1,528
+1,432
+12,048
++1.8%
+7
+1,532
+1,436
+12,078
++2.1%
+8
+1,536
+1,440
+12,108
++2.4%
+9
+1,540
+1,444
+12,139
++2.7%
+10
+1,544
+1,448
+12,169
++3.0%
+
+Stat Calculation Engine Formulas
+To calculate any stat at any Level (1–80) and any IV value (0–100), the engine evaluates the following mathematical functions:
+
+$$HP_{Total} = \left( BaseHP \times 5 + Level \times 10 + \left( \frac{BaseHP \times Level \times IV}{100} \right) \right) \times RankBonus \times StatueBonus \times TrustBonus$$
+
+$$Attack_{Total} = \left( BaseAtk \times 1.5 + Level \times 2.5 + \left( \frac{BaseAtk \times Level \times IV}{100} \right) \right) \times RankBonus \times StatueBonus \times TrustBonus$$
+
+$$Defense_{Total} = \left( BaseDef \times 1.5 + Level \times 2.2 + \left( \frac{BaseDef \times Level \times IV}{100} \right) \right) \times RankBonus \times StatueBonus \times TrustBonus$$
+
+Rank Bonus (4★ Multiplier): 1.20 (+20% to all stats)
+Statue of Power (Max 20 Upgrades): 1.20 (+20% bonus)
+Trust Level (Max Level 10): 1.05 (+5% bonus)
+IV Scaling Coefficient: Every 1 IV point yields a linear +0.3% increase over base growth, capping at +30.0% at IV 100.
+
+
+D. Work Suitabilities & Ranch Production
+Base & Max Work Tier Matrix
+Work Suitability
+Base Level (Wild/Lv. 1)
+Max Level (4★ Condensation + Skill Books)
+Work Output Speed Factor
+Handiwork
+ Lv. 1
+ Lv. 3
+Base: 100 -> Max: 140 Work Points/sec
+Transporting
+ Lv. 1
+ Lv. 3
+Base: 1 Item -> Max: 10 Items/trip
+Farming
+ Lv. 1
+ Lv. 3
+Base Yield: 1x -> Max Yield: 16x Wool
+
+Ranch Grazing Mechanics
+Assigned Facility: Base Ranch.
+Cycle Duration: Grazes every 25.0s to 40.0s.
+Output Item: Wool (ID: Item_Wool).
+Yield Scaling: Produces 1x Wool at Condensation Rank 0–3; produces 2x to 4x Wool per cycle at Rank 4.
+
+
+E. Partner Skill: Fluffy Shield
+Skill Name: Fluffy Shield
+Input Trigger: Hold [F] (or designated Partner Skill Key) while Lamball is active in the field.
+Attachment Socket: FX_Socket_Shield_L_Forearm on Player Character Mesh.
+
++-----------------------------------------------------------------------------------+
+|                            FLUFFY SHIELD ATTACHMENT FLOW                          |
++-----------------------------------------------------------------------------------+
+|  Player presses [F]                                                               |
+|   |--> Lamball despawns from world pathfinding AI.                                |
+|   |--> Instantiates 3D Lamball Mesh on Player Left Forearm Socket.                |
+|   |--> Enables Frontal Directional Hitbox (180-degree forward arc).               |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                             DAMAGE MITIGATION EQUATION                            |
++-----------------------------------------------------------------------------------+
+|  Incoming Damage -> Hits Frontal Arc                                              |
+|   |--> Subtractions applied to Lamball HP, NOT Player HP.                         |
+|   |--> Modified Damage = Base Damage * (100 / (100 + Lamball Defense))            |
++-----------------------------------------------------------------------------------+
+                                          |
+              +---------------------------+---------------------------+
+              |                                                       |
+              v                                                       v
+   [ Lamball HP > 0 ]                                      [ Lamball HP <= 0 ]
+   - Player releases [F]:                                  - Shield Shatters.
+     Lamball detaches to ground.                           - Lamball ejected to ground.
+     Resumes normal AI combat.                             - Status: INCAPACITATED (0 HP).
+                                                           - Trigger 10-min Palbox recovery.
+
+
+F. Complete Active Skills Table & 3D Execution Logic
+Level
+Skill Name
+Element
+Power
+CT (Cooldown)
+Target Range
+Physics & Spatial Impact Mechanics
+1
+Roly Poly
+ Neutral
+40
+2s
+0 – 1,000
+Lamball Exclusive Signature Skill. Curls into a high-density spherical collision mesh, launching forward along terrain topology. Deals continuous rolling impact damage. Self-Debuff: Triggers a mandatory 2.5s Dizzy Stun animation upon skill termination.
+7
+Air Cannon
+ Neutral
+40
+2s
+500 – 4,000
+Instantiates a high-velocity pressurized wind projectile (Radius: 0.5m). Instant vector trajectory with low knockback.
+15
+Power Shot
+ Neutral
+80
+4s
+600 – 3,000
+0.8s charge phase. Instantiates a focused energy sphere (Radius: 1.2m) dealing medium single-target damage.
+22
+Implode
+ Neutral
+300
+16s
+0 – 1,000
+High-risk close-range overload. Lamball runs toward target for 1.5s, then triggers a massive kinetic blast (AoE Radius: 8.0m). Self-Debuff: Immediately sets Lamball HP to 0 (Incapacitated State).
+30
+Electric Ball
+ Electric
+100
+8s
+500 – 2,500
+Fires a homing electric projectile (Tracking Angular Velocity: 45°/s). Applies Shock debuff on contact for 3.0s.
+40
+Power Bomb
+ Neutral
+120
+8s
+200 – 5,000
+Charges a dense energy sphere for 1.2s, throwing it in a parabolic arc. Detonates on ground impact (AoE Radius: 5.0m).
+50
+Pal Blast
+ Neutral
+450
+20s
+500 – 1,800
+Charges beam array for 2.0s. Fires a massive continuous laser beam forward (Length: 25m, Width: 3.5m) over 3.0s.
+70
+Holy Burst
+ Neutral
+700
+30s
+0 – 5,000
+Casts radiant light pillars directly under target location after a 1.0s delay (AoE Radius: 10.0m). Highest damage potential.
+
+
+
+G. Drop Items & Breeding Combinatorics Engine
+Drop Loot Tables
++-----------------------------------------------------------------------------------+
+|                            LAMBALL LOOT DROP ARCHITECTURE                         |
++-----------------------------------------------------------------------------------+
+|                                                                                   |
+|  [STANDARD WILD LAMBALL] -------------------> 100% Drop: Lamball Mutton (x1)      |
+|                                         |---> 100% Drop: Wool (x1 - x3)           |
+|                                                                                   |
+|  [ALPHA / BOSS LAMBALL] --------------------> 100% Drop: Lamball Mutton (x1)      |
+|                                         |---> 100% Drop: Wool (x1 - x3)           |
+|                                         |---> 100% Drop: Ancient Civ Parts (x1-x2)|
+|                                         |---> 100% Drop: Precious Pelt (x1 - x2)  |
++-----------------------------------------------------------------------------------+
+Breeding Parameters & Genetic Formulas
+Breeding Power Rating: 3050
+Tie-Breaker Priority Value: 305000
+Offspring Determination Equation:
+
+$$Child_{Power} = \left\lfloor \frac{ParentA_{Power} + ParentB_{Power} + 1}{2} \right\rfloor$$
+
+The Pal whose Breeding Power is closest to $Child_{Power}$ becomes the resulting offspring. When $Child_{Power} = 3050$, a Lamball egg is produced.
+Verified Parent Combinations Producing Lamball (#001)
+Parent A
+Parent B
+Resulting Offspring
+Math Power Check
+ Lamball (3050)
+Lamball (3050)
+ Lamball (#001)
+$(3050+3050)/2 = 3050$
+ Lamball (3050)
+Mau (3040)
+ Lamball (#001)
+$\lfloor(3050+3040+1)/2\rfloor = 3045 \rightarrow 3050$
+ Chikipi (3060)
+Lifmunk (3030)
+ Lamball (#001)
+$\lfloor(3060+3030+1)/2\rfloor = 3045 \rightarrow 3050$
+ Chikipi (3060)
+Sparkit (3040)
+ Lamball (#001)
+$\lfloor(3060+3040+1)/2\rfloor = 3050$
+ Lifmunk (3030)
+Teafant (3070)
+ Lamball (#001)
+$\lfloor(3030+3070+1)/2\rfloor = 3050$
+
+
+
+3. Ready-to-Paste Google AI Studio Prompt for Pal #001 (Lamball)
+Paste the block below into Google AI Studio along with your reference screenshots. This prompt instructs AI Studio to ingest, validate, and construct the complete 3D model specification, stat matrices, and logic blueprints for Pal #001 Lamball.
+
+{
+  "system_instruction": {
+    "role": "Palworld Engine Ingestion Architect",
+    "task": "Ingest reference images and raw data specs for Pal #001 Lamball into the universal 6-layer PAL_DATABASE framework.",
+    "rules": [
+      "Strictly preserve all raw mathematical data, stat points, IV equations, and skill parameters.",
+      "Construct a valid hierarchical 3D PBR mesh definition matching visual features from uploaded screenshots.",
+      "Implement physics logic for unique states: Roly Poly Dizzy Stun, Downhill Roll, Implode Self-KO, and Fluffy Shield Attachment."
+    ]
+  },
+  "pal_entry": {
+    "layer_1_identity": {
+      "dex_id": 1,
+      "formatted_id": "001",
+      "name": "Lamball",
+      "element": ["Neutral"],
+      "rarity": "Common",
+      "size_class": "Tier 1 Small",
+      "scale_multiplier": 1.0,
+      "mass_kg": 18.0,
+      "lore": "A walk up a hill tends to end with the Pal tumbling back down. This causes it to become dizzy and unable to move, making it easy to capture and kill. As a result, this Pal has tumbled down to the very bottom of the food chain itself.",
+      "slope_dizzy_trigger": {
+        "min_angle_degrees": 20.0,
+        "check_frequency_sec": 1.0,
+        "trigger_chance": 0.15,
+        "stun_duration_sec": 3.0,
+        "capture_rate_multiplier": 1.25
+      }
+    },
+    "layer_2_3d_mesh_and_animations": {
+      "mesh_hierarchy": {
+        "root_node": "Armature_Lamball",
+        "sub_meshes": [
+          { "name": "Body_Wool_Sphere", "type": "Subdivision_PBR", "color": "#F8FAFC", "roughness": 0.9, "material": "Mat_FluffyWool" },
+          { "name": "Face_Oval", "type": "Static_Mesh", "color": "#291D18", "roughness": 0.4, "material": "Mat_DarkSkin" },
+          { "name": "Eye_L", "type": "Emissive_Mesh", "color": "#FEF08A", "emissive_intensity": 1.5, "parent": "Face_Oval" },
+          { "name": "Eye_R", "type": "Emissive_Mesh", "color": "#FEF08A", "emissive_intensity": 1.5, "parent": "Face_Oval" },
+          { "name": "Horn_L", "type": "Static_Mesh", "color": "#F97316", "shape": "Conical_Curved", "parent": "Body_Wool_Sphere" },
+          { "name": "Horn_R", "type": "Static_Mesh", "color": "#F97316", "shape": "Conical_Curved", "parent": "Body_Wool_Sphere" },
+          { "name": "Chest_Medallion", "type": "Static_Mesh", "color": "#B45309", "shape": "Diamond_Braid", "parent": "Body_Wool_Sphere" },
+          { "name": "Arm_L", "type": "Rigged_Bone", "parent": "Body_Wool_Sphere" },
+          { "name": "Arm_R", "type": "Rigged_Bone", "parent": "Body_Wool_Sphere" },
+          { "name": "Leg_L", "type": "Rigged_Bone", "parent": "Body_Wool_Sphere" },
+          { "name": "Leg_R", "type": "Rigged_Bone", "parent": "Body_Wool_Sphere" }
+        ]
+      },
+      "animation_states": [
+        "Anim_Idle_Bounce",
+        "Anim_Waddle_Walk",
+        "Anim_Run_Sprint",
+        "Anim_RolyPoly_RollLoop",
+        "Anim_Dizzy_Stun_Spin",
+        "Anim_FluffyShield_Equip",
+        "Anim_Ranch_Grazing",
+        "Anim_Incapacitated_KO"
+      ]
+    },
+    "layer_3_stats_and_kinematics": {
+      "base_stats": {
+        "hp": 84,
+        "attack": 84,
+        "melee_attack": 84,
+        "defense": 84,
+        "support": 100,
+        "work_speed": 100,
+        "stamina": 100,
+        "food_index": 1
+      },
+      "kinematics": {
+        "slow_walk_speed": 23,
+        "walk_speed": 40,
+        "run_speed": 400,
+        "ride_sprint_speed": 550,
+        "max_acceleration": 1000,
+        "ground_braking_deceleration": 500
+      },
+      "iv_scaling_benchmarks_lv80": {
+        "IV_0":  { "atk": 1505, "def": 1409, "hp": 11865 },
+        "IV_1":  { "atk": 1509, "def": 1413, "hp": 11896 },
+        "IV_2":  { "atk": 1513, "def": 1417, "hp": 11926 },
+        "IV_3":  { "atk": 1517, "def": 1421, "hp": 11956 },
+        "IV_4":  { "atk": 1521, "def": 1425, "hp": 11987 },
+        "IV_5":  { "atk": 1524, "def": 1428, "hp": 12017 },
+        "IV_6":  { "atk": 1528, "def": 1432, "hp": 12048 },
+        "IV_7":  { "atk": 1532, "def": 1436, "hp": 12078 },
+        "IV_8":  { "atk": 1536, "def": 1440, "hp": 12108 },
+        "IV_9":  { "atk": 1540, "def": 1444, "hp": 12139 },
+        "IV_10": { "atk": 1544, "def": 1448, "hp": 12169 }
+      },
+      "formulas": {
+        "hp": "((BaseHP * 5) + (Level * 10) + ((BaseHP * Level * IV) / 100)) * RankMultiplier * StatueMultiplier * TrustMultiplier",
+        "attack": "((BaseAtk * 1.5) + (Level * 2.5) + ((BaseAtk * Level * IV) / 100)) * RankMultiplier * StatueMultiplier * TrustMultiplier",
+        "defense": "((BaseDef * 1.5) + (Level * 2.2) + ((BaseDef * Level * IV) / 100)) * RankMultiplier * StatueMultiplier * TrustMultiplier"
+      }
+    },
+    "layer_4_work_and_partner_skill": {
+      "work_suitabilities": {
+        "handiwork": { "base_level": 1, "max_level": 3, "max_work_rate": 140 },
+        "transporting": { "base_level": 1, "max_level": 3, "max_capacity": 10 },
+        "farming": { "base_level": 1, "max_level": 3, "max_yield": 16 }
+      },
+      "ranch_production": {
+        "item_id": "Item_Wool",
+        "base_interval_sec": 30.0,
+        "base_quantity": 1,
+        "rank_4_quantity_max": 4
+      },
+      "partner_skill": {
+        "name": "Fluffy Shield",
+        "activation_key": "KEY_F",
+        "attachment_socket": "FX_Socket_Shield_L_Forearm",
+        "mechanic": "Attaches Lamball mesh to player forearm. Intercepts incoming frontal projectiles/melee damage. Applies Lamball Defense rating to incoming hits. Depletes Lamball HP. If HP hits 0, shield breaks and sets Lamball to Incapacitated state."
+      }
+    },
+    "layer_5_active_skills": [
+      { "level": 1,  "name": "Roly Poly",    "element": "Neutral",  "power": 40,  "ct": 2,  "range_min": 0,   "range_max": 1000, "on_complete": "APPLY_SELF_DIZZY_STUN_2.5S" },
+      { "level": 7,  "name": "Air Cannon",   "element": "Neutral",  "power": 40,  "ct": 2,  "range_min": 500, "range_max": 4000 },
+      { "level": 15, "name": "Power Shot",   "element": "Neutral",  "power": 80,  "ct": 4,  "range_min": 600, "range_max": 3000 },
+      { "level": 22, "name": "Implode",      "element": "Neutral",  "power": 300, "ct": 16, "range_min": 0,   "range_max": 1000, "on_cast": "TRIGGER_AOE_BLAST_AND_SET_HP_ZERO" },
+      { "level": 30, "name": "Electric Ball","element": "Electric", "power": 100, "ct": 8,  "range_min": 500, "range_max": 2500, "status_effect": "SHOCK_3S" },
+      { "level": 40, "name": "Power Bomb",   "element": "Neutral",  "power": 120, "ct": 8,  "range_min": 200, "range_max": 5000 },
+      { "level": 50, "name": "Pal Blast",    "element": "Neutral",  "power": 450, "ct": 20, "range_min": 500, "range_max": 1800 },
+      { "level": 70, "name": "Holy Burst",   "element": "Neutral",  "power": 700, "ct": 30, "range_min": 0,   "range_max": 5000 }
+    ],
+    "layer_6_drops_and_breeding": {
+      "drops": {
+        "standard_drops": [
+          { "item_id": "Item_LamballMutton", "count_min": 1, "count_max": 1, "chance": 1.0 },
+          { "item_id": "Item_Wool", "count_min": 1, "count_max": 3, "chance": 1.0 }
+        ],
+        "alpha_drops": [
+          { "item_id": "Item_LamballMutton", "count_min": 1, "count_max": 1, "chance": 1.0 },
+          { "item_id": "Item_AncientCivParts", "count_min": 1, "count_max": 2, "chance": 1.0 },
+          { "item_id": "Item_PreciousPelt", "count_min": 1, "count_max": 2, "chance": 1.0 },
+          { "item_id": "Item_Wool", "count_min": 1, "count_max": 3, "chance": 1.0 }
+        ]
+      },
+      "breeding": {
+        "breeding_power": 3050,
+        "tie_priority": 305000,
+        "verified_combos": [
+          { "parent_a": "Lamball", "parent_b": "Lamball", "offspring": "Lamball" },
+          { "parent_a": "Lamball", "parent_b": "Mau",     "offspring": "Lamball" },
+          { "parent_a": "Chikipi", "parent_b": "Lifmunk", "offspring": "Lamball" },
+          { "parent_a": "Chikipi", "parent_b": "Sparkit", "offspring": "Lamball" },
+          { "parent_a": "Lifmunk", "parent_b": "Teafant", "offspring": "Lamball" }
+        ]
+      }
+    }
+  }
+}
+Now your work is to add inside my game pals i will provide each each pal protype full how it becomes how it is anda l about it and you will ad it perfectly inside game as it is face expression 3d rotation its levels its feeding fights and all deeply
+I had provided you first pal so work on it deeply on first pal
