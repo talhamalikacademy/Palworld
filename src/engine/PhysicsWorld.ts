@@ -47,6 +47,23 @@ export class PhysicsWorld {
   ): number {
     let bestY = world.getGroundHeight(x, z);
 
+    for (let i = 0; i < world.walkableDecks.length; i++) {
+      const dk = world.walkableDecks[i];
+      const dx = x - dk.x;
+      const dz = z - dk.z;
+      const cosR = Math.cos(dk.rotY);
+      const sinR = Math.sin(dk.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) <= dk.halfW && Math.abs(lz) <= dk.halfD) {
+        const t = dk.halfD > 0 ? THREE.MathUtils.clamp((dk.halfD - lz) / (dk.halfD * 2), 0, 1) : 0.5;
+        const deckY = THREE.MathUtils.lerp(dk.startY, dk.endY, t);
+        if (currentY >= deckY - 1.55 && deckY > bestY) {
+          bestY = deckY;
+        }
+      }
+    }
+
     for (const cv of world.caveRoofVolumes) {
       if (Math.hypot(x - cv.x, z - cv.z) <= cv.radius - 0.6 && currentY <= cv.ceilingY) {
         bestY = Math.max(bestY, cv.y + 0.2);
@@ -56,8 +73,8 @@ export class PhysicsWorld {
     for (const s of baseBuilder.structures) {
       const dx = x - s.x;
       const dz = z - s.z;
-      const cosR = Math.cos(-s.rotY);
-      const sinR = Math.sin(-s.rotY);
+      const cosR = Math.cos(s.rotY);
+      const sinR = Math.sin(s.rotY);
       const lx = dx * cosR - dz * sinR;
       const lz = dx * sinR + dz * cosR;
 
@@ -77,9 +94,10 @@ export class PhysicsWorld {
           }
         }
       } else if (s.pieceId === 'roof') {
-        if (Math.abs(lx) <= 1.5 && Math.abs(lz) <= 1.5) {
-          const roofTop = s.y + 1.35;
-          if (currentY >= roofTop - 0.8 && roofTop > bestY) {
+        if (Math.abs(lx) <= 1.56 && Math.abs(lz) <= 1.56) {
+          const t = Math.max(0, Math.min(1, (1.5 - lz) / 3.0));
+          const roofTop = s.y + 0.22 + t * 1.33;
+          if (currentY >= roofTop - 0.9 && roofTop > bestY) {
             bestY = roofTop;
           }
         }
@@ -171,8 +189,8 @@ export class PhysicsWorld {
 
       const dx = x - b.x;
       const dz = z - b.z;
-      const cosR = Math.cos(-b.rotY);
-      const sinR = Math.sin(-b.rotY);
+      const cosR = Math.cos(b.rotY);
+      const sinR = Math.sin(b.rotY);
       const lx = dx * cosR - dz * sinR;
       const lz = dx * sinR + dz * cosR;
 
@@ -203,8 +221,8 @@ export class PhysicsWorld {
 
         const cosBack = Math.cos(b.rotY);
         const sinBack = Math.sin(b.rotY);
-        x += pushLX * cosBack - pushLZ * sinBack;
-        z += pushLX * sinBack + pushLZ * cosBack;
+        x += pushLX * cosBack + pushLZ * sinBack;
+        z += -pushLX * sinBack + pushLZ * cosBack;
       }
     }
 
@@ -265,8 +283,8 @@ export class PhysicsWorld {
         if (sy < b.y - pad || sy > b.y + b.height + pad) continue;
         const dx = sx - b.x;
         const dz = sz - b.z;
-        const cosR = Math.cos(-b.rotY);
-        const sinR = Math.sin(-b.rotY);
+        const cosR = Math.cos(b.rotY);
+        const sinR = Math.sin(b.rotY);
         const lx = dx * cosR - dz * sinR;
         const lz = dx * sinR + dz * cosR;
         if (Math.abs(lx) <= b.halfW + pad && Math.abs(lz) <= b.halfD + pad) {

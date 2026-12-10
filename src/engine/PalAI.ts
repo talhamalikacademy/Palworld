@@ -23,6 +23,7 @@ import {
   getPalSizeTier,
 } from '../types/aether';
 import { Archipelago, HarvestNode } from './Archipelago';
+import { FROST_LAKE_X, FROST_LAKE_Z } from './worldTerrain';
 import { BaseBuilder } from './BaseBuilder';
 import { DynamicEntityCollider, PhysicsWorld } from './PhysicsWorld';
 import { PalVisualRig, animatePalRig, createPalVisualRig, createStrangerVisualRig } from './PalFactory';
@@ -39,6 +40,8 @@ export interface ActiveWorldPal {
   isAlpha: boolean;
   isRaider?: boolean;
   isStranger?: boolean;
+  isIntroPal?: boolean;
+  introLocked?: boolean;
   campId?: string;
   role: 'wild' | 'companion' | 'worker';
   aiState: 'wander' | 'aggro' | 'flee' | 'follow' | 'work' | 'retreat';
@@ -470,26 +473,32 @@ export class PalAIManager {
   }
 
   private spawnInitialArchipelagoPals(world: Archipelago) {
+    const SMALL_STARTER_POOL: PalSpeciesId[] = ['lamball', 'chikipi', 'cattiva', 'cremis', 'vixy'];
+
     const islandZones: {
       islandId: string;
       slots: { species: PalSpeciesId; pool: PalSpeciesId[]; xOff: number; zOff: number; lvl?: number }[];
-      alpha: { species: PalSpeciesId; level: number; xOff: number; zOff: number };
+      alpha?: { species: PalSpeciesId; level: number; xOff: number; zOff: number };
     }[] = [
       {
         islandId: 'emerald_ruins',
         slots: [
-          { species: 'lamball', pool: ['lamball', 'chikipi'], xOff: 26, zOff: 38, lvl: 2 },
-          { species: 'chikipi', pool: ['chikipi', 'cattiva'], xOff: -34, zOff: 42, lvl: 2 },
-          { species: 'cattiva', pool: ['cattiva', 'lamball'], xOff: 58, zOff: -48, lvl: 3 },
+          { species: 'lamball', pool: ['lamball', 'cremis'], xOff: 28, zOff: 32, lvl: 1 },
+          { species: 'chikipi', pool: ['chikipi', 'vixy'], xOff: -28, zOff: 36, lvl: 2 },
+          { species: 'cattiva', pool: ['cattiva', 'lamball'], xOff: 44, zOff: -44, lvl: 2 },
+          { species: 'cremis', pool: ['cremis', 'vixy', 'chikipi'], xOff: -46, zOff: -24, lvl: 3 },
+          { species: 'fuack', pool: ['fuack', 'teafant'], xOff: -30, zOff: 58, lvl: 3 },
+          { species: 'lamball', pool: ['lamball', 'vixy'], xOff: -42, zOff: -102, lvl: 4 },
+          { species: 'vixy', pool: ['vixy', 'cremis'], xOff: 48, zOff: -116, lvl: 5 },
+          { species: 'mammorest', pool: ['mammorest'], xOff: -14, zOff: -126, lvl: 18 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 12, xOff: -98, zOff: -94 },
       },
       {
         islandId: 'zephyr_coast',
         slots: [
           { species: 'fuack', pool: ['fuack', 'pengullet', 'celaray'], xOff: 56, zOff: -58 },
           { species: 'fenglope', pool: ['fenglope', 'eikthyrdeer', 'celaray'], xOff: -64, zOff: -62 },
-          { species: 'penking', pool: ['penking', 'pengullet', 'croajiro'], xOff: 48, zOff: 52 },
+          { species: 'pengullet', pool: ['pengullet', 'croajiro', 'teafant'], xOff: 48, zOff: 52 },
         ],
         alpha: { species: 'fenglope', level: 16, xOff: 72, zOff: -14 },
       },
@@ -498,7 +507,7 @@ export class PalAIManager {
         slots: [
           { species: 'tanzee', pool: ['tanzee', 'lifmunk', 'gorirat'], xOff: -62, zOff: 52 },
           { species: 'gumoss', pool: ['gumoss', 'herbil', 'clovee'], xOff: 64, zOff: 48 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], xOff: -58, zOff: -48 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'tanzee'], xOff: -58, zOff: -48 },
         ],
         alpha: { species: 'gorirat', level: 24, xOff: 12, zOff: 78 },
       },
@@ -508,77 +517,78 @@ export class PalAIManager {
           { species: 'lamball', pool: ['lamball', 'cremis', 'melpaca'], xOff: 58, zOff: -48 },
           { species: 'foxparks', pool: ['foxparks', 'cattiva', 'vixy'], xOff: -64, zOff: 46 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 14, xOff: -62, zOff: -60 },
+        alpha: { species: 'eikthyrdeer', level: 15, xOff: -62, zOff: -60 },
       },
       {
         islandId: 'marsh_island',
         slots: [
           { species: 'croajiro', pool: ['croajiro', 'blue_slime', 'teafant'], xOff: -54, zOff: 46 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca', 'gumoss'], xOff: 60, zOff: -52 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gumoss', 'herbil'], xOff: 60, zOff: -52 },
         ],
         alpha: { species: 'eikthyrdeer', level: 17, xOff: -58, zOff: -56 },
       },
       {
         islandId: 'sea_breeze',
         slots: [
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: 52, zOff: 48 },
-          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: -58, zOff: 52 },
+          { species: 'fuack', pool: ['fuack', 'celaray', 'pengullet'], xOff: 52, zOff: 48 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'celaray_lux'], xOff: -58, zOff: 52 },
         ],
         alpha: { species: 'eikthyrdeer', level: 19, xOff: -54, zOff: -58 },
       },
       {
         islandId: 'eastern_reach',
         slots: [
-          { species: 'gorirat', pool: ['gorirat', 'kingpaca', 'eikthyrdeer'], xOff: -56, zOff: -48 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], xOff: 60, zOff: 48 },
+          { species: 'gorirat', pool: ['gorirat', 'tanzee', 'eikthyrdeer'], xOff: -56, zOff: -48 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'lifmunk'], xOff: 60, zOff: 48 },
         ],
         alpha: { species: 'gorirat', level: 28, xOff: -56, zOff: 58 },
       },
       {
         islandId: 'sunspire_desert',
         slots: [
-          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: 64, zOff: -60 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: -68, zOff: 54 },
+          { species: 'rushoar', pool: ['rushoar', 'pupperai', 'mau'], xOff: 64, zOff: -60 },
+          { species: 'fenglope', pool: ['fenglope', 'anubis'], xOff: -68, zOff: 54 },
         ],
         alpha: { species: 'eikthyrdeer', level: 30, xOff: -52, zOff: -64 },
       },
       {
         islandId: 'sky_spires',
         slots: [
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], xOff: 62, zOff: -52 },
-          { species: 'gorirat', pool: ['gorirat', 'kingpaca', 'eikthyrdeer'], xOff: 54, zOff: 52 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'fenglope'], xOff: 62, zOff: -52 },
+          { species: 'gorirat', pool: ['gorirat', 'fenglope', 'eikthyrdeer'], xOff: 54, zOff: 52 },
         ],
         alpha: { species: 'kingpaca', level: 32, xOff: -54, zOff: 56 },
       },
       {
         islandId: 'twilight_marsh',
         slots: [
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: 66, zOff: -54 },
-          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: -68, zOff: 58 },
+          { species: 'nox', pool: ['nox', 'daedream', 'depresso'], xOff: 66, zOff: -54 },
+          { species: 'croajiro_noct', pool: ['croajiro_noct', 'hoocrates', 'demon_eye'], xOff: -68, zOff: 58 },
         ],
         alpha: { species: 'eikthyrdeer', level: 42, xOff: 52, zOff: 64 },
       },
       {
         islandId: 'cinderpeak',
         slots: [
-          { species: 'kingpaca', pool: ['kingpaca', 'gorirat', 'eikthyrdeer'], xOff: -66, zOff: 58 },
-          { species: 'gorirat', pool: ['gorirat', 'eikthyrdeer', 'kingpaca'], xOff: 68, zOff: -56 },
+          { species: 'rooby', pool: ['rooby', 'flambelle', 'foxparks'], xOff: -66, zOff: 58 },
+          { species: 'fuack_ignis', pool: ['fuack_ignis', 'tanzee_ignis', 'red_slime'], xOff: 68, zOff: -56 },
         ],
         alpha: { species: 'gorirat', level: 44, xOff: 52, zOff: 64 },
       },
       {
         islandId: 'frostcrown',
         slots: [
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'kingpaca'], xOff: -72, zOff: 58 },
-          { species: 'kingpaca', pool: ['kingpaca', 'eikthyrdeer'], xOff: -58, zOff: -70 },
+          { species: 'jolthog_cryst', pool: ['jolthog_cryst', 'mau_cryst', 'pengullet'], xOff: -72, zOff: 58 },
+          { species: 'sibelyx', pool: ['sibelyx', 'lapure', 'sibelyx_primo'], xOff: -58, zOff: -70 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 50, xOff: 60, zOff: -54 },
+        alpha: { species: 'eikthyrdeer', level: 48, xOff: 60, zOff: -54 },
       },
     ];
 
     const spawnedCoords: { x: number; z: number }[] = [];
     const isFarFromExisting = (px: number, pz: number, minGap = 32): boolean => {
-      if (Math.hypot(px + 4, pz - 22) < 28) return false;
+      if (Math.hypot(px, pz - 54) < 18) return false;
+      if (Math.hypot(px - 14, pz - 12) < 18) return false;
       for (let k = 0; k < spawnedCoords.length; k++) {
         if (Math.hypot(px - spawnedCoords[k].x, pz - spawnedCoords[k].z) < minGap) {
           return false;
@@ -609,29 +619,31 @@ export class PalAIManager {
         spawnedCoords.push({ x: pos.x, z: pos.z });
       });
 
-      const ax = isl.centerX + zone.alpha.xOff;
-      const az = isl.centerZ + zone.alpha.zOff;
-      const by = Math.max(2, world.getGroundHeight(ax, az));
-      this.spawnWildPal(zone.alpha.species, zone.alpha.level, ax, by, az, true);
-      spawnedCoords.push({ x: ax, z: az });
+      if (zone.alpha) {
+        const ax = isl.centerX + zone.alpha.xOff;
+        const az = isl.centerZ + zone.alpha.zOff;
+        const by = Math.max(2, world.getGroundHeight(ax, az));
+        this.spawnWildPal(zone.alpha.species, zone.alpha.level, ax, by, az, true);
+        spawnedCoords.push({ x: ax, z: az });
+      }
     });
 
-    // Populate all outer islands with rich biome-authentic Pals (Fire on Cinder, Ice on Frost, etc.)
+    // Populate all outer islands with rich biome-authentic Pals (only small critters near starter clearing)
     const biomePools: Record<string, PalSpeciesId[]> = {
-      emerald: ['lamball', 'cattiva', 'chikipi', 'vixy', 'cremis', 'eikthyrdeer', 'kingpaca', 'green_slime'],
-      zephyr: ['fuack', 'celaray', 'celaray_lux', 'lapure', 'pengullet', 'croajiro', 'teafant', 'fenglope', 'blue_slime', 'grizzbolt'],
-      jade: ['lifmunk', 'tanzee', 'gumoss', 'herbil', 'clovee', 'gorirat', 'mammorest', 'green_slime', 'eikthyrdeer'],
-      desert: ['anubis', 'pupperai', 'rushoar', 'mau', 'fenglope', 'sibelyx_primo', 'kingpaca'],
-      twilight: ['depresso', 'daedream', 'hoocrates', 'nox', 'croajiro_noct', 'sibelyx_primo', 'purple_slime', 'illuminant_slime', 'cave_bat', 'illuminant_bat', 'demon_eye', 'enchanted_sword'],
+      emerald: ['lamball', 'cattiva', 'chikipi', 'vixy', 'cremis', 'melpaca', 'eikthyrdeer', 'green_slime'],
+      zephyr: ['fuack', 'celaray', 'celaray_lux', 'lapure', 'pengullet', 'croajiro', 'teafant', 'fenglope', 'blue_slime'],
+      jade: ['lifmunk', 'tanzee', 'gumoss', 'herbil', 'clovee', 'gorirat', 'green_slime', 'eikthyrdeer'],
+      desert: ['pupperai', 'rushoar', 'mau', 'fenglope', 'anubis', 'kingpaca'],
+      twilight: ['depresso', 'daedream', 'hoocrates', 'nox', 'croajiro_noct', 'purple_slime', 'illuminant_slime', 'cave_bat', 'illuminant_bat', 'demon_eye'],
       cinder: ['foxparks', 'rooby', 'flambelle', 'fuack_ignis', 'tanzee_ignis', 'red_slime'],
-      frost: ['sibelyx', 'sibelyx_primo', 'lapure', 'jolthog_cryst', 'pengullet', 'penking', 'kingpaca_cryst', 'mau_cryst'],
+      frost: ['lapure', 'jolthog_cryst', 'pengullet', 'pengullet_lux', 'mau_cryst', 'sibelyx', 'sibelyx_primo'],
     };
 
-    const outerAlphaPool: PalSpeciesId[] = ['anubis', 'grizzbolt', 'mammorest', 'sibelyx_primo', 'fenglope', 'penking', 'kingpaca_cryst', 'eye_of_cthulhu', 'enchanted_sword'];
+    const outerAlphaPool: PalSpeciesId[] = ['fenglope', 'gorirat', 'penking', 'sibelyx', 'grizzbolt', 'eikthyrdeer'];
 
     ISLANDS.forEach((isl, idx) => {
       if (coreIds.has(isl.id)) return;
-      const pool = biomePools[isl.biomeKind] ?? biomePools.emerald;
+      const basePool = biomePools[isl.biomeKind] ?? biomePools.emerald;
       const slotsPerIsland = idx % 3 === 0 ? 2 : 1;
       for (let s = 0; s < slotsPerIsland; s++) {
         const ang = (idx * 2.3 + s * 3.14) % (Math.PI * 2);
@@ -644,17 +656,18 @@ export class PalAIManager {
           isl.centerZ
         );
         if (!isFarFromExisting(pos.x, pos.z, 36)) continue;
+        const nearStarter = Math.hypot(pos.x, pos.z - 34) < 125;
+        const pool = nearStarter ? SMALL_STARTER_POOL : basePool;
         const sp = pool[(idx + s) % pool.length];
-        const lvl =
-          isl.levelRange[0] + Math.floor(Math.random() * (isl.levelRange[1] - isl.levelRange[0] + 1));
+        const lvl = nearStarter
+          ? 1 + ((idx + s) % 3)
+          : isl.levelRange[0] + Math.floor(Math.random() * (isl.levelRange[1] - isl.levelRange[0] + 1));
         const pal = this.spawnWildPal(sp, lvl, pos.x, pos.y, pos.z, false);
         pal.zonePool = pool;
-        pal.levelRange = isl.levelRange;
+        pal.levelRange = nearStarter ? [1, 3] : isl.levelRange;
         spawnedCoords.push({ x: pos.x, z: pos.z });
       }
       if (idx % 7 === 0) {
-        const preferred = pool[idx % pool.length];
-        const sp = idx % 14 === 0 ? outerAlphaPool[(idx / 7) % outerAlphaPool.length] : preferred;
         const pos = this.findDryGroundPos(
           world,
           isl.centerX - 58,
@@ -662,7 +675,9 @@ export class PalAIManager {
           isl.centerX,
           isl.centerZ
         );
-        if (isFarFromExisting(pos.x, pos.z, 40)) {
+        if (Math.hypot(pos.x, pos.z - 34) >= 165 && isFarFromExisting(pos.x, pos.z, 40)) {
+          const preferred = basePool[idx % basePool.length];
+          const sp = idx % 14 === 0 ? outerAlphaPool[(idx / 7) % outerAlphaPool.length] : preferred;
           const alphaLvl = isl.levelRange[1] + 5 + (idx % 6);
           this.spawnWildPal(sp, alphaLvl, pos.x, Math.max(2, pos.y), pos.z, true);
           spawnedCoords.push({ x: pos.x, z: pos.z });
@@ -670,17 +685,36 @@ export class PalAIManager {
       }
     });
 
-    // 3 Cave Guardians inside the 3 explorable caverns
-    const caveGuardians: { species: PalSpeciesId; lvl: number; x: number; z: number; pool: PalSpeciesId[]; range: [number, number] }[] = [
-      { species: 'gorirat', lvl: 14, x: 44, z: 32, pool: ['gorirat', 'kingpaca', 'eikthyrdeer'], range: [12, 16] },
-      { species: 'eikthyrdeer', lvl: 22, x: -205, z: -125, pool: ['eikthyrdeer', 'gorirat', 'kingpaca'], range: [20, 24] },
-      { species: 'kingpaca', lvl: 32, x: -610, z: 385, pool: ['kingpaca', 'gorirat', 'eikthyrdeer'], range: [30, 35] },
+    // Dedicated Habitat Alpha Bosses stationed at Hills, Mountain Peaks, Lakes, Ocean Coasts & Biomes
+    const landmarkBosses: { species: PalSpeciesId; lvl: number; x: number; z: number }[] = [
+      { species: 'eikthyrdeer', lvl: 13, x: -134, z: -116 }, // Highland Overlook Ridge
+      { species: 'croajiro', lvl: 15, x: 174, z: 178 }, // Willow Mist Lake Shore
+      { species: 'penking', lvl: 18, x: -245, z: -155 }, // Zephyr Ocean Coast
+      { species: 'penking_lux', lvl: 21, x: -235, z: 85 }, // Sea Breeze Coast
+      { species: 'mammorest', lvl: 22, x: 206, z: 258 }, // Verdant Forest Peak
+      { species: 'fenglope', lvl: 30, x: -252, z: -348 }, // Cloudreach Spires Peak
+      { species: 'anubis', lvl: 34, x: 715, z: -640 }, // Sunspire Oasis / Pyramid
+      { species: 'eye_of_cthulhu', lvl: 40, x: -498, z: -212 }, // Twilight Crystal Marsh
+      { species: 'tanzee_ignis', lvl: 44, x: -615, z: 445 }, // Cinderpeak Volcano Rim
+      { species: 'sibelyx_primo', lvl: 46, x: FROST_LAKE_X + 28, z: FROST_LAKE_Z }, // Frozen Crater Lake
+      { species: 'kingpaca_cryst', lvl: 50, x: 92, z: -672 }, // Astral Mountains Peak
+    ];
+    landmarkBosses.forEach((lb) => {
+      const by = Math.max(1.2, world.getGroundHeight(lb.x, lb.z));
+      this.spawnWildPal(lb.species, lb.lvl, lb.x, by, lb.z, true);
+    });
+
+    // 5 Alpha Cave Boss Guardians stationed inside the 5 explorable caverns
+    const caveGuardians: { species: PalSpeciesId; lvl: number; x: number; z: number }[] = [
+      { species: 'gorirat', lvl: 14, x: 106, z: -68 }, // Emerald Hillside Grotto
+      { species: 'illuminant_bat', lvl: 20, x: -205, z: -125 }, // Zephyr Sea Cavern
+      { species: 'enchanted_sword', lvl: 32, x: 602, z: -582 }, // Sunspire Canyon Cavern
+      { species: 'fuack_ignis', lvl: 36, x: -688, z: 372 }, // Obsidian Cave
+      { species: 'sibelyx', lvl: 42, x: 96, z: -622 }, // Astral Ice Cavern
     ];
     caveGuardians.forEach((cg) => {
       const cy = Math.max(1.8, world.getGroundHeight(cg.x, cg.z));
-      const gPal = this.spawnWildPal(cg.species, cg.lvl, cg.x, cy, cg.z, false);
-      gPal.zonePool = cg.pool;
-      gPal.levelRange = cg.range;
+      this.spawnWildPal(cg.species, cg.lvl, cg.x, cy, cg.z, true);
     });
 
     // Spawn Stranger Guards at all 10 Stranger Jail Camps
@@ -812,6 +846,57 @@ export class PalAIManager {
 
     this.worldPals.push(pal);
     return pal;
+  }
+
+  public spawnWakeUpCutscenePals(playerPos: THREE.Vector3, world: Archipelago) {
+    // Clear any previous intro pals first
+    for (let i = this.worldPals.length - 1; i >= 0; i--) {
+      if (this.worldPals[i].isIntroPal) {
+        this.group.remove(this.worldPals[i].rig.root);
+        this.worldPals.splice(i, 1);
+      }
+    }
+
+    const trio: { species: PalSpeciesId; dx: number; dz: number; lift: number; tilt: number }[] = [
+      { species: 'cattiva', dx: 0.02, dz: -1.42, lift: 0.52, tilt: 0.34 },
+      { species: 'lamball', dx: -0.92, dz: -1.16, lift: 0.2, tilt: 0.22 },
+      { species: 'chikipi', dx: 0.94, dz: -1.14, lift: 0.18, tilt: 0.2 },
+    ];
+
+    for (const entry of trio) {
+      const x = playerPos.x + entry.dx;
+      const z = playerPos.z + entry.dz;
+      const gy = Math.max(0.6, world.getGroundHeight(x, z));
+      const pal = this.spawnWildPal(entry.species, 1, x, gy + entry.lift, z, false);
+      pal.isIntroPal = true;
+      pal.introLocked = true;
+      pal.zonePool = [entry.species];
+      pal.levelRange = [1, 2];
+      pal.yaw = Math.atan2(playerPos.x - x, playerPos.z - z);
+      pal.rig.root.rotation.y = pal.yaw;
+      pal.rig.root.rotation.x = entry.tilt;
+    }
+  }
+
+  public scatterWakeUpCutscenePals(playerPos: THREE.Vector3) {
+    let idx = 0;
+    for (const p of this.worldPals) {
+      if (!p.isIntroPal) continue;
+      p.introLocked = false;
+      p.rig.root.rotation.x = 0;
+      p.aiState = 'flee';
+      p.fleeTimer = 5.4;
+      const spreadAngles = [-0.85, 0.85, 0.05];
+      const ang = spreadAngles[idx % spreadAngles.length] + Math.PI;
+      idx++;
+      p.homePos.set(
+        playerPos.x + Math.sin(ang) * 32,
+        p.pos.y,
+        playerPos.z + Math.cos(ang) * 28
+      );
+      p.wanderTarget.copy(p.homePos);
+      p.yaw = Math.atan2(p.pos.x - playerPos.x, p.pos.z - playerPos.z);
+    }
   }
 
   public spawnRaidSquad(
@@ -2843,6 +2928,14 @@ export class PalAIManager {
       }
       const stepDt = isFarCalm ? dt * 3 : dt;
       const distToPlayer = Math.sqrt(distSq);
+
+      if (p.introLocked) {
+        p.yaw = Math.atan2(playerPos.x - p.pos.x, playerPos.z - p.pos.z);
+        p.rig.root.position.copy(p.pos);
+        p.rig.root.rotation.y = p.yaw;
+        animatePalRig(p.rig, 0, false, false, elapsed * 1.4, { expression: 'happy' });
+        continue;
+      }
 
       if (p.skillCooldowns) {
         for (const k of Object.keys(p.skillCooldowns)) {

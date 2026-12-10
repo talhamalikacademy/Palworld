@@ -160,7 +160,7 @@ export function CompendiumModal({ hud, onClose }: CompendiumModalProps) {
   }, [selectedSpec]);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 backdrop-blur-sm p-3 sm:p-5">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/92 p-3 sm:p-5">
       <div className="w-full max-w-[1340px] h-[92vh] bg-[#0f1218]/98 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
         {/* Clean Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-[#141821] border-b border-white/8">

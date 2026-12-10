@@ -192,19 +192,31 @@ const CONTINENT_LOBES: ContinentLobe[] = [
   { cx: 925, cz: 75, rx: 88, rz: 82 },
 ];
 
-// Winding Palpagos trails across the green continents
+// Winding Palpagos trails across the Spawn Cove, Plateau of Beginnings, Valley Bridges, and Continents
 const WORLD_TRAIL_SEGMENTS: [number, number, number, number][] = [
-  [0, 0, -6, 18],
-  [-6, 18, -38, 46],
-  [0, 0, 14, 12],
-  [0, 0, 68, 18],
-  [0, 0, -76, -28],
-  [14, 12, 155, 225],
+  [0, 58, 0, 22],
+  [0, 22, 14, 12],
+  [14, 12, 0, -18],
+  [14, 12, 46, -42],
+  [46, -42, 34, -76],
+  [34, -76, 46, -107],
+  [46, -107, -34, -98],
+  [-34, -98, -76, -28],
+  [14, 12, 68, 18],
+  [0, -18, 155, 225],
   [68, 18, 245, 45],
   [-76, -28, -210, -135],
   [-210, -135, -260, -340],
   [530, 85, 625, 240],
 ];
+
+function terraceCurve(v: number, step: number, cliffSharpness = 0.58): number {
+  const scaled = v / step;
+  const base = Math.floor(scaled);
+  const frac = scaled - base;
+  const smooth = THREE.MathUtils.smoothstep(frac, cliffSharpness * 0.5, 1.0 - cliffSharpness * 0.12);
+  return (base + smooth) * step;
+}
 
 export function isSakuraZone(x: number, z: number): number {
   const dNorth = Math.hypot(x + 125, z + 315) / 118;
@@ -218,7 +230,7 @@ export function isSakuraZone(x: number, z: number): number {
 export function isMagmaVein(x: number, z: number): boolean {
   if (x > -240 || z < 110) return false;
   const dVol = Math.hypot(x - VOLCANO_X, z - VOLCANO_Z);
-  if (dVol < 22) return true;
+  if (dVol < 26) return true;
   const dPool1 = Math.hypot(x + 545, z - 445);
   const dPool2 = Math.hypot(x + 745, z - 340);
   if (dPool1 < 19 || dPool2 < 15) return true;
@@ -226,7 +238,7 @@ export function isMagmaVein(x: number, z: number): boolean {
   const vein2 = pointToSegmentDist2D(x, z, VOLCANO_X, VOLCANO_Z, -745, 340);
   const vein3 = pointToSegmentDist2D(x, z, -545, 445, -495, 555);
   const jitter = (fbm2D(x * 0.05, z * 0.05) - 0.5) * 9;
-  return Math.min(vein1, vein2, vein3) + jitter < 8.2;
+  return Math.min(vein1, vein2, vein3) + jitter < 9.2;
 }
 
 export function getTrailMask(x: number, z: number): number {
@@ -236,8 +248,8 @@ export function getTrailMask(x: number, z: number): number {
     const d = pointToSegmentDist2D(x, z, seg[0], seg[1], seg[2], seg[3]);
     if (d < minTrailD) minTrailD = d;
   }
-  const wobble = (fbm2D(x * 0.09, z * 0.09) - 0.5) * 2.2;
-  return 1 - THREE.MathUtils.smoothstep(minTrailD + wobble, 2.0, 5.2);
+  const wobble = (fbm2D(x * 0.09, z * 0.09) - 0.5) * 2.1;
+  return 1 - THREE.MathUtils.smoothstep(minTrailD + wobble, 2.2, 5.4);
 }
 
 export interface BiomeWeights {
@@ -407,34 +419,54 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
   }
 
   const w = getBiomeWeights(x, z);
-  const macroNoise = fbm2D(x * 0.011, z * 0.011);
-  const detailNoise = fbm2D(x * 0.042 + 5, z * 0.042 + 9);
+  const macroNoise = fbm2D(x * 0.0095, z * 0.0095);
+  const ridgeRaw = 1 - Math.abs(fbm2D(x * 0.014 + 31, z * 0.014 - 19) * 2 - 1);
+  const ridgeVal = Math.pow(THREE.MathUtils.clamp(ridgeRaw, 0, 1), 1.65);
+  const detailNoise = fbm2D(x * 0.045 + 5, z * 0.045 + 9);
 
-  let h = -3.4 + landMask * (7.2 + macroNoise * 13.4 + detailNoise * 2.8);
+  // Sculpt dramatic terraced continental plateaus, valleys & craggy ridges
+  const rawHills =
+    landMask * (7.6 + macroNoise * 18.5 + ridgeVal * 12.0 + detailNoise * 2.6);
+  const tieredHills = terraceCurve(Math.max(0, rawHills), 5.6, 0.56);
+  let h = -3.4 + THREE.MathUtils.lerp(rawHills, tieredHills, 0.62);
 
   if (w.zephyr > 0.2) {
-    h += THREE.MathUtils.smoothstep(macroNoise, 0.35, 0.85) * 11.0 * w.zephyr;
+    h += THREE.MathUtils.smoothstep(macroNoise, 0.34, 0.84) * 15.5 * w.zephyr;
   }
   if (w.desert > 0.25) {
-    const duneWave = Math.sin(x * 0.052 + z * 0.028) * 2.8 + Math.cos(z * 0.064) * 1.4;
+    const duneWave = Math.sin(x * 0.048 + z * 0.026) * 4.2 + Math.cos(z * 0.058) * 2.1;
     h += duneWave * w.desert;
   }
   if (w.jade > 0.25) {
-    const rawTier = Math.round(h / 2.4) * 2.4;
-    h = THREE.MathUtils.lerp(h, rawTier, w.jade * 0.38);
+    const rawTier = terraceCurve(h, 4.2, 0.65);
+    h = THREE.MathUtils.lerp(h, rawTier, w.jade * 0.58);
   }
   if (w.frost > 0.2) {
-    h += Math.max(0, macroNoise - 0.35) * 18.0 * w.frost;
+    h += Math.max(0, macroNoise - 0.32) * 26.0 * w.frost;
   }
   if (w.cinder > 0.25) {
-    h += Math.max(0, macroNoise - 0.3) * 19.0 * w.cinder;
+    h += Math.max(0, macroNoise - 0.28) * 24.0 * w.cinder;
   }
 
-  // Cinderpeak Volcano Peak & Magma Basin
+  // Prominent Mountain Peaks & Highland Ridges for Boss Habitats & Distant Vistas
+  const highlandD = Math.hypot(x + 134, z + 116);
+  if (highlandD < 58) {
+    h += Math.pow(1 - highlandD / 58, 1.35) * 19.5;
+  }
+  const cloudPeakD = Math.hypot(x + 260, z + 340);
+  if (cloudPeakD < 86) {
+    h += Math.pow(1 - cloudPeakD / 86, 1.38) * 29.0;
+  }
+  const astralPeakD = Math.hypot(x - 115, z + 655);
+  if (astralPeakD < 96) {
+    h += Math.pow(1 - astralPeakD / 96, 1.35) * 26.0;
+  }
+
+  // Cinderpeak Volcano Peak & Magma Basin (towering jagged horizon silhouette)
   const volDist = Math.hypot(x - VOLCANO_X, z - VOLCANO_Z);
-  if (volDist < 95) {
-    const cone = Math.max(0, 1 - volDist / 78) * 36;
-    const crater = volDist < 19 ? (19 - volDist) * 1.05 : 0;
+  if (volDist < 115) {
+    const cone = Math.max(0, 1 - volDist / 96) * 48;
+    const crater = volDist < 22 ? (22 - volDist) * 1.15 : 0;
     h += cone - crater;
   }
 
@@ -452,41 +484,139 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     h = THREE.MathUtils.lerp(h, -1.6, oMask);
   }
 
-  // Scenic Inland Rivers & Ponds across the Central & Eastern Continents so water & trees sit side by side
-  const centralRiverD = pointToSegmentDist2D(x, z, -120, -210, 130, 150);
-  if (centralRiverD < 13 && Math.hypot(x, z) > 28) {
-    const crMask = 1 - THREE.MathUtils.smoothstep(centralRiverD, 4.5, 13);
-    h = THREE.MathUtils.lerp(h, -1.3, crMask);
+  // Willow Mist Lake at (145, 195)
+  const willowLakeD = Math.hypot(x - 145, z - 195);
+  if (willowLakeD < 26) {
+    const wlMask = 1 - THREE.MathUtils.smoothstep(willowLakeD, 11, 26);
+    h = THREE.MathUtils.lerp(h, -1.85, wlMask);
   }
 
+  // Crystal Mountain River curving (-145, -240) -> (-96, -108) -> (-168, 28) out to sea
+  const mtnRiverUpper = pointToSegmentDist2D(x, z, -145, -240, -96, -108);
+  const mtnRiverLower = pointToSegmentDist2D(x, z, -96, -108, -168, 28);
+  const mtnRiverD = Math.min(mtnRiverUpper, mtnRiverLower);
+  if (mtnRiverD < 13) {
+    const mrMask = 1 - THREE.MathUtils.smoothstep(mtnRiverD, 4.2, 13);
+    h = THREE.MathUtils.lerp(h, -1.45, mrMask);
+  }
+
+  // Jade Inland Pond
   const jadePondD = Math.hypot(x - 555, z - 115);
   if (jadePondD < 26) {
     const jpMask = 1 - THREE.MathUtils.smoothstep(jadePondD, 10, 26);
     h = THREE.MathUtils.lerp(h, -1.45, jpMask);
   }
 
-  // Flatten Central Emerald Plaza (0, 0), Starter Meadow (-6, 20), and Starter Stranger Camps
-  if (Math.hypot(x, z) < 160) {
-    const plazaBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x, z), 16, 30);
-    h = THREE.MathUtils.lerp(h, 4.6, plazaBlend);
+  // =========================================================================
+  // STARTER CONTINENT GEOGRAPHY (Screenshots 2-5):
+  // Spawn Sandy Cove (z: 48..84) -> Ruined Colonnade Stair Pass (z: 20..48) ->
+  // Plateau of Beginnings Overlook (y=11.4m, z: -24..22) -> Steep Drop into
+  // Deep Lush Emerald Valley (y~3.2m, z: -48..-205) + Winding River & Bridges!
+  // =========================================================================
+  if (x > -175 && x < 175 && z > -215 && z < 115) {
+    // 1. Deep Emerald Valley floor north of the Plateau (z: -48..-200)
+    const valleyLat =
+      THREE.MathUtils.smoothstep(z, -210, -170) *
+      (1 - THREE.MathUtils.smoothstep(z, -58, -26));
+    const valleyLon =
+      THREE.MathUtils.smoothstep(x, -175, -130) *
+      (1 - THREE.MathUtils.smoothstep(x, 130, 175));
+    const valleyMask = valleyLat * valleyLon;
+    if (valleyMask > 0.001) {
+      const valleyFloor =
+        3.1 +
+        fbm2D(x * 0.024 + 7, z * 0.024 + 13) * 3.8 +
+        Math.sin(x * 0.04) * Math.cos(z * 0.038) * 1.1;
+      h = THREE.MathUtils.lerp(h, valleyFloor, valleyMask * 0.88);
+    }
 
-    const starterBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x + 6, z - 20), 18, 34);
-    h = THREE.MathUtils.lerp(h, 4.7, starterBlend);
+    // 2. Plateau of Beginnings (elevated cliff overlook at y = 11.4m)
+    const platW = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 24, 46);
+    const platN = 1 - THREE.MathUtils.smoothstep(-z, 18, 34);
+    const platS = 1 - THREE.MathUtils.smoothstep(z, 18, 32);
+    const plateauMask = platW * platN * platS;
+    if (plateauMask > 0.001) {
+      h = THREE.MathUtils.lerp(h, 11.4, plateauMask);
+    }
 
-    const eastCampBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - 68, z - 18), 14, 26);
-    h = THREE.MathUtils.lerp(h, 5.2, eastCampBlend);
+    // 3. Flanking Craggy Cliffs beside the Colonnade Pass (West x:-44..-10, East x:10..44, z: 6..46)
+    const cliffZ =
+      THREE.MathUtils.smoothstep(z, 2, 14) * (1 - THREE.MathUtils.smoothstep(z, 36, 52));
+    if (cliffZ > 0.001) {
+      const westFlank =
+        THREE.MathUtils.smoothstep(x, -46, -28) * (1 - THREE.MathUtils.smoothstep(x, -16, -8));
+      const eastFlank =
+        THREE.MathUtils.smoothstep(x, 8, 16) * (1 - THREE.MathUtils.smoothstep(x, 28, 46));
+      const flankMask = cliffZ * Math.max(westFlank, eastFlank);
+      if (flankMask > 0.001) {
+        const cragNoise = fbm2D(x * 0.08 + 2, z * 0.08 + 5) * 4.2;
+        const cliffH = terraceCurve(20.5 + cragNoise, 4.5, 0.65);
+        h = THREE.MathUtils.lerp(h, cliffH, flankMask);
+      }
+    }
 
-    const westCampBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x + 76, z + 28), 14, 26);
-    h = THREE.MathUtils.lerp(h, 5.4, westCampBlend);
+    // 4. Spawn Beach / Cove south of cliffs (z: 46..86, x: -38..38)
+    const coveZ =
+      THREE.MathUtils.smoothstep(z, 40, 50) * (1 - THREE.MathUtils.smoothstep(z, 76, 98));
+    const coveX = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 22, 48);
+    const coveMask = coveZ * coveX;
+    if (coveMask > 0.001) {
+      const beachSlope = THREE.MathUtils.clamp(1.9 - Math.max(0, z - 53) * 0.145, -2.4, 2.2);
+      h = THREE.MathUtils.lerp(h, beachSlope, coveMask);
+    }
 
-    // Scenic Willow Pond at (-38, 46)
+    // 5. Colonnade Gorge Ascent Ramp (x: -9..9, z: 48 -> 20 rising smoothly 1.7m -> 11.4m)
+    const passDistX = Math.abs(x);
+    if (passDistX < 13 && z > 16 && z < 52) {
+      const passXMask = 1 - THREE.MathUtils.smoothstep(passDistX, 5.2, 12.2);
+      const passZMask =
+        THREE.MathUtils.smoothstep(z, 16, 21) * (1 - THREE.MathUtils.smoothstep(z, 46, 52));
+      const passMask = passXMask * passZMask;
+      if (passMask > 0.001) {
+        const rampT = 1 - THREE.MathUtils.clamp((z - 21) / 26, 0, 1);
+        const rampH = THREE.MathUtils.lerp(1.75, 11.4, rampT);
+        h = THREE.MathUtils.lerp(h, rampH, passMask);
+      }
+    }
+
+    // 6. Climbable East Switchback Trail from Plateau (14, 12) -> (46, -42) -> (34, -76) -> Valley (46, -102)
+    const dSw1 = pointToSegmentDist2D(x, z, 18, 4, 46, -42);
+    const dSw2 = pointToSegmentDist2D(x, z, 46, -42, 34, -76);
+    const dSw3 = pointToSegmentDist2D(x, z, 34, -76, 46, -98);
+    if (dSw1 < 11 || dSw2 < 11 || dSw3 < 11) {
+      const minSw = Math.min(dSw1, dSw2, dSw3);
+      const swMask = 1 - THREE.MathUtils.smoothstep(minSw, 4.5, 11);
+      const tVal = THREE.MathUtils.clamp((-z + 4) / 102, 0, 1);
+      const switchY = THREE.MathUtils.lerp(11.4, 3.3, THREE.MathUtils.smoothstep(tVal, 0.05, 0.92));
+      h = THREE.MathUtils.lerp(h, switchY, swMask * 0.9);
+    }
+
+    // 7. Emerald Valley River curving across valley floor (-185, -112) -> (-34, -98) -> (46, -107) -> (185, -94)
+    const rSeg1 = pointToSegmentDist2D(x, z, -185, -112, -34, -98);
+    const rSeg2 = pointToSegmentDist2D(x, z, -34, -98, 46, -107);
+    const rSeg3 = pointToSegmentDist2D(x, z, 46, -107, 185, -94);
+    const valRiverD = Math.min(rSeg1, rSeg2, rSeg3);
+    if (valRiverD < 11.5) {
+      const vrMask = 1 - THREE.MathUtils.smoothstep(valRiverD, 3.6, 11.5);
+      h = THREE.MathUtils.lerp(h, -1.75, vrMask);
+    }
+
+    // 8. Level pads for Starter Stranger Camps & Hillside Cave
+    const eastCampBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - 68, z - 18), 12, 24);
+    h = THREE.MathUtils.lerp(h, 10.6, eastCampBlend);
+
+    const westCampBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x + 76, z + 28), 12, 24);
+    h = THREE.MathUtils.lerp(h, 11.2, westCampBlend);
+
+    const caveLedgeBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - 106, z + 68), 10, 20);
+    h = THREE.MathUtils.lerp(h, 11.6, caveLedgeBlend);
+
+    // 9. Scenic Emerald Pond at (-38, 46) & outlet stream
     const pondDist = Math.hypot(x + 38, z - 46);
-    if (pondDist < 23) {
+    if (pondDist < 22) {
       const pondMask = 1 - THREE.MathUtils.smoothstep(pondDist, 8, 22);
       h = THREE.MathUtils.lerp(h, -2.2, pondMask);
     }
-
-    // Emerald River
     const riverD = pointToSegmentDist2D(x, z, -38, 46, -64, 134);
     if (riverD < 11) {
       const rMask = 1 - THREE.MathUtils.smoothstep(riverD, 3.2, 11);

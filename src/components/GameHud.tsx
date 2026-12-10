@@ -10,7 +10,6 @@ import {
   RotateCw,
   Shield,
   Skull,
-  Sparkles,
   Sun,
   Thermometer,
   Utensils,
@@ -49,6 +48,7 @@ interface GameHudProps {
   onToggleBuildMode: () => void;
   onSelectBuildPiece: (id: BuildPieceId) => void;
   onRotateBuild: () => void;
+  onFlipBuild: () => void;
   onSelectWeapon: (id: WeaponId) => void;
   onSelectSphere: (tier: SphereTier) => void;
   onSelectPartySlot: (idx: number) => void;
@@ -110,6 +110,7 @@ export function GameHud({
   onToggleBuildMode,
   onSelectBuildPiece,
   onRotateBuild,
+  onFlipBuild,
   onSelectWeapon,
   onSelectSphere,
   onSelectPartySlot,
@@ -200,11 +201,24 @@ export function GameHud({
 
   const sphereSpec = SPHERES[hud.equippedSphere];
   const sphereCount = hud.inventory[SPHERE_INV_KEYS[hud.equippedSphere]] || 0;
+  const totalSpheres =
+    (hud.inventory.spheresStandard || 0) +
+    (hud.inventory.spheresMega || 0) +
+    (hud.inventory.spheresGiga || 0) +
+    (hud.inventory.spheresUltra || 0);
+  const hasAnySpheres = totalSpheres > 0;
   const weaponSpec = WEAPONS[hud.equippedWeapon];
   const weaponIdx = Math.max(0, hud.ownedWeapons.indexOf(hud.equippedWeapon));
 
   const cycleNextSphere = () => {
     const idx = SPHERE_CYCLE.indexOf(hud.equippedSphere);
+    for (let step = 1; step <= SPHERE_CYCLE.length; step++) {
+      const cand = SPHERE_CYCLE[(idx + step) % SPHERE_CYCLE.length];
+      if ((hud.inventory[SPHERE_INV_KEYS[cand]] || 0) > 0) {
+        onSelectSphere(cand);
+        return;
+      }
+    }
     onSelectSphere(SPHERE_CYCLE[(idx + 1) % SPHERE_CYCLE.length]);
   };
 
@@ -217,23 +231,29 @@ export function GameHud({
   const healCount =
     (hud.inventory.cookedFood || 0) + (hud.inventory.berries || 0) + (hud.inventory.apples || 0);
 
-  // Live Quest / Objective Card (Top-Right, cleanly replacing the removed streamer facecam spot)
+  // Live Quest / Mission Card (Top-Right amber header matching reference)
   const caughtTotal = Object.values(hud.paldeckCaught).reduce((a, b) => a + b, 0);
   const hasWorkbench = hud.structures.some((s) => s.pieceId === 'workbench');
-  const questTitle = !hud.hasPalbox
-    ? 'Build Home Camp'
+  const firstShrineDone = hud.discoveredShrines.length > 0;
+  const questTitle = !firstShrineDone
+    ? 'Activate Great Eagle Statue'
+    : !hud.hasPalbox
+    ? 'Place Your Palbox'
     : !hasWorkbench
     ? 'Craft & Gear Up'
     : caughtTotal < 5
     ? 'Catch Companions'
     : 'To the World Tree';
-  const questStep = !hud.hasPalbox
-    ? `Place Palbox [${kLabel('toggleBuild')}]`
+  const questStep = !firstShrineDone
+    ? `Activate a Great Eagle Statue [${kLabel('interact')}] to unlock fast travel.`
+    : !hud.hasPalbox
+    ? `Open Build Menu [${kLabel('toggleBuild')}] & place Palbox.`
     : !hasWorkbench
-    ? `Place Workbench & Craft Balls`
+    ? `Build Crafting Bench & craft Basic Balls.`
     : caughtTotal < 5
-    ? `Catch Pals (${caughtTotal}/5)`
+    ? `Catch wild Pals (${caughtTotal}/5)`
     : `Shrines ${hud.discoveredShrines.length}/110 · ${hud.currentIsland.name}`;
+  const xpPct = Math.max(0, Math.min(100, (hud.playerXp / Math.max(1, hud.playerXpNext)) * 100));
 
   const mountedSpec = hud.mountedSpeciesId ? PAL_SPECIES[hud.mountedSpeciesId] : null;
   const mountedSkills = mountedSpec?.activeSkills?.slice(0, 3) ?? [];
@@ -312,20 +332,77 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Top-Right Quest / Mission Banner (Matches Image 1 beside removed facecam) */}
+      {/* Top-Right Amber Mission Tracker Card */}
       <button
         type="button"
         onClick={() => onOpenModal('map')}
-        className="absolute top-3 right-3 hidden sm:flex flex-col items-stretch text-left pointer-events-auto cursor-pointer group"
+        className="absolute top-3 right-3 hidden sm:flex flex-col items-stretch text-left pointer-events-auto cursor-pointer group max-w-[270px] shadow-xl"
       >
-        <div className="bg-gradient-to-r from-amber-400/95 to-yellow-300/90 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t shadow">
+        <div className="bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t tracking-wide">
           {questTitle}
         </div>
-        <div className="bg-slate-950/60 backdrop-blur-sm border border-white/15 border-t-0 rounded-b px-2.5 py-1 flex items-center gap-1.5 text-[11px] text-white shadow-lg group-hover:bg-slate-900/80 transition-colors">
-          <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
-          <span className="drop-shadow">{questStep}</span>
+        <div className="bg-[#0c1622]/84 border border-white/10 border-t-0 rounded-b px-2.5 py-1.5 flex items-start gap-2 text-[11px] text-white group-hover:bg-slate-900/90 transition-colors">
+          <span className="mt-1 w-2 h-2 rotate-45 bg-amber-400 border border-amber-200 shrink-0 shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
+          <span className="leading-snug drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{questStep}</span>
         </div>
       </button>
+
+      {/* Center-Top Golden World-Tree Crest Banner (Main Mission / Completed) */}
+      {hud.missionBanner && (
+        <div className="absolute top-[19%] left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none w-[min(680px,90vw)]">
+          <div className="relative flex flex-col items-center">
+            <svg
+              width="124"
+              height="92"
+              viewBox="0 0 124 92"
+              aria-hidden="true"
+              className="drop-shadow-[0_0_18px_rgba(250,204,21,0.75)] opacity-90"
+            >
+              <defs>
+                <linearGradient id="worldTreeGold" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#fef9c3" />
+                  <stop offset="55%" stopColor="#fde047" />
+                  <stop offset="100%" stopColor="#d97706" stopOpacity="0.45" />
+                </linearGradient>
+              </defs>
+              {/* Diamond Crest Behind Tree */}
+              <polygon
+                points="62,6 104,46 62,86 20,46"
+                fill="rgba(251,191,36,0.14)"
+                stroke="rgba(254,240,138,0.55)"
+                strokeWidth="1.2"
+              />
+              {/* Stylized World Tree Canopy & Trunk */}
+              <path
+                d="M62 14 C46 14 34 23 32 35 C25 38 23 47 29 53 C36 59 48 58 55 55 L55 76 L45 83 L79 83 L69 76 L69 55 C76 58 88 59 95 53 C101 47 99 38 92 35 C90 23 78 14 62 14 Z"
+                fill="url(#worldTreeGold)"
+              />
+            </svg>
+            <div className="-mt-6 text-xs sm:text-sm font-display font-bold tracking-wide text-amber-200 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              {hud.missionBanner.eyebrow}
+            </div>
+          </div>
+
+          <div className="w-full h-[2px] my-1.5 bg-gradient-to-r from-transparent via-amber-200 to-transparent shadow-[0_0_16px_rgba(251,191,36,0.95)]" />
+
+          <div className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white text-center drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+            {hud.missionBanner.title}
+          </div>
+
+          {hud.missionBanner.hint && (
+            <button
+              type="button"
+              onClick={() => onOpenModal('tech')}
+              className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] pointer-events-auto cursor-pointer"
+            >
+              <kbd className="px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold shadow">
+                {kLabel('inventoryTab')}
+              </kbd>
+              <span>View Mission Info</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Alpha Boss Health Banner */}
       {hud.bossBanner && (
@@ -354,25 +431,54 @@ export function GameHud({
         </div>
       )}
 
-      {/* Top-Left Corner: Menu Button + Circular Minimap */}
+      {/* Top-Left Corner: LV XX + XP Bar + Menu Button + Circular Minimap */}
       <div className="absolute top-3 left-3 flex flex-col items-start gap-2 pointer-events-auto">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-end gap-2 leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+            <span className="text-[11px] font-display font-semibold tracking-wider text-slate-200">
+              LV
+            </span>
+            <span className="font-mono-num text-xl font-black text-white leading-none">
+              {String(hud.playerLevel).padStart(2, '0')}
+            </span>
+            <span className="ml-auto font-mono-num text-[10px] text-cyan-200 font-semibold">
+              {hud.playerXp}/{hud.playerXpNext}
+            </span>
+          </div>
+          <div className="w-[152px] h-1.5 bg-slate-950/80 border border-white/15 rounded-sm overflow-hidden shadow">
+            <div
+              className="h-full bg-gradient-to-r from-amber-300 to-cyan-300 transition-all"
+              style={{ width: `${xpPct}%` }}
+            />
+          </div>
+        </div>
+
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onPause}
             title="Menu & Features [ESC]"
-            className="h-8 px-3 rounded-full bg-slate-950/85 border border-white/15 hover:bg-slate-900 text-slate-100 flex items-center gap-1.5 text-xs font-semibold cursor-pointer shadow-lg"
+            className="h-7 px-3 rounded-full bg-slate-950/85 border border-white/15 hover:bg-slate-900 text-slate-100 flex items-center gap-1.5 text-xs font-semibold cursor-pointer shadow-lg"
           >
             <Menu className="w-3.5 h-3.5 text-amber-300" />
             <span>Menu</span>
           </button>
+          {onOpenVoice && (
+            <button
+              type="button"
+              onClick={onOpenVoice}
+              className="h-7 px-2.5 rounded-full bg-slate-950/85 border border-white/15 hover:bg-slate-900 text-slate-200 text-[11px] font-semibold cursor-pointer shadow-lg"
+            >
+              {voiceConnected ? `Voice (${voicePeerCount})` : 'Voice'}
+            </button>
+          )}
         </div>
 
         <button
           type="button"
           onClick={() => onOpenModal('map')}
           title={`Open World Map [${kLabel('worldMap')}]`}
-          className="relative w-[140px] h-[140px] rounded-full overflow-hidden border-2 border-white/30 bg-[#061826] shadow-2xl cursor-pointer hover:border-amber-300/80 transition-colors"
+          className="relative w-[136px] h-[136px] rounded-full overflow-hidden border-2 border-white/30 bg-[#061826] shadow-2xl cursor-pointer hover:border-amber-300/80 transition-colors"
         >
           <canvas
             ref={miniMapCanvasRef}
@@ -408,22 +514,36 @@ export function GameHud({
         </button>
       </div>
 
-      {/* Middle-Left Floating Pal & Loot Feed (Matches Image 1 "Panthalus ate Red Berries.") */}
-      {hud.recentLoot.length > 0 && (
-        <div className="absolute left-3 top-1/2 -translate-y-1/2 hidden sm:flex flex-col items-start gap-1 max-w-[260px]">
+      {/* Middle-Left Loot Feed + Contextual Key Hint Card */}
+      {(hud.recentLoot.length > 0 || hud.tutorialHint) && (
+        <div className="absolute left-3 top-[52%] -translate-y-1/2 hidden sm:flex flex-col items-start gap-2 max-w-[285px]">
           {hud.recentLoot.slice(0, 3).map((item) => (
             <div
               key={item.id}
               className="flex items-center gap-1.5 text-xs font-medium text-cyan-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
             >
               {activePal && (
-                <span className="w-5 h-5 rounded-full bg-slate-950/70 border border-white/20 flex items-center justify-center shrink-0">
+                <span className="w-5 h-5 rounded-full bg-slate-950/75 border border-white/20 flex items-center justify-center shrink-0">
                   <CreaturePortrait speciesId={activePal.speciesId} size={15} />
                 </span>
               )}
               <span className="truncate">{item.text}</span>
             </div>
           ))}
+
+          {hud.tutorialHint && (
+            <div className="bg-[#10241d]/84 border border-emerald-400/25 rounded px-3 py-2 shadow-lg text-xs text-white leading-snug">
+              {hud.tutorialHint.keys.map((keyCap) => (
+                <kbd
+                  key={keyCap}
+                  className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold shadow"
+                >
+                  {keyCap}
+                </kbd>
+              ))}
+              <span>{hud.tutorialHint.text}</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -733,7 +853,7 @@ export function GameHud({
 
       {/* Bottom-Center Mount Controls + Active Pal Skills Diamond (Exact Image 1 Style when Mounted) */}
       {hud.mountedPalUid && hud.mountedSpeciesId && !hud.buildMode && mountedSpec && (
-        <div className="hidden md:flex items-center gap-3 absolute bottom-4 left-1/2 -translate-x-1/2 bg-slate-950/45 backdrop-blur-sm border border-white/15 rounded-xl px-3.5 py-2 shadow-xl">
+        <div className="hidden md:flex items-center gap-3 absolute bottom-4 left-1/2 -translate-x-1/2 bg-slate-950/82 border border-white/15 rounded-xl px-3.5 py-2 shadow-xl">
           {/* Left Side: Rise / Descend / Dismount */}
           <div className="flex flex-col items-end gap-1 text-[11px] font-medium text-white">
             <div className="flex items-center gap-1.5">
@@ -826,49 +946,49 @@ export function GameHud({
               </kbd>
             </button>
 
-            <div className="flex items-center gap-2">
-              <span>Throw Pal Sphere</span>
-              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
-                {kLabel('aimThrowSphere')}
-              </kbd>
-            </div>
+            {hasAnySpheres && (
+              <div className="flex items-center gap-2">
+                <span>Throw Pal Sphere</span>
+                <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                  {kLabel('aimThrowSphere')}
+                </kbd>
+              </div>
+            )}
           </div>
         )}
 
         {/* Side-by-Side Pal Sphere & Equipped Weapon Cards (Exact Image 1 Dark-Teal/Gold Style) */}
         <div className="flex items-stretch gap-2">
-          <button
-            type="button"
-            onClick={cycleNextSphere}
-            title="Click or press [V] to switch Pal Sphere"
-            className="w-[108px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/80 to-amber-950/65 backdrop-blur-md border border-amber-300/35 hover:border-cyan-300/80 shadow-2xl cursor-pointer transition-colors flex flex-col"
-          >
-            <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/80 truncate text-center border-b border-white/15">
-              {sphereSpec.name}
-            </div>
-            <div className="flex items-center justify-between px-2.5 py-1.5">
-              <ItemIcon kind={`sphere:${hud.equippedSphere}`} size={28} className="shrink-0" />
-              <span
-                className={`font-mono-num text-lg font-bold leading-none drop-shadow ${
-                  sphereCount > 0 ? 'text-white' : 'text-rose-400'
-                }`}
-              >
-                {String(sphereCount).padStart(3, '0')}
-              </span>
-            </div>
-            <div className="flex items-center justify-center gap-1 pb-1 text-[9px] font-mono-num text-slate-200/90">
-              <span className="px-1 rounded bg-white text-slate-950 font-bold">V</span>
-              <span>⇄</span>
-            </div>
-          </button>
+          {hasAnySpheres && (
+            <button
+              type="button"
+              onClick={cycleNextSphere}
+              title="Click or press [V] to switch Pal Sphere"
+              className="w-[108px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/90 to-amber-950/85 border border-amber-300/35 hover:border-cyan-300/80 shadow-2xl cursor-pointer transition-colors flex flex-col"
+            >
+              <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/90 truncate text-center border-b border-white/15">
+                {sphereSpec.name}
+              </div>
+              <div className="flex items-center justify-between px-2.5 py-1.5">
+                <ItemIcon kind={`sphere:${hud.equippedSphere}`} size={28} className="shrink-0" />
+                <span className="font-mono-num text-lg font-bold leading-none drop-shadow text-white">
+                  {String(sphereCount).padStart(3, '0')}
+                </span>
+              </div>
+              <div className="flex items-center justify-center gap-1 pb-1 text-[9px] font-mono-num text-slate-200/90">
+                <span className="px-1 rounded bg-white text-slate-950 font-bold">V</span>
+                <span>⇄</span>
+              </div>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={cycleNextWeapon}
             title="Click or Scroll Mouse Wheel to switch Weapon"
-            className="w-[138px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/80 to-amber-950/65 backdrop-blur-md border border-amber-300/35 hover:border-amber-300/85 shadow-2xl cursor-pointer transition-colors flex flex-col"
+            className="w-[138px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/90 to-amber-950/85 border border-amber-300/35 hover:border-amber-300/85 shadow-2xl cursor-pointer transition-colors flex flex-col"
           >
-            <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/80 truncate text-center border-b border-white/15">
+            <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/90 truncate text-center border-b border-white/15">
               {weaponSpec.name}
             </div>
             <div className="flex items-center justify-between px-2.5 py-1.5">
@@ -1294,17 +1414,32 @@ export function GameHud({
                   {tab.label}
                 </button>
               ))}
-              <span className="text-[11px] font-semibold text-emerald-300 ml-1 whitespace-nowrap">
-                · {hud.buildValid ? 'Place (LMB)' : 'Blocked / Need Items'}
+              <span
+                className={`text-[11px] font-semibold ml-1 whitespace-nowrap ${
+                  hud.buildValid ? 'text-emerald-300' : 'text-rose-300'
+                }`}
+              >
+                · {hud.buildValid ? 'Place (LMB)' : hud.buildInvalidReason || 'Blocked / Need Items'}
               </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-white/10 font-mono-num text-[10px] text-cyan-200">
+                {hud.buildRotDeg ?? 0}°
+              </span>
               <button
                 type="button"
                 onClick={onRotateBuild}
                 className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 whitespace-nowrap cursor-pointer"
               >
                 <RotateCw className="w-3 h-3" /> Turn [{kLabel('rotateOrDemolish')}]
+              </button>
+              <button
+                type="button"
+                onClick={onFlipBuild}
+                title="Flip 180° [G]"
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-200 whitespace-nowrap cursor-pointer"
+              >
+                ⇄ Flip [G]
               </button>
               <button
                 type="button"
@@ -1416,13 +1551,15 @@ export function GameHud({
               >
                 Attack
               </button>
-              <button
-                type="button"
-                onClick={() => onTouchAction('sphere')}
-                className="px-4 py-3 rounded-xl bg-cyan-400/90 text-slate-950 font-bold text-xs"
-              >
-                Throw Ball
-              </button>
+              {hasAnySpheres && (
+                <button
+                  type="button"
+                  onClick={() => onTouchAction('sphere')}
+                  className="px-4 py-3 rounded-xl bg-cyan-400/90 text-slate-950 font-bold text-xs"
+                >
+                  Throw Ball
+                </button>
+              )}
             </div>
           </div>
         </>

@@ -1,6 +1,6 @@
 {
-  "name": "VoxelCraft: Home Defense",
-  "description": "3D procedural voxel sandbox and base-defense combat game with block building, purchasable guns and drivable tanks, and playable mini-games.",
+  "name": "PALWORLD 1.0",
+  "description": "Open-world creature survival with crafting, base building, and multiplayer voice rooms.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

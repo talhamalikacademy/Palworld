@@ -89,6 +89,8 @@ const INITIAL_HUD: GameHudSnapshot = {
   buildMode: false,
   selectedBuildPiece: 'wood_foundation',
   buildValid: false,
+  buildInvalidReason: null,
+  buildRotDeg: 0,
   demolishTargetName: null,
   currentIsland: ISLANDS.find((i) => i.id === 'emerald_ruins') ?? ISLANDS[0],
   playerX: -4,
@@ -135,7 +137,7 @@ const INITIAL_HUD: GameHudSnapshot = {
     eggsWind: 0,
     eggsRocky: 0,
     eggsFlame: 0,
-    spheresStandard: 6,
+    spheresStandard: 0,
     spheresMega: 0,
     spheresGiga: 0,
     spheresUltra: 0,
@@ -152,6 +154,8 @@ const INITIAL_HUD: GameHudSnapshot = {
   nearbyStation: null,
   nearbyShrineId: null,
   statusBanner: null,
+  missionBanner: null,
+  tutorialHint: null,
   recentLoot: [],
   compassMarkers: [],
   floatingDamages: [],
@@ -261,7 +265,7 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'KeyG' && !e.repeat && !isTypingTarget(e.target)) {
+      if (e.code === 'KeyG' && !e.repeat && !isTypingTarget(e.target) && !hud.buildMode) {
         VoiceChat.setPttActive(true);
       }
       if (hud.phase === 'title' || hud.phase === 'gameover') return;
@@ -326,7 +330,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [hud.phase, activeModal, commandWheelOpen, openModal, closeModal]);
+  }, [hud.phase, hud.buildMode, activeModal, commandWheelOpen, openModal, closeModal]);
 
   const handleSaveNow = useCallback(() => {
     const savedAt = engineRef.current?.saveNow() ?? null;
@@ -435,6 +439,7 @@ export default function App() {
           onToggleBuildMode={() => engineRef.current?.toggleBuildMode()}
           onSelectBuildPiece={(id) => engineRef.current?.selectBuildPiece(id)}
           onRotateBuild={() => engineRef.current?.rotateBuildPiece()}
+          onFlipBuild={() => engineRef.current?.flipBuildPiece()}
           onSelectWeapon={(id) => engineRef.current?.selectWeapon(id)}
           onSelectSphere={(t) => engineRef.current?.selectSphere(t)}
           onSelectPartySlot={(i) => engineRef.current?.cyclePartySlot(i)}

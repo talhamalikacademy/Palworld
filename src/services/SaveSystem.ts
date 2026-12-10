@@ -121,7 +121,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       workBonus: 0,
     },
     playerHunger: 100,
-    playerPos: { x: -4, y: 5.2, z: 22, yaw: Math.PI },
+    playerPos: { x: 0, y: 1.9, z: 54, yaw: 0 },
     inventory: {
       wood: 14,
       stone: 10,
@@ -146,7 +146,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       eggsWind: 0,
       eggsRocky: 0,
       eggsFlame: 0,
-      spheresStandard: 6,
+      spheresStandard: 0,
       spheresMega: 0,
       spheresGiga: 0,
       spheresUltra: 0,
@@ -227,7 +227,7 @@ export const SaveSystem = {
         parsed.pals.length > 0 ||
         parsed.structures.length > 0 ||
         parsed.discoveredShrines.length > 0 ||
-        parsed.unlockedTech.length > 0 ||
+        parsed.unlockedTech.some((t) => t !== 'tech_feed_box') ||
         parsed.ownedWeapons.length > 1
       );
     } catch {

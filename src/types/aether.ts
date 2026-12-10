@@ -1927,6 +1927,8 @@ export interface GameHudSnapshot {
   buildMode: boolean;
   selectedBuildPiece: BuildPieceId;
   buildValid: boolean;
+  buildInvalidReason?: string | null;
+  buildRotDeg?: number;
   demolishTargetName: string | null;
   currentIsland: IslandConfig;
   playerX: number;
@@ -1983,6 +1985,16 @@ export interface GameHudSnapshot {
     | null;
   nearbyShrineId: string | null;
   statusBanner: string | null;
+  missionBanner: {
+    kind: 'mission' | 'completed';
+    eyebrow: string;
+    title: string;
+    hint?: string;
+  } | null;
+  tutorialHint: {
+    keys: string[];
+    text: string;
+  } | null;
   recentLoot: { id: number; text: string }[];
   compassMarkers: CompassMarker[];
   floatingDamages: FloatingDamage[];

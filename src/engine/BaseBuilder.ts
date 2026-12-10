@@ -162,7 +162,7 @@ export class BaseBuilder {
           x: s.x,
           y: s.y,
           z: s.z,
-          halfW: 1.5,
+          halfW: 1.56,
           height: 2.8,
           halfD: 0.22,
           rotY: s.rotY,
@@ -170,13 +170,13 @@ export class BaseBuilder {
       } else if (s.pieceId === 'doorway') {
         const cosR = Math.cos(s.rotY);
         const sinR = Math.sin(s.rotY);
-        [-1.075, 1.075].forEach((lx, idx) => {
+        [-1.135, 1.135].forEach((lx, idx) => {
           boxOut.push({
             id: `${s.id}_post_${idx}`,
             x: s.x + lx * cosR,
             y: s.y,
             z: s.z - lx * sinR,
-            halfW: 0.425,
+            halfW: 0.485,
             height: 2.8,
             halfD: 0.22,
             rotY: s.rotY,
@@ -244,9 +244,9 @@ export class BaseBuilder {
         corners.forEach(([lx, lz], idx) => {
           boxOut.push({
             id: `${s.id}_post_${idx}`,
-            x: s.x + lx * cosR - lz * sinR,
+            x: s.x + lx * cosR + lz * sinR,
             y: s.y,
-            z: s.z + lx * sinR + lz * cosR,
+            z: s.z - lx * sinR + lz * cosR,
             halfW: 0.25,
             height: 1.25,
             halfD: 0.25,
@@ -488,17 +488,17 @@ export class BaseBuilder {
         break;
       }
       case 'wall': {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(3, 2.8, 0.32), matWood);
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(3.22, 2.8, 0.32), matWood);
         wall.position.y = 1.4;
         g.add(wall);
         break;
       }
       case 'doorway': {
-        const left = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.8, 0.32), matWood);
-        left.position.set(-1.075, 1.4, 0);
-        const right = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.8, 0.32), matWood);
-        right.position.set(1.075, 1.4, 0);
-        const top = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.7, 0.32), matWood);
+        const left = new THREE.Mesh(new THREE.BoxGeometry(0.97, 2.8, 0.32), matWood);
+        left.position.set(-1.135, 1.4, 0);
+        const right = new THREE.Mesh(new THREE.BoxGeometry(0.97, 2.8, 0.32), matWood);
+        right.position.set(1.135, 1.4, 0);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.7, 0.32), matWood);
         top.position.set(0, 2.45, 0);
 
         const doorPivot = new THREE.Group();
@@ -521,22 +521,42 @@ export class BaseBuilder {
         break;
       }
       case 'window_wall': {
-        const bot = new THREE.Mesh(new THREE.BoxGeometry(3, 1.0, 0.32), matWood);
+        const bot = new THREE.Mesh(new THREE.BoxGeometry(3.22, 1.0, 0.32), matWood);
         bot.position.y = 0.5;
-        const top = new THREE.Mesh(new THREE.BoxGeometry(3, 0.7, 0.32), matWood);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.7, 0.32), matWood);
         top.position.y = 2.45;
-        const l = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.1, 0.32), matWood);
-        l.position.set(-1.125, 1.55, 0);
-        const r = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.1, 0.32), matWood);
-        r.position.set(1.125, 1.55, 0);
+        const l = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.1, 0.32), matWood);
+        l.position.set(-1.18, 1.55, 0);
+        const r = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.1, 0.32), matWood);
+        r.position.set(1.18, 1.55, 0);
         g.add(bot, top, l, r);
         break;
       }
       case 'roof': {
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(2.35, 1.4, 4), matRoof);
-        roof.rotation.y = Math.PI / 4;
-        roof.position.y = 0.7;
-        g.add(roof);
+        // Directional sloped wedge roof: tall ridge at local -Z (1.55m), low eave at local +Z (0.22m)
+        const slopeShape = new THREE.Shape();
+        slopeShape.moveTo(-1.56, 0);
+        slopeShape.lineTo(1.56, 0);
+        slopeShape.lineTo(1.56, 0.22);
+        slopeShape.lineTo(-1.56, 1.55);
+        slopeShape.closePath();
+
+        const wedgeGeo = new THREE.ExtrudeGeometry(slopeShape, {
+          depth: 3.12,
+          bevelEnabled: false,
+        });
+        wedgeGeo.translate(0, 0, -1.56);
+        wedgeGeo.rotateY(-Math.PI / 2);
+        wedgeGeo.computeVertexNormals();
+
+        const wedge = new THREE.Mesh(wedgeGeo, matRoof);
+        const ceiling = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.1, 3.12), matWood);
+        ceiling.position.y = 0.05;
+        const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.14, 0.16), matWood);
+        ridgeBeam.position.set(0, 1.52, -1.52);
+        const eaveTrim = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.12, 0.14), matWood);
+        eaveTrim.position.set(0, 0.14, 1.54);
+        g.add(ceiling, wedge, ridgeBeam, eaveTrim);
         break;
       }
       case 'stairs': {
@@ -850,13 +870,13 @@ export class BaseBuilder {
         break;
       }
       case 'wooden_fence': {
-        [-1.32, 0, 1.32].forEach((px) => {
+        [-1.44, 0, 1.44].forEach((px) => {
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 0.18), matWood);
           post.position.set(px, 0.575, 0);
           g.add(post);
         });
         [0.42, 0.84].forEach((ry) => {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(2.96, 0.12, 0.08), matWood);
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.12, 0.08), matWood);
           rail.position.set(0, ry, 0);
           g.add(rail);
         });
@@ -1161,6 +1181,10 @@ export class BaseBuilder {
     return g;
   }
 
+  public flipPreview() {
+    this.previewRotY += Math.PI;
+  }
+
   public getDemolishCandidate(playerPos: THREE.Vector3, cameraYaw: number): PlacedStructure | null {
     const fwdX = -Math.sin(cameraYaw);
     const fwdZ = -Math.cos(cameraYaw);
@@ -1168,11 +1192,13 @@ export class BaseBuilder {
     const lookZ = playerPos.z + fwdZ * 4.5;
 
     let best: PlacedStructure | null = null;
-    let bestD = 3.2;
+    let bestScore = 3.8;
     for (const s of this.structures) {
-      const d = Math.hypot(s.x - lookX, s.z - lookZ);
-      if (d < bestD) {
-        bestD = d;
+      const horizD = Math.hypot(s.x - lookX, s.z - lookZ);
+      const vertD = Math.abs(s.y + 1.0 - (playerPos.y + 1.2));
+      const score = horizD + vertD * 0.45;
+      if (horizD < 3.6 && score < bestScore) {
+        bestScore = score;
         best = s;
       }
     }
@@ -1200,6 +1226,22 @@ export class BaseBuilder {
     return { ok: true, name: spec.name };
   }
 
+  private isEdgeWallPiece(pieceId: BuildPieceId): boolean {
+    return pieceId === 'wall' || pieceId === 'doorway' || pieceId === 'window_wall' || pieceId === 'wooden_fence';
+  }
+
+  private isTallWallPiece(pieceId: BuildPieceId): boolean {
+    return pieceId === 'wall' || pieceId === 'doorway' || pieceId === 'window_wall';
+  }
+
+  private isFloorPiece(pieceId: BuildPieceId): boolean {
+    return pieceId === 'wood_foundation' || pieceId === 'stone_foundation';
+  }
+
+  private getRotIndex(rotY: number): number {
+    return ((Math.round(rotY / (Math.PI / 2)) % 4) + 4) % 4;
+  }
+
   public updatePreview(
     active: boolean,
     pieceId: BuildPieceId,
@@ -1207,11 +1249,13 @@ export class BaseBuilder {
     cameraYaw: number,
     world: Archipelago,
     inventory: Inventory,
-    unlockedTech: string[]
+    unlockedTech: string[],
+    cameraPitch = 0.25
   ) {
     if (!active) {
       if (this.previewMesh) this.previewMesh.visible = false;
       this.previewValid = false;
+      this.previewInvalidReason = null;
       return;
     }
 
@@ -1229,49 +1273,239 @@ export class BaseBuilder {
     const rawX = playerPos.x + fwdX * 5.2;
     const rawZ = playerPos.z + fwdZ * 5.2;
 
-    const snapX = Math.round(rawX / 3) * 3;
-    const snapZ = Math.round(rawZ / 3) * 3;
-    const groundY = world.getGroundHeight(snapX, snapZ);
+    const rotIdx = this.getRotIndex(this.previewRotY);
+    const isEdge = this.isEdgeWallPiece(pieceId);
+    const isFloor = this.isFloorPiece(pieceId);
+    const isMajorGrid =
+      isFloor ||
+      pieceId === 'roof' ||
+      pieceId === 'stairs' ||
+      pieceId === 'palbox' ||
+      pieceId === 'breeding_farm' ||
+      pieceId === 'berry_farm' ||
+      pieceId === 'logging_site' ||
+      pieceId === 'quarry';
 
-    let snapY = groundY;
-    if (pieceId === 'roof') {
-      snapY = groundY + 2.8;
-    }
-    for (const s of this.structures) {
-      if (
-        (s.pieceId === 'wood_foundation' || s.pieceId === 'stone_foundation') &&
-        Math.abs(s.x - snapX) < 1.6 &&
-        Math.abs(s.z - snapZ) < 1.6
-      ) {
-        if (
-          pieceId === 'wall' ||
-          pieceId === 'doorway' ||
-          pieceId === 'window_wall' ||
-          pieceId === 'stairs' ||
-          pieceId === 'wooden_fence' ||
-          pieceId === 'wooden_bed' ||
-          pieceId === 'luxury_bed' ||
-          pieceId === 'drawer_chest' ||
-          pieceId === 'nightstand' ||
-          pieceId === 'wardrobe' ||
-          pieceId === 'bookshelf' ||
-          pieceId === 'sofa' ||
-          pieceId === 'dining_table' ||
-          pieceId === 'kitchen_stove' ||
-          pieceId === 'study_desk' ||
-          pieceId === 'lantern_post' ||
-          pieceId === 'workbench' ||
-          pieceId === 'chest' ||
-          pieceId === 'pal_bed' ||
-          pieceId === 'feed_box' ||
-          pieceId === 'egg_incubator'
-        ) {
-          snapY = s.y + 0.42;
-        } else if (pieceId === 'roof') {
-          snapY = s.y + 3.2;
+    let snapX = Math.round(rawX / 3) * 3;
+    let snapZ = Math.round(rawZ / 3) * 3;
+    let snapY = world.getGroundHeight(snapX, snapZ);
+    let hasSupport = false;
+    let duplicateConflict = false;
+
+    if (isEdge) {
+      // Snap edge walls/doorways/windows/fences directly onto the 4 perimeter edges of 3x3 tiles
+      const isZAligned = rotIdx % 2 === 1;
+      if (isZAligned) {
+        snapX = Math.round((rawX - 1.5) / 3) * 3 + 1.5;
+        snapZ = Math.round(rawZ / 3) * 3;
+      } else {
+        snapX = Math.round(rawX / 3) * 3;
+        snapZ = Math.round((rawZ - 1.5) / 3) * 3 + 1.5;
+      }
+
+      const edgeGroundY = world.getGroundHeight(snapX, snapZ);
+      let foundationTop = -Infinity;
+      for (const s of this.structures) {
+        if (!this.isFloorPiece(s.pieceId)) continue;
+        if (Math.abs(s.x - snapX) <= 1.65 && Math.abs(s.z - snapZ) <= 1.65 && s.y <= playerPos.y + 1.8) {
+          const topY = s.y + (s.pieceId === 'stone_foundation' ? 0.45 : 0.4);
+          if (topY > foundationTop) foundationTop = topY;
         }
       }
+
+      let highestEdgeWallTop = -Infinity;
+      for (const s of this.structures) {
+        if (!this.isTallWallPiece(s.pieceId)) continue;
+        const sZAligned = this.getRotIndex(s.rotY) % 2 === 1;
+        if (sZAligned === isZAligned && Math.abs(s.x - snapX) < 0.35 && Math.abs(s.z - snapZ) < 0.35) {
+          const wallTop = s.y + 2.8;
+          if (wallTop > highestEdgeWallTop) highestEdgeWallTop = wallTop;
+        }
+      }
+
+      const lookingUp = cameraPitch < -0.05;
+      if (highestEdgeWallTop > -Infinity && (lookingUp || playerPos.y >= highestEdgeWallTop - 1.2)) {
+        snapY = Math.max(highestEdgeWallTop, foundationTop);
+        hasSupport = true;
+      } else if (foundationTop > -Infinity) {
+        snapY = foundationTop;
+        hasSupport = true;
+      } else {
+        snapY = edgeGroundY;
+      }
+
+      for (const s of this.structures) {
+        if (!this.isEdgeWallPiece(s.pieceId)) continue;
+        const sZAligned = this.getRotIndex(s.rotY) % 2 === 1;
+        if (
+          sZAligned === isZAligned &&
+          Math.abs(s.x - snapX) < 0.35 &&
+          Math.abs(s.z - snapZ) < 0.35 &&
+          Math.abs(s.y - snapY) < 0.6
+        ) {
+          duplicateConflict = true;
+          break;
+        }
+      }
+    } else if (pieceId === 'roof') {
+      const roofGroundY = world.getGroundHeight(snapX, snapZ);
+      let highestWallTop = -Infinity;
+      for (const s of this.structures) {
+        if (!this.isTallWallPiece(s.pieceId)) continue;
+        if (Math.abs(s.x - snapX) < 1.85 && Math.abs(s.z - snapZ) < 1.85) {
+          const wallTop = s.y + 2.8;
+          if (wallTop > highestWallTop) highestWallTop = wallTop;
+        }
+      }
+
+      let floorTop = -Infinity;
+      for (const s of this.structures) {
+        if (!this.isFloorPiece(s.pieceId)) continue;
+        if (Math.abs(s.x - snapX) < 0.5 && Math.abs(s.z - snapZ) < 0.5) {
+          const topY = s.y + (s.pieceId === 'stone_foundation' ? 0.45 : 0.4);
+          if (topY > floorTop) floorTop = topY;
+        }
+      }
+
+      if (highestWallTop > -Infinity) {
+        snapY = floorTop > highestWallTop - 0.1 && floorTop <= highestWallTop + 0.6 ? floorTop : highestWallTop;
+        hasSupport = true;
+      } else {
+        // Snap flush alongside adjacent roof pieces (e.g. overhanging eaves or multi-tile gable roofs)
+        let adjRoofY = -Infinity;
+        let bestDiff = Infinity;
+        for (const s of this.structures) {
+          if (s.pieceId !== 'roof') continue;
+          const dx = Math.abs(s.x - snapX);
+          const dz = Math.abs(s.z - snapZ);
+          if ((dx > 0.4 || dz > 0.4) && dx <= 3.1 && dz <= 3.1) {
+            const diff = Math.abs(s.y - (playerPos.y + 2.4));
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              adjRoofY = s.y;
+            }
+          }
+        }
+        if (adjRoofY > -Infinity) {
+          snapY = adjRoofY;
+          hasSupport = true;
+        } else if (floorTop > -Infinity) {
+          snapY = floorTop + 2.8;
+          hasSupport = true;
+        } else {
+          snapY = roofGroundY + 2.8;
+        }
+      }
+
+      for (const s of this.structures) {
+        if (s.pieceId === 'roof' && Math.abs(s.x - snapX) < 0.4 && Math.abs(s.z - snapZ) < 0.4 && Math.abs(s.y - snapY) < 0.6) {
+          duplicateConflict = true;
+          break;
+        }
+      }
+    } else if (isFloor) {
+      const tileGroundY = world.getGroundHeight(snapX, snapZ);
+      let highestWallTop = -Infinity;
+      for (const s of this.structures) {
+        if (!this.isTallWallPiece(s.pieceId)) continue;
+        if (Math.abs(s.x - snapX) < 1.85 && Math.abs(s.z - snapZ) < 1.85) {
+          const wallTop = s.y + 2.8;
+          if (wallTop > highestWallTop) highestWallTop = wallTop;
+        }
+      }
+
+      let hasFloorBelow = false;
+      for (const s of this.structures) {
+        if (!this.isFloorPiece(s.pieceId)) continue;
+        if (Math.abs(s.x - snapX) < 0.4 && Math.abs(s.z - snapZ) < 0.4 && s.y < highestWallTop - 0.5) {
+          hasFloorBelow = true;
+          break;
+        }
+      }
+
+      if (highestWallTop > -Infinity && (cameraPitch < -0.04 || hasFloorBelow || playerPos.y >= highestWallTop - 1.2)) {
+        snapY = highestWallTop;
+        hasSupport = true;
+      } else {
+        // Snap level with adjacent floors/foundations so connected decks never step unevenly
+        let adjFloorY = -Infinity;
+        let bestScore = Infinity;
+        for (const s of this.structures) {
+          if (!this.isFloorPiece(s.pieceId)) continue;
+          const dx = Math.abs(s.x - snapX);
+          const dz = Math.abs(s.z - snapZ);
+          if ((dx > 0.4 || dz > 0.4) && dx <= 3.1 && dz <= 3.1) {
+            if (Math.abs(s.y - tileGroundY) < 2.6 || s.y > tileGroundY + 1.5) {
+              const score = Math.abs(s.y - playerPos.y);
+              if (score < bestScore) {
+                bestScore = score;
+                adjFloorY = s.y;
+              }
+            }
+          }
+        }
+        if (adjFloorY > -Infinity) {
+          snapY = adjFloorY;
+          hasSupport = true;
+        } else {
+          snapY = tileGroundY;
+        }
+      }
+
+      for (const s of this.structures) {
+        if (
+          this.isFloorPiece(s.pieceId) &&
+          Math.abs(s.x - snapX) < 0.4 &&
+          Math.abs(s.z - snapZ) < 0.4 &&
+          Math.abs(s.y - snapY) < 0.6
+        ) {
+          duplicateConflict = true;
+          break;
+        }
+      }
+    } else if (isMajorGrid) {
+      const tileGroundY = world.getGroundHeight(snapX, snapZ);
+      let floorTop = -Infinity;
+      for (const s of this.structures) {
+        if (!this.isFloorPiece(s.pieceId)) continue;
+        if (Math.abs(s.x - snapX) < 1.6 && Math.abs(s.z - snapZ) < 1.6 && s.y <= playerPos.y + 1.5) {
+          const topY = s.y + (s.pieceId === 'stone_foundation' ? 0.45 : 0.4);
+          if (topY > floorTop) floorTop = topY;
+        }
+      }
+      if (pieceId === 'stairs' && floorTop > -Infinity) {
+        snapY = floorTop;
+        hasSupport = true;
+      } else {
+        snapY = tileGroundY;
+      }
+      if (pieceId === 'stairs') {
+        for (const s of this.structures) {
+          if (s.pieceId === 'stairs' && Math.abs(s.x - snapX) < 0.4 && Math.abs(s.z - snapZ) < 0.4 && Math.abs(s.y - snapY) < 0.6) {
+            duplicateConflict = true;
+            break;
+          }
+        }
+      }
+    } else {
+      // Furniture and crafting stations snap to a crisp 1.5m sub-grid on floors, roofs, or ground
+      snapX = Math.round(rawX / 1.5) * 1.5;
+      snapZ = Math.round(rawZ / 1.5) * 1.5;
+      const itemGroundY = world.getGroundHeight(snapX, snapZ);
+      let bestFloorTop = itemGroundY;
+      for (const s of this.structures) {
+        if (this.isFloorPiece(s.pieceId) && Math.abs(s.x - snapX) <= 1.52 && Math.abs(s.z - snapZ) <= 1.52) {
+          const topY = s.y + (s.pieceId === 'stone_foundation' ? 0.45 : 0.4);
+          if (topY <= playerPos.y + 1.6 && topY > bestFloorTop) {
+            bestFloorTop = topY;
+            hasSupport = true;
+          }
+        }
+      }
+      snapY = bestFloorTop;
     }
+
+    const groundY = world.getGroundHeight(snapX, snapZ);
 
     this.previewPos.set(snapX, snapY, snapZ);
     this.previewMesh.position.copy(this.previewPos);
@@ -1280,7 +1514,7 @@ export class BaseBuilder {
     const spec = BUILD_PIECES.find((p) => p.id === pieceId)!;
     const hasTech = !spec.techId || unlockedTech.includes(spec.techId);
     const canAfford = this.canAfford(spec.cost, inventory);
-    const onDryLand = groundY >= 0.4;
+    const onDryLand = groundY >= 0.4 || (hasSupport && snapY >= 0.6);
     const palboxLimitOk = pieceId !== 'palbox' || !this.getPalboxPos();
 
     let slopeOk = true;
@@ -1305,12 +1539,10 @@ export class BaseBuilder {
         if (sh < minH) minH = sh;
         if (sh > maxH) maxH = sh;
       }
-      // 15 degree max slope across 3.5m radius (~0.94m per half-span -> ~1.35m full span)
       if (slopeOk && maxH - minH > 1.35) {
         slopeOk = false;
       }
 
-      // Check rock/tree/cave colliders clearance
       for (const col of world.staticColliders) {
         if (col.y < -50) continue;
         if (Math.hypot(snapX - col.x, snapZ - col.z) < col.radius + 2.4) {
@@ -1327,7 +1559,6 @@ export class BaseBuilder {
         }
       }
 
-      // Check Teleport Shrines & Alpha Boss Zones clearance
       for (const sh of SHRINE_CONFIGS) {
         if (Math.hypot(snapX - sh.x, snapZ - sh.z) < 16) {
           bossSafeOk = false;
@@ -1336,14 +1567,18 @@ export class BaseBuilder {
       }
       if (bossSafeOk) {
         const bossCoords: [number, number][] = [
-          [8, -16],
-          [-186, -28],
-          [-8, -232],
-          [204, -26],
-          [158, -242],
+          [106, -68],
+          [-134, -116],
+          [145, 195],
+          [-252, -348],
+          [-245, -155],
+          [206, 258],
+          [115, -655],
+          [-688, 372],
+          [602, -582],
         ];
         for (const [bx, bz] of bossCoords) {
-          if (Math.hypot(snapX - bx, snapZ - bz) < 30) {
+          if (Math.hypot(snapX - bx, snapZ - bz) < 28) {
             bossSafeOk = false;
             break;
           }
@@ -1357,6 +1592,10 @@ export class BaseBuilder {
       this.previewInvalidReason = 'Home Terminal is already placed!';
     } else if (!canAfford) {
       this.previewInvalidReason = 'Not enough wood, stone, or materials!';
+    } else if (duplicateConflict) {
+      this.previewInvalidReason = isEdge
+        ? 'Piece already built on this edge — Turn [R] or move'
+        : 'Structure already built at this spot';
     } else if (!onDryLand) {
       this.previewInvalidReason = 'Cannot build in deep water';
     } else if (!slopeOk) {
@@ -1364,13 +1603,20 @@ export class BaseBuilder {
     } else if (!clearanceOk) {
       this.previewInvalidReason = 'Blocked by trees, rocks, or cave entrance';
     } else if (!bossSafeOk) {
-      this.previewInvalidReason = 'Too close to a Teleport Shrine or Giant Boss territory';
+      this.previewInvalidReason = 'Too close to a Teleport Shrine or Alpha Boss territory';
     } else {
       this.previewInvalidReason = null;
     }
 
     this.previewValid =
-      hasTech && canAfford && onDryLand && palboxLimitOk && slopeOk && clearanceOk && bossSafeOk;
+      hasTech &&
+      canAfford &&
+      !duplicateConflict &&
+      onDryLand &&
+      palboxLimitOk &&
+      slopeOk &&
+      clearanceOk &&
+      bossSafeOk;
     this.previewMat.color.setHex(this.previewValid ? 0x22c55e : 0xef4444);
   }
 

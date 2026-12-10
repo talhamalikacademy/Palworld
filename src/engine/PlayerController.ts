@@ -80,6 +80,7 @@ export class PlayerController {
   private attackComboStep = 1;
   private isHeavySlamAnim = false;
   private stepTimer = 0;
+  private cutsceneStandProgress = 1;
 
   constructor(scene: THREE.Scene) {
     this.weaponMeshes = {
@@ -551,6 +552,11 @@ export class PlayerController {
     return out;
   }
 
+  public setCutscenePose(hidden: boolean, standProgress = 1) {
+    this.root.visible = !hidden;
+    this.cutsceneStandProgress = THREE.MathUtils.clamp(standProgress, 0, 1);
+  }
+
   public update(
     dt: number,
     elapsed: number,
@@ -560,7 +566,8 @@ export class PlayerController {
     baseBuilder: BaseBuilder,
     physics: PhysicsWorld,
     dynamicEntities: DynamicEntityCollider[],
-    camera: THREE.PerspectiveCamera
+    camera: THREE.PerspectiveCamera,
+    skipCamera = false
   ): { staminaDrain: number; staminaRegen: number; hitUpdraft: boolean } {
     let staminaDrain = 0;
     let staminaRegen = 0;
@@ -726,8 +733,9 @@ export class PlayerController {
       }
     }
 
-    // Seated mount pose vs walking stride
-    this.bodyPivot.position.y = this.mountedMode !== null ? 0.55 : 0;
+    // Seated mount pose vs wake-up stand transition vs walking stride
+    const standOffset = (1 - this.cutsceneStandProgress) * -0.68;
+    this.bodyPivot.position.y = (this.mountedMode !== null ? 0.55 : 0) + standOffset;
     const stride = !isRiding && this.onGround && horizSpeed > 0.5 ? Math.sin(elapsed * (canSprint ? 13 : 9)) : 0;
     this.leftLeg.rotation.x = isRiding ? -0.78 : stride * 0.65;
     this.rightLeg.rotation.x = isRiding ? -0.78 : -stride * 0.65;
@@ -819,8 +827,10 @@ export class PlayerController {
     );
 
     const resolvedCam = physics.resolveCameraPosition(_camTarget, _camGoal, world, baseBuilder);
-    camera.position.lerp(resolvedCam, Math.min(1, dt * 18));
-    camera.lookAt(_camTarget);
+    if (!skipCamera) {
+      camera.position.lerp(resolvedCam, Math.min(1, dt * 18));
+      camera.lookAt(_camTarget);
+    }
 
     return { staminaDrain, staminaRegen, hitUpdraft };
   }

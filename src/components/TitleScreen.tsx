@@ -46,7 +46,7 @@ export function TitleScreen({
         <div className="flex flex-wrap items-center gap-2">
           <PWAInstallButton compact />
 
-          <div className="flex items-center gap-1 bg-slate-950/78 backdrop-blur-sm rounded-xl p-1 shadow-lg">
+          <div className="flex items-center gap-1 bg-slate-950/84 border border-white/10 rounded-xl p-1 shadow-lg">
             {(['low', 'medium', 'high'] as QualityLevel[]).map((q) => (
               <button
                 key={q}
@@ -66,7 +66,7 @@ export function TitleScreen({
           <button
             type="button"
             onClick={onToggleMute}
-            className="p-2.5 rounded-xl bg-slate-950/78 backdrop-blur-sm text-slate-200 hover:text-white cursor-pointer shadow-lg"
+            className="p-2.5 rounded-xl bg-slate-950/84 border border-white/10 text-slate-200 hover:text-white cursor-pointer shadow-lg"
             aria-label={muted ? 'Turn sound on' : 'Turn sound off'}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -76,7 +76,7 @@ export function TitleScreen({
 
       {/* Bottom Hero Title & Primary Actions */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pointer-events-auto">
-        <div className="max-w-xl bg-slate-950/84 backdrop-blur-sm rounded-2xl p-6 shadow-2xl">
+        <div className="max-w-xl bg-slate-950/88 border border-white/10 rounded-2xl p-6 shadow-2xl">
           <p className="text-xs font-medium text-sky-300 mb-1.5">
             Windswept Hills · Bamboo Grove · Eastern Wilds · Desiccated Desert · Isle of Silence · Mount Obsidian · Astral Mountains · Sakurajima · Feybreak
           </p>
@@ -114,7 +114,7 @@ export function TitleScreen({
         </div>
 
         {/* Clean Contained Control Pills Inside Box */}
-        <div className="hidden lg:block w-80 bg-slate-950/84 backdrop-blur-sm rounded-2xl p-4 shadow-xl space-y-2.5">
+        <div className="hidden lg:block w-80 bg-slate-950/88 border border-white/10 rounded-2xl p-4 shadow-xl space-y-2.5">
           <div className="text-xs font-semibold text-white">Quick Controls</div>
           <div className="grid grid-cols-2 gap-1.5 text-[11px]">
             {TITLE_CONTROL_ITEMS.map((item) => (

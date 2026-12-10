@@ -137,6 +137,16 @@ export interface CaveRoofVolume {
   ceilingY: number;
 }
 
+export interface WalkableDeck {
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+  rotY: number;
+  startY: number;
+  endY: number;
+}
+
 export class Archipelago {
   public readonly group = new THREE.Group();
   public readonly updrafts: UpdraftZone[] = [];
@@ -147,6 +157,7 @@ export class Archipelago {
   public readonly worldEggs: WorldEggObject[] = [];
   public readonly staticColliders: CylinderCollider[] = [];
   public readonly caveRoofVolumes: CaveRoofVolume[] = [];
+  public readonly walkableDecks: WalkableDeck[] = [];
   private colliderGrid = new Map<string, CylinderCollider[]>();
   private harvestColliderMap = new Map<string, CylinderCollider>();
   private turbineRotors: THREE.Object3D[] = [];
@@ -164,8 +175,8 @@ export class Archipelago {
   private worldTreeParticles: THREE.Points | null = null;
   private updateTick = 0;
   private terrainGridHeights: Float32Array | null = null;
-  private terrainSegX = 320;
-  private terrainSegZ = 280;
+  private terrainSegX = 400;
+  private terrainSegZ = 340;
 
   // Shared Shrine materials so 110 statues render with minimal WebGL state changes
   private shrineCrystalLockedMat = new THREE.MeshStandardMaterial({
@@ -508,14 +519,17 @@ export class Archipelago {
 
         if (w.cinder > 0.3 && isMagmaVein(wx, wz)) {
           tmpCol.copy(colMagma);
-        } else if (slope > 0.42) {
-          tmpCol.lerp(colSlate, THREE.MathUtils.clamp((slope - 0.38) * 1.35, 0, 0.84));
+        } else if (slope > 0.34) {
+          const cliffAmt = THREE.MathUtils.clamp((slope - 0.32) * 1.65, 0, 0.94);
+          const strata = Math.sin(wy * 1.45 + wx * 0.08) * 0.05;
+          const rockCol = colSlate.clone().offsetHSL(0, 0, strata);
+          tmpCol.lerp(rockCol, cliffAmt);
         }
 
         if (wy > 1.8 && w.emerald + w.zephyr + w.jade > 0.4) {
           const pathMask = getTrailMask(wx, wz);
           if (pathMask > 0.12) {
-            tmpCol.lerp(colDirtPath, pathMask * 0.78);
+            tmpCol.lerp(colDirtPath, pathMask * 0.82);
           }
         }
       }
@@ -531,7 +545,7 @@ export class Archipelago {
     const mat = new THREE.MeshStandardMaterial({
       map: terrainTex,
       bumpMap: terrainBump,
-      bumpScale: 0.42,
+      bumpScale: 0.56,
       vertexColors: true,
       roughness: 0.92,
       metalness: 0.02,
@@ -549,49 +563,281 @@ export class Archipelago {
     const plazaMat = new THREE.MeshStandardMaterial({
       map: stoneTex,
       roughness: 0.9,
-      metalness: 0.05,
+      metalness: 0.04,
     });
     const pillarMat = new THREE.MeshStandardMaterial({
-      color: 0x8b959e,
+      map: stoneTex,
+      color: 0x9aa2a8,
       roughness: 0.88,
     });
+    const mossStoneMat = new THREE.MeshStandardMaterial({
+      map: stoneTex,
+      color: 0x6f8463,
+      roughness: 0.92,
+    });
+    const cliffRockMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.45,
+      color: 0x7e848c,
+      roughness: 0.93,
+    });
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0x6b4c34,
+      roughness: 0.9,
+    });
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xfdba74 });
 
-    const floor = new THREE.Mesh(new THREE.CylinderGeometry(18, 19, 0.7, 36), plazaMat);
-    floor.position.set(0, 4.4, 0);
-    floor.receiveShadow = true;
-    this.group.add(floor);
+    // 1. Plateau of Beginnings Flagstone Plaza around (8, 11.4, 2)
+    const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(16, 17, 0.5, 24), plazaMat);
+    plazaDisc.position.set(8, 11.2, 4);
+    plazaDisc.receiveShadow = true;
+    this.group.add(plazaDisc);
 
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(14.5, 0.45, 8, 36), pillarMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(0, 4.78, 0);
-    ring.receiveShadow = true;
-    this.group.add(ring);
+    // 2. Carved Mossy Stone Stairway Flights rising from Spawn Cove (z=45 -> z=21)
+    const buildStoneStairFlight = (
+      cx: number,
+      startZ: number,
+      endZ: number,
+      startY: number,
+      endY: number,
+      width: number,
+      steps: number
+    ) => {
+      const len = Math.abs(startZ - endZ);
+      const stepD = len / steps;
+      const stepH = (endY - startY) / steps;
+      const stepGeo = new THREE.BoxGeometry(width, Math.max(0.35, stepH + 0.25), stepD + 0.18);
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const sy = THREE.MathUtils.lerp(startY, endY, t);
+        const sz = THREE.MathUtils.lerp(startZ, endZ, t);
+        const step = new THREE.Mesh(stepGeo, i % 3 === 0 ? mossStoneMat : pillarMat);
+        step.position.set(cx, sy - 0.14, sz);
+        step.castShadow = true;
+        step.receiveShadow = true;
+        this.group.add(step);
+      }
+      // Flanking carved stone curbs
+      const slopeLen = Math.hypot(len, endY - startY);
+      const pitch = Math.atan2(endY - startY, len);
+      const curbGeo = new THREE.BoxGeometry(0.68, 0.95, slopeLen);
+      [-width * 0.5 - 0.28, width * 0.5 + 0.28].forEach((ox) => {
+        const curb = new THREE.Mesh(curbGeo, mossStoneMat);
+        curb.position.set(cx + ox, (startY + endY) * 0.5 + 0.18, (startZ + endZ) * 0.5);
+        curb.rotation.x = pitch;
+        curb.castShadow = true;
+        curb.receiveShadow = true;
+        this.group.add(curb);
+      });
+      this.walkableDecks.push({
+        x: cx,
+        z: (startZ + endZ) * 0.5,
+        halfW: width * 0.5 + 0.2,
+        halfD: len * 0.5 + 0.4,
+        rotY: 0,
+        startY,
+        endY,
+      });
+    };
 
-    for (let i = 0; i < 10; i++) {
-      const ang = (i / 10) * Math.PI * 2;
-      const px = Math.cos(ang) * 16.2;
-      const pz = Math.sin(ang) * 16.2;
-      const h = 3.2 + (i % 3) * 2.1;
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.82, h, 10), pillarMat);
-      col.position.set(px, 4.6 + h * 0.5, pz);
+    buildStoneStairFlight(0, 44, 33, 2.5, 6.7, 6.2, 12);
+    buildStoneStairFlight(0, 32.5, 21, 6.85, 11.45, 6.2, 13);
+
+    // 3. Ancient Fluted Stone Colonnade & Ruined Gatehouse Framing the Teleport Shrine (Screenshot 3)
+    const pillarGeo = new THREE.CylinderGeometry(0.86, 1.05, 8.6, 12);
+    const plinthGeo = new THREE.BoxGeometry(2.4, 1.35, 2.4);
+    const capGeo = new THREE.BoxGeometry(2.3, 0.72, 2.3);
+    const colPairs: [number, number, number][] = [
+      [-4.9, 6.9, 32],
+      [4.9, 6.9, 32],
+      [-5.1, 8.9, 27],
+      [5.1, 8.9, 27],
+      [-5.3, 11.1, 22],
+      [5.3, 11.1, 22],
+      [-5.8, 11.4, 16.5],
+      [5.8, 11.4, 16.5],
+    ];
+    colPairs.forEach(([px, baseY, pz], idx) => {
+      const plinth = new THREE.Mesh(plinthGeo, mossStoneMat);
+      plinth.position.set(px, baseY + 0.55, pz);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      this.group.add(plinth);
+
+      const pHeight = idx >= 6 ? 6.6 : 8.6;
+      const col = new THREE.Mesh(pillarGeo, idx % 2 === 0 ? pillarMat : mossStoneMat);
+      col.scale.y = pHeight / 8.6;
+      col.position.set(px, baseY + 1.1 + pHeight * 0.5, pz);
       col.castShadow = true;
       col.receiveShadow = true;
       this.group.add(col);
+
+      const cap = new THREE.Mesh(capGeo, pillarMat);
+      cap.position.set(px, baseY + 1.1 + pHeight + 0.3, pz);
+      cap.castShadow = true;
+      this.group.add(cap);
+
       this.staticColliders.push({
-        id: `ruin_col_${i}`,
+        id: `colonnade_${idx}`,
         x: px,
-        y: 4.5,
+        y: baseY,
         z: pz,
-        radius: 0.9,
-        height: h + 0.8,
+        radius: 1.2,
+        height: pHeight + 2,
       });
 
-      if (i % 2 === 0) {
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.78, 0.55, 10), pillarMat);
-        cap.position.set(px, 4.6 + h + 0.25, pz);
-        this.group.add(cap);
+      // Wall sconces & warm torch lights on inner pillars
+      if (idx === 2 || idx === 3 || idx === 4 || idx === 5) {
+        const inward = px < 0 ? 0.95 : -0.95;
+        const sconce = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.08, 0.75, 6), woodMat);
+        sconce.position.set(px + inward, baseY + 3.8, pz);
+        sconce.rotation.z = px < 0 ? -0.35 : 0.35;
+        this.group.add(sconce);
+
+        const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), flameMat);
+        flame.position.set(px + inward * 1.15, baseY + 4.25, pz);
+        this.group.add(flame);
+
+        if (idx === 2 || idx === 5) {
+          const tLight = new THREE.PointLight(0xffedd5, 1.4, 16);
+          tLight.position.set(px + inward * 1.2, baseY + 4.35, pz);
+          this.group.add(tLight);
+        }
       }
-    }
+    });
+
+    // Broken stone arch lintels connecting outer columns
+    const lintelGeo = new THREE.BoxGeometry(2.1, 1.15, 6.2);
+    [
+      [-5.2, 18.2, 24.5],
+      [5.2, 18.2, 24.5],
+    ].forEach(([lx, ly, lz]) => {
+      const lintel = new THREE.Mesh(lintelGeo, mossStoneMat);
+      lintel.position.set(lx, ly, lz);
+      lintel.castShadow = true;
+      this.group.add(lintel);
+    });
+
+    // 4. Plateau Rim Ruined Low Walls (leaving panoramic central overlook into Emerald Valley!)
+    const rimSegments: [number, number, number, number, number][] = [
+      [-17, 11.4, -18.5, 10.5, 2.9],
+      [18, 11.4, -18.5, 11.5, 3.2],
+      [25, 11.4, -6, 3.2, 11.0],
+      [-22, 11.4, 8, 3.4, 9.0],
+    ];
+    rimSegments.forEach(([rx, ry, rz, rw, rd], idx) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(rw, 2.4, rd), idx % 2 === 0 ? pillarMat : mossStoneMat);
+      wall.position.set(rx, ry + 1.1, rz);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      this.group.add(wall);
+      this.staticColliders.push({
+        id: `rim_wall_${idx}`,
+        x: rx,
+        y: ry,
+        z: rz,
+        radius: Math.max(rw, rd) * 0.46,
+        height: 2.6,
+      });
+    });
+
+    // 5. Crumbling Stone Watchtower on Western Bluff (-28, -18) (Screenshot 5)
+    const towerX = -28;
+    const towerZ = -18;
+    const towerY = Math.max(10.5, this.getGroundHeight(towerX, towerZ));
+    const towerBase = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.9, 8.8, 10), pillarMat);
+    towerBase.position.set(towerX, towerY + 4.2, towerZ);
+    towerBase.castShadow = true;
+    towerBase.receiveShadow = true;
+    this.group.add(towerBase);
+    const towerTop = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.4, 2.2, 8, 1, false, 0, Math.PI * 1.45), mossStoneMat);
+    towerTop.position.set(towerX, towerY + 9.2, towerZ);
+    towerTop.rotation.y = 0.6;
+    towerTop.castShadow = true;
+    this.group.add(towerTop);
+    this.staticColliders.push({
+      id: 'west_watchtower',
+      x: towerX,
+      y: towerY,
+      z: towerZ,
+      radius: 3.7,
+      height: 11,
+    });
+
+    // 6. Two Weathered Timber & Stone Valley Bridges across the Emerald River (Screenshot 5)
+    const buildValleyBridge = (bx: number, bz: number, rotY: number, length: number, width: number) => {
+      const bridgeY = 1.65;
+      const bg = new THREE.Group();
+      bg.position.set(bx, bridgeY, bz);
+      bg.rotation.y = rotY;
+
+      const plankGeo = new THREE.BoxGeometry(width, 0.28, length);
+      const deck = new THREE.Mesh(plankGeo, woodMat);
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      bg.add(deck);
+
+      // Cross-beam planks & piers
+      const pierGeo = new THREE.CylinderGeometry(0.42, 0.55, 4.2, 7);
+      [-length * 0.34, 0, length * 0.34].forEach((pz) => {
+        [-width * 0.42, width * 0.42].forEach((px) => {
+          const pier = new THREE.Mesh(pierGeo, mossStoneMat);
+          pier.position.set(px, -1.9, pz);
+          bg.add(pier);
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.15, 0.24), woodMat);
+          post.position.set(px, 0.65, pz);
+          bg.add(post);
+        });
+      });
+
+      const railGeo = new THREE.BoxGeometry(0.16, 0.16, length);
+      [-width * 0.44, width * 0.44].forEach((px) => {
+        const rail = new THREE.Mesh(railGeo, woodMat);
+        rail.position.set(px, 1.05, 0);
+        bg.add(rail);
+      });
+
+      this.group.add(bg);
+      this.walkableDecks.push({
+        x: bx,
+        z: bz,
+        halfW: width * 0.5,
+        halfD: length * 0.5 + 1.2,
+        rotY,
+        startY: bridgeY + 0.16,
+        endY: bridgeY + 0.16,
+      });
+    };
+
+    buildValleyBridge(-34, -98, 0.08, 22, 4.8);
+    buildValleyBridge(46, -107, -0.05, 22, 4.8);
+
+    // 7. Instanced Mossy Cliff Crag Boulders lining Cove, Colonnade Pass & Plateau Escarpment
+    const cragSpecs: [number, number, number, number][] = [
+      [-12, 42, 3.6, 2.8], [-16, 36, 4.4, 3.6], [-19, 26, 5.2, 4.5], [-14, 16, 4.2, 3.5],
+      [12, 42, 3.8, 2.8], [16, 35, 4.6, 3.8], [19, 25, 5.0, 4.4], [14, 17, 4.0, 3.3],
+      [-24, 48, 3.8, 2.4], [-31, 41, 4.5, 3.2], [24, 49, 3.9, 2.6], [30, 42, 4.4, 3.2],
+      [-10, -24, 3.8, 2.6], [-22, -26, 4.6, 3.4], [12, -25, 3.5, 2.5], [26, -24, 4.2, 3.1],
+      [-40, -14, 5.0, 3.8], [-54, -22, 5.4, 4.2], [44, -18, 4.6, 3.5], [58, -32, 5.2, 4.0],
+      [-68, -76, 4.8, 3.6], [74, -74, 4.6, 3.5], [-92, -102, 5.5, 4.4],
+    ];
+    const cragGeo = new THREE.DodecahedronGeometry(1.0, 1);
+    const cragInst = new THREE.InstancedMesh(cragGeo, cliffRockMat, cragSpecs.length);
+    const dummy = new THREE.Object3D();
+    cragSpecs.forEach(([cx, cz, sx, sy], idx) => {
+      const cy = this.getGroundHeight(cx, cz);
+      dummy.position.set(cx, cy + sy * 0.25, cz);
+      dummy.rotation.set(idx * 0.4, idx * 1.1, idx * 0.25);
+      dummy.scale.set(sx, sy, sx * 0.85);
+      dummy.updateMatrix();
+      cragInst.setMatrixAt(idx, dummy.matrix);
+    });
+    cragInst.castShadow = true;
+    cragInst.receiveShadow = true;
+    cragInst.computeBoundingSphere();
+    this.group.add(cragInst);
   }
 
   private buildZephyrWindTurbines() {
@@ -669,6 +915,7 @@ export class Archipelago {
     const lavaGeo = new THREE.TubeGeometry(lavaCurve, 28, 3.2, 8, false);
     const lavaMat = new THREE.ShaderMaterial({
       uniforms: this.lavaUniforms,
+      fog: false,
       vertexShader: `
         varying vec2 vUv;
         void main() {
@@ -681,9 +928,9 @@ export class Archipelago {
         varying vec2 vUv;
         void main() {
           float flow = sin(vUv.x * 28.0 - uTime * 3.2) * cos(vUv.y * 12.0 + uTime * 1.4);
-          vec3 crust = vec3(0.55, 0.11, 0.04);
-          vec3 magma = vec3(1.0, 0.45, 0.05);
-          vec3 bright = vec3(1.0, 0.92, 0.4);
+          vec3 crust = vec3(0.68, 0.22, 0.08);
+          vec3 magma = vec3(1.0, 0.56, 0.14);
+          vec3 bright = vec3(1.0, 0.92, 0.52);
           vec3 col = mix(crust, magma, smoothstep(-0.3, 0.3, flow));
           col = mix(col, bright, smoothstep(0.45, 0.85, flow));
           gl_FragColor = vec4(col, 1.0);
@@ -692,6 +939,23 @@ export class Archipelago {
     });
     const lavaMesh = new THREE.Mesh(lavaGeo, lavaMat);
     this.group.add(lavaMesh);
+
+    const fissureRoutes: THREE.Vector3[][] = [
+      [
+        new THREE.Vector3(vx + 6, topY * 0.92, vz - 10),
+        new THREE.Vector3(vx + 28, topY * 0.62, vz - 28),
+        new THREE.Vector3(vx + 56, topY * 0.31, vz - 44),
+      ],
+      [
+        new THREE.Vector3(vx - 8, topY * 0.88, vz - 12),
+        new THREE.Vector3(vx + 12, topY * 0.54, vz - 36),
+        new THREE.Vector3(vx + 30, topY * 0.24, vz - 54),
+      ],
+    ];
+    fissureRoutes.forEach((pts) => {
+      const fGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 2.5, 6, false);
+      this.group.add(new THREE.Mesh(fGeo, lavaMat));
+    });
 
     const obsMat = new THREE.MeshStandardMaterial({
       color: 0x1e1b2e,
@@ -729,6 +993,7 @@ export class Archipelago {
 
     const treeGroup = new THREE.Group();
     treeGroup.position.set(tx, gy, tz);
+    treeGroup.scale.setScalar(2.15);
 
     const trunkPts = [
       new THREE.Vector2(18, 0),
@@ -750,26 +1015,26 @@ export class Archipelago {
       x: tx,
       y: gy,
       z: tz,
-      radius: 14.5,
-      height: 86,
+      radius: 28,
+      height: 180,
     });
 
     const canopyMat = new THREE.MeshStandardMaterial({
       color: 0x6ee7b7,
       emissive: 0x10b981,
-      emissiveIntensity: 0.38,
+      emissiveIntensity: 0.42,
       roughness: 0.72,
     });
     const clusters: [number, number, number, number][] = [
-      [0, 88, 0, 42],
-      [-28, 78, 12, 28],
-      [26, 80, -10, 30],
-      [8, 96, 22, 26],
-      [-14, 94, -22, 26],
+      [0, 88, 0, 44],
+      [-28, 78, 12, 30],
+      [26, 80, -10, 32],
+      [8, 96, 22, 28],
+      [-14, 94, -22, 28],
     ];
     clusters.forEach(([cx, cy, cz, cr]) => {
       const dome = new THREE.Mesh(new THREE.SphereGeometry(cr, 18, 14), canopyMat);
-      dome.scale.set(1.2, 0.56, 1.2);
+      dome.scale.set(1.25, 0.58, 1.25);
       dome.position.set(cx, cy, cz);
       treeGroup.add(dome);
     });
@@ -787,7 +1052,7 @@ export class Archipelago {
     moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
     const moteMat = new THREE.PointsMaterial({
       color: 0xa7f3d0,
-      size: 1.6,
+      size: 2.4,
       transparent: true,
       opacity: 0.85,
     });
@@ -886,9 +1151,11 @@ export class Archipelago {
 
   private buildCaves() {
     const caveConfigs = [
-      { id: 'cave_emerald', name: 'Emerald Grotto', x: 44, z: 32, entranceYaw: -Math.PI * 0.5, rockHex: 0x64748b, crystalHex: 0x22d3ee },
+      { id: 'cave_emerald', name: 'Emerald Hillside Grotto', x: 106, z: -68, entranceYaw: -Math.PI * 0.75, rockHex: 0x64748b, crystalHex: 0x22d3ee },
       { id: 'cave_zephyr', name: 'Zephyr Sea Cavern', x: -205, z: -125, entranceYaw: Math.PI * 0.5, rockHex: 0x475569, crystalHex: 0x38bdf8 },
-      { id: 'cave_cinder', name: 'Obsidian Cave', x: -610, z: 385, entranceYaw: -Math.PI * 0.5, rockHex: 0x27272a, crystalHex: 0xf97316 },
+      { id: 'cave_cinder', name: 'Obsidian Cave', x: -688, z: 372, entranceYaw: -Math.PI * 0.25, rockHex: 0x27272a, crystalHex: 0xf97316 },
+      { id: 'cave_frost', name: 'Astral Ice Cavern', x: 96, z: -622, entranceYaw: Math.PI * 0.15, rockHex: 0x60a5fa, crystalHex: 0x67e8f9 },
+      { id: 'cave_desert', name: 'Sunspire Canyon Cavern', x: 602, z: -582, entranceYaw: Math.PI * 0.65, rockHex: 0xb45309, crystalHex: 0xfbbf24 },
     ];
 
     const crystalGeo = new THREE.OctahedronGeometry(0.58, 0);
@@ -1381,6 +1648,7 @@ export class Archipelago {
       { cx: -38, cz: 46, r: 9.5, count: 10 },
       { cx: -66, cz: 118, r: 16, count: 10 },
       { cx: -124, cz: 26, r: 16, count: 8 },
+      { cx: 145, cz: 195, r: 14, count: 10 },
     ];
     const fishPalette = [0xfb923c, 0x38bdf8, 0xfacc15, 0xf472b6, 0x22d3ee];
 
@@ -1424,25 +1692,28 @@ export class Archipelago {
     for (const isl of ISLANDS) {
       if (isl.biomeKind === 'cinder' || isl.biomeKind === 'desert') continue;
       const isCore = isl.row === 0;
-      const grassCount = isl.id === 'emerald_ruins' ? 2000 : isCore ? 300 : 70;
-      const flowerPalette = [0xfef08a, 0xfda4af, 0x93c5fd, 0xfdba74];
+      const grassCount = isl.id === 'emerald_ruins' ? 2800 : isCore ? 340 : 75;
+      const flowerPalette = [0xfef08a, 0xfda4af, 0xffffff, 0xf472b6, 0x93c5fd];
 
       for (let g = 0; g < grassCount; g++) {
         const ang = hash2D(g * 1.91, isl.centerX + 5) * Math.PI * 2;
-        const rad = (0.06 + Math.sqrt(hash2D(isl.centerZ + 9, g * 3.17)) * 0.86) * isl.radius;
+        const rad = (0.04 + Math.sqrt(hash2D(isl.centerZ + 9, g * 3.17)) * 0.92) * isl.radius;
         const x = isl.centerX + Math.cos(ang) * rad;
         const z = isl.centerZ + Math.sin(ang) * rad;
         if (
           isl.id === 'emerald_ruins' &&
-          (Math.hypot(x, z) < 17 ||
-            Math.hypot(x + 10, z - 17) < 8.5 ||
-            Math.hypot(x + 38, z - 46) < 16)
+          (Math.hypot(x - 14, z - 12) < 6.5 ||
+            (Math.abs(x) < 4.2 && z > 19 && z < 46) ||
+            Math.hypot(x + 38, z - 46) < 15)
         ) {
           continue;
         }
         if (this.caveRoofVolumes.some((cv) => Math.hypot(x - cv.x, z - cv.z) < cv.radius + 2.0)) continue;
         const y = this.getGroundHeight(x, z);
-        if (y < 1.8 || y > 18) continue;
+        if (y < 1.65 || y > 28) continue;
+        const hx = this.getGroundHeight(x + 1.5, z);
+        const hz = this.getGroundHeight(x, z + 1.5);
+        if (Math.hypot(hx - y, hz - y) > 1.2) continue;
 
         const s = 0.82 + hash2D(x * 0.7, z * 0.7) * 0.92;
         dummy.position.set(x, y, z);
@@ -1459,9 +1730,9 @@ export class Archipelago {
         }
         grassColors.push(tmpCol.clone());
 
-        if (g % 14 === 0 && isl.biomeKind !== 'frost') {
+        if (g % 9 === 0 && isl.biomeKind !== 'frost') {
           dummy.position.set(x + 0.15, y + 0.34, z - 0.1);
-          dummy.scale.setScalar(0.16 + (g % 3) * 0.04);
+          dummy.scale.setScalar(0.18 + (g % 3) * 0.045);
           dummy.updateMatrix();
           flowerPositions.push(dummy.matrix.clone());
           flowerColors.push(new THREE.Color(flowerPalette[g % flowerPalette.length]));
@@ -1623,13 +1894,13 @@ export class Archipelago {
     const mushroomStemMat = new THREE.MeshStandardMaterial({ color: 0xf4ead2, roughness: 0.82 });
     const mushroomCapMat = new THREE.MeshStandardMaterial({ color: 0xc96528, roughness: 0.65 });
 
-    const rootFlareGeo = new THREE.CylinderGeometry(0.42, 0.72, 0.75, 7);
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.43, 3.8, 8);
-    const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.55, 1);
-    const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.18, 1);
-    const pineTier1Geo = new THREE.ConeGeometry(2.15, 2.55, 8);
-    const pineTier2Geo = new THREE.ConeGeometry(1.58, 2.2, 8);
-    const pineTier3Geo = new THREE.ConeGeometry(1.02, 1.8, 7);
+    const rootFlareGeo = new THREE.CylinderGeometry(0.45, 0.78, 0.85, 7);
+    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.5, 4.9, 8);
+    const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.85, 1);
+    const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.42, 1);
+    const pineTier1Geo = new THREE.ConeGeometry(2.45, 2.95, 8);
+    const pineTier2Geo = new THREE.ConeGeometry(1.85, 2.55, 8);
+    const pineTier3Geo = new THREE.ConeGeometry(1.22, 2.05, 7);
     const logGeo = new THREE.CylinderGeometry(0.36, 0.42, 2.5, 8);
     const appleGeo = new THREE.SphereGeometry(0.2, 8, 6);
     const rockGeo = new THREE.DodecahedronGeometry(1.16, 1);
@@ -1650,15 +1921,20 @@ export class Archipelago {
     ) => {
       const y = this.getGroundHeight(x, z);
       if (y < 1.3) return;
-      if (SHRINE_CONFIGS.some((s) => Math.hypot(x - s.x, z - s.z) < 6.0)) return;
+      if (SHRINE_CONFIGS.some((s) => Math.hypot(x - s.x, z - s.z) < 6.5)) return;
       if (STRANGER_CAMPS.some((c) => Math.hypot(x - c.x, z - c.z) < 8.5)) return;
       if (this.caveRoofVolumes.some((cv) => Math.hypot(x - cv.x, z - cv.z) < cv.radius + 2.5)) return;
+      if (Math.abs(x) < 9.5 && z > 15 && z < 49) return;
+      if (Math.hypot(x + 34, z + 98) < 12 || Math.hypot(x - 46, z + 107) < 12) return;
 
       const g = new THREE.Group();
       g.position.set(x, y, z);
       const visual = new THREE.Group();
       const yawSeed = hash2D(x * 1.3, z * 1.7) * Math.PI * 2;
-      const scaleVar = 0.92 + hash2D(z * 0.8, x * 1.1) * 0.28;
+      const isTree = kind === 'wood' || kind === 'apples';
+      const scaleVar = isTree
+        ? 1.08 + hash2D(z * 0.8, x * 1.1) * 0.56
+        : 0.92 + hash2D(z * 0.8, x * 1.1) * 0.3;
       visual.rotation.y = yawSeed;
       visual.scale.setScalar(scaleVar);
       g.add(visual);
@@ -1685,30 +1961,30 @@ export class Archipelago {
           const flare = addPart(rootFlareGeo, barkMat);
           flare.position.y = 0.34;
           const trunk = addPart(trunkGeo, barkMat);
-          trunk.position.y = 1.9;
+          trunk.position.y = 2.45;
           const t1 = addPart(pineTier1Geo, leafM);
-          t1.position.y = 3.35;
+          t1.position.y = 4.25;
           const t2 = addPart(pineTier2Geo, leafM);
-          t2.position.y = 4.65;
+          t2.position.y = 5.75;
           t2.rotation.y = 0.55;
           const t3 = addPart(pineTier3Geo, leafM);
-          t3.position.y = 5.8;
+          t3.position.y = 7.05;
         } else {
           name = 'Oak Tree';
           const flare = addPart(rootFlareGeo, barkMat);
-          flare.position.y = 0.34;
+          flare.position.y = 0.38;
           const trunk = addPart(trunkGeo, barkMat);
-          trunk.position.y = 1.9;
+          trunk.position.y = 2.45;
           trunk.rotation.z = (hash2D(x, z) - 0.5) * 0.08;
           const cMain = addPart(oakCrownMainGeo, oakLeafMatMain);
-          cMain.position.set(0, 4.35, 0);
-          cMain.scale.set(1.18, 0.86, 1.12);
+          cMain.position.set(0, 5.25, 0);
+          cMain.scale.set(1.22, 0.88, 1.15);
           const cSide1 = addPart(oakCrownSideGeo, oakLeafMatSun);
-          cSide1.position.set(1.05, 3.95, 0.55);
-          cSide1.scale.set(1.05, 0.78, 1.0);
+          cSide1.position.set(1.2, 4.75, 0.65);
+          cSide1.scale.set(1.08, 0.82, 1.05);
           const cSide2 = addPart(oakCrownSideGeo, oakLeafMatDeep);
-          cSide2.position.set(-0.95, 4.05, -0.65);
-          cSide2.scale.set(1.0, 0.82, 1.08);
+          cSide2.position.set(-1.1, 4.85, -0.75);
+          cSide2.scale.set(1.04, 0.84, 1.1);
         }
       } else if (kind === 'apples') {
         name = 'Apple Tree';
@@ -1798,28 +2074,38 @@ export class Archipelago {
       this.harvestColliderMap.set(nodeId, hCol);
     };
 
-    // Starter clearing immediate breakable Trees, Apple Trees, Stone Boulders & Food on ALL sides!
+    // Starter cliff-top & cove breakable Trees, Apple Trees, Stone Boulders & Food
     const starterNodes: { kind: HarvestNode['kind']; x: number; z: number }[] = [
       { kind: 'wood', x: -16, z: 24 },
-      { kind: 'wood', x: -18, z: 12 },
-      { kind: 'wood', x: 8, z: 28 },
-      { kind: 'wood', x: -24, z: 32 },
-      { kind: 'apples', x: 12, z: 38 },
-      { kind: 'apples', x: -28, z: 6 },
-      { kind: 'stone', x: -14, z: 35 },
-      { kind: 'stone', x: 10, z: 36 },
-      { kind: 'stone', x: -26, z: 19 },
-      { kind: 'berries', x: -11, z: 11 },
-      { kind: 'berries', x: 4, z: 24 },
+      { kind: 'wood', x: -24, z: 4 },
+      { kind: 'wood', x: 24, z: 22 },
+      { kind: 'wood', x: -26, z: 34 },
+      { kind: 'wood', x: 26, z: 40 },
+      { kind: 'apples', x: 22, z: 4 },
+      { kind: 'apples', x: -28, z: -4 },
+      { kind: 'stone', x: -16, z: 46 },
+      { kind: 'stone', x: 16, z: 46 },
+      { kind: 'stone', x: -20, z: 16 },
+      { kind: 'berries', x: -12, z: 12 },
+      { kind: 'berries', x: 14, z: 22 },
       { kind: 'berries', x: -20, z: 38 },
-      { kind: 'mushrooms', x: 18, z: 18 },
-      { kind: 'mushrooms', x: -15, z: 4 },
+      { kind: 'mushrooms', x: 18, z: -6 },
+      { kind: 'mushrooms', x: -15, z: -4 },
       { kind: 'mushrooms', x: -30, z: 28 },
     ];
     starterNodes.forEach((sn, idx) => spawnNode(sn.kind, sn.x, sn.z, idx + 1, 'emerald'));
 
+    // Lush Emerald Valley Forest Groves below the Plateau Overlook (visible in Screenshot 5!)
+    for (let f = 0; f < 56; f++) {
+      const fx = -135 + hash2D(f * 3.7, 19) * 270;
+      const fz = -56 - hash2D(31, f * 5.3) * 145;
+      if (Math.hypot(fx + 34, fz + 98) < 14 || Math.hypot(fx - 46, fz + 107) < 14) continue;
+      if (getTrailMask(fx, fz) > 0.14) continue;
+      if (this.getGroundHeight(fx, fz) < 1.35) continue;
+      spawnNode(f % 6 === 0 ? 'apples' : 'wood', fx, fz, f * 2, 'emerald');
+    }
+
     // Breakable trees, stones, crystals, and abundant multi-sided foods across all continents
-    // Trees are richer and moderately spaced so forests feel lush while paths & clearings remain open.
     const kindsCycle: HarvestNode['kind'][] = [
       'wood',
       'apples',
@@ -1869,19 +2155,19 @@ export class Archipelago {
 
     for (const isl of ISLANDS) {
       const isCore = isl.row === 0;
-      const count = isl.id === 'emerald_ruins' ? 42 : isCore ? 28 : 16;
+      const count = isl.id === 'emerald_ruins' ? 46 : isCore ? 30 : 16;
       for (let i = 0; i < count; i++) {
         const kind = kindsCycle[i % kindsCycle.length];
         const ang = (i / count) * Math.PI * 2 + hash2D(isl.centerX, i) * 0.65;
         const rad = 18 + (i % 6) * 16 + hash2D(i, isl.centerZ) * 6;
         const x = isl.centerX + Math.cos(ang) * rad;
         const z = isl.centerZ + Math.sin(ang) * rad;
-        if (isl.id === 'emerald_ruins' && Math.hypot(x + 6, z - 20) < 16) continue;
+        if (isl.id === 'emerald_ruins' && Math.hypot(x, z - 12) < 19) continue;
         if (getTrailMask(x, z) > 0.14) continue;
         if (this.getGroundHeight(x, z) < 1.45) continue;
 
         if (kind === 'wood' || kind === 'apples') {
-          if (isNearExistingTree(x, z, 15.5)) continue;
+          if (isNearExistingTree(x, z, 13.5)) continue;
           addPlacedTree(x, z);
         }
 
@@ -1889,8 +2175,8 @@ export class Archipelago {
       }
     }
 
-    // Natural continent-wide tree scatter ("one here, one a bit over there") so distant travel stays scenic yet open
-    const cellStep = 34;
+    // Natural continent-wide tree scatter so distant ridges & valleys stay lush
+    const cellStep = 32;
     let gridSeed = 1000;
     for (let gx = WORLD_MAP_BOUNDS.minX + 30; gx <= WORLD_MAP_BOUNDS.maxX - 30; gx += cellStep) {
       for (let gz = WORLD_MAP_BOUNDS.minZ + 30; gz <= WORLD_MAP_BOUNDS.maxZ - 30; gz += cellStep) {
@@ -1900,20 +2186,20 @@ export class Archipelago {
         const x = gx + jx;
         const z = gz + jz;
 
-        if (Math.hypot(x + 4, z - 22) < 22) continue;
+        if (Math.hypot(x, z - 28) < 28) continue;
         if (Math.hypot(x - FROST_LAKE_X, z - FROST_LAKE_Z) < 30) continue;
         if (Math.hypot(x - VOLCANO_X, z - VOLCANO_Z) < 42) continue;
         if (getTrailMask(x, z) > 0.12) continue;
 
         const y = this.getGroundHeight(x, z);
-        if (y < 1.65 || y > 22) continue;
+        if (y < 1.65 || y > 34) continue;
 
         const w = getBiomeWeights(x, z);
         const aridWeight = w.desert + w.cinder;
-        const keepProb = aridWeight > 0.55 ? 0.22 : 0.66;
+        const keepProb = aridWeight > 0.55 ? 0.22 : 0.72;
         if (hash2D(x * 0.37, z * 0.41) > keepProb) continue;
 
-        const spacing = aridWeight > 0.55 ? 24 : 16.5;
+        const spacing = aridWeight > 0.55 ? 24 : 14.5;
         if (isNearExistingTree(x, z, spacing)) continue;
 
         const treeBiome =
@@ -2083,7 +2369,7 @@ export class Archipelago {
       if ((i & 3) === tick4) {
         const dx = node.x - px;
         const dz = node.z - pz;
-        node.mesh.visible = !playerPos || dx * dx + dz * dz < 135 * 135;
+        node.mesh.visible = !playerPos || dx * dx + dz * dz < 215 * 215;
       }
       if (node.mesh.visible && (node.mesh.rotation.z !== 0 || node.mesh.rotation.x !== 0)) {
         node.mesh.rotation.set(0, 0, 0);

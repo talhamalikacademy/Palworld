@@ -48,12 +48,16 @@ import {
   rollPalPassives,
   rollPassiveTraits,
 } from '../services/SaveSystem';
-import { SettingsManager } from '../services/SettingsManager';
+import { SettingsManager, formatKeyCode } from '../services/SettingsManager';
 import { soundFX } from '../audio/SoundFX';
 
 const _throwOrigin = new THREE.Vector3();
 const _throwVel = new THREE.Vector3();
 const _projDir = new THREE.Vector3();
+const _introCamPos = new THREE.Vector3();
+const _introCamLook = new THREE.Vector3();
+const _introEndPos = new THREE.Vector3();
+const _introEndLook = new THREE.Vector3();
 
 const WEAPON_ORDER: WeaponId[] = [
   'club',
@@ -138,9 +142,21 @@ export class AetherGameEngine {
   private touchMoveX = 0;
   private touchMoveY = 0;
 
-  // Ephemeral UI feedback
+  // Ephemeral UI feedback & Wake-up Cinematic
   private statusBanner: string | null = null;
   private bannerTimer = 0;
+  private introActive = false;
+  private introTimer = 0;
+  private introScattered = false;
+  private missionBanner: {
+    kind: 'mission' | 'completed';
+    eyebrow: string;
+    title: string;
+    hint?: string;
+    ttl: number;
+  } | null = null;
+  private completedFirstShrineBanner = false;
+  private completedFirstPalboxBanner = false;
   private recentLoot: { id: number; text: string; ttl: number }[] = [];
   private lootSeq = 1;
   private hudEmitTimer = 0;
@@ -342,9 +358,12 @@ export class AetherGameEngine {
     this.stamina = this.maxStamina;
 
     this.player.position.set(saved.playerPos.x, saved.playerPos.y, saved.playerPos.z);
-    this.player.yaw = saved.playerPos.yaw;
     this.player.cameraYaw = saved.playerPos.yaw;
-    this.player.cameraPitch = 0.25;
+    this.player.yaw = saved.playerPos.yaw + Math.PI;
+    this.player.cameraPitch = 0.22;
+    this.player.setCutscenePose(false, 1);
+    this.completedFirstShrineBanner = saved.discoveredShrines.length > 0;
+    this.completedFirstPalboxBanner = saved.structures.some((s) => s.pieceId === 'palbox');
     this.player.velocity.set(0, 0, 0);
     this.player.isGliding = false;
     this.player.setEquippedWeapon(saved.equippedWeapon);
@@ -403,6 +422,25 @@ export class AetherGameEngine {
     }
     this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
     this.syncDeathBeaconMesh();
+    this.syncEquippedSphere();
+  }
+
+  private getTotalSpheres(): number {
+    return (
+      (this.state.inventory.spheresStandard || 0) +
+      (this.state.inventory.spheresMega || 0) +
+      (this.state.inventory.spheresGiga || 0) +
+      (this.state.inventory.spheresUltra || 0)
+    );
+  }
+
+  private syncEquippedSphere() {
+    const curKey = getSphereInvKey(this.equippedSphere);
+    if ((this.state.inventory[curKey] || 0) > 0) return;
+    const firstAvailable = SPHERE_ORDER.find(
+      (tier) => (this.state.inventory[getSphereInvKey(tier)] || 0) > 0
+    );
+    this.equippedSphere = firstAvailable ?? 'standard';
   }
 
   public startNewGame() {
@@ -431,6 +469,12 @@ export class AetherGameEngine {
     this.recentLoot = [];
     this.statusBanner = null;
     this.bannerTimer = 0;
+    this.introActive = false;
+    this.introTimer = 0;
+    this.introScattered = false;
+    this.missionBanner = null;
+    this.completedFirstShrineBanner = false;
+    this.completedFirstPalboxBanner = false;
     this.resetTransientInputs();
     this.world.resetHarvestNodes();
     this.palAI.resetWorld(this.world);
@@ -441,10 +485,23 @@ export class AetherGameEngine {
     this.resetRuntimeWorldState();
     const fresh = createStarterSaveState(appearance);
     this.applySavedStateToWorld(fresh);
+    this.palAI.spawnWakeUpCutscenePals(this.player.position, this.world);
+    this.introActive = true;
+    this.introTimer = 0;
+    this.introScattered = false;
+    this.player.setCutscenePose(true, 0);
+    this.rig.camera.position.set(
+      this.player.position.x,
+      this.player.position.y + 0.54,
+      this.player.position.z + 0.28
+    );
+    this.rig.camera.lookAt(
+      this.player.position.x,
+      this.player.position.y + 1.52,
+      this.player.position.z - 1.45
+    );
     this.calmGraceTimer = 15;
     this.phase = 'playing';
-    this.showBanner('Scout flat land and press [B] to place your Home Terminal!');
-    soundFX.playShrineDiscover();
     this.persistState();
     this.emitHudSnapshot();
   }
@@ -454,6 +511,8 @@ export class AetherGameEngine {
     if (saved) {
       this.applySavedStateToWorld(saved);
     }
+    this.introActive = false;
+    this.player.setCutscenePose(false, 1);
     this.calmGraceTimer = 15;
     this.phase = 'playing';
     this.summonActivePartyPal(true);
@@ -574,7 +633,7 @@ export class AetherGameEngine {
     this.resetTransientInputs();
     soundFX.playUiClick();
     if (this.buildMode) {
-      this.showBanner('Build Mode [B] · [R] Rotate · [LMB] Place');
+      this.showBanner('Build Mode [B] · [R] Turn · [G] Flip · [LMB] Place');
     }
     this.emitHudSnapshot();
   }
@@ -589,6 +648,13 @@ export class AetherGameEngine {
   public rotateBuildPiece() {
     this.baseBuilder.previewRotY += Math.PI / 2;
     soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  public flipBuildPiece() {
+    this.baseBuilder.previewRotY += Math.PI;
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
   }
 
   public selectWeapon(id: WeaponId) {
@@ -1338,6 +1404,7 @@ export class AetherGameEngine {
   public grantRewardedSpheres() {
     this.state.inventory.spheresMega += 5;
     this.state.inventory.spheresStandard += 5;
+    this.syncEquippedSphere();
     soundFX.playCaptureSuccess();
     this.showBanner('Bonus Pack: +5 Mega Balls & +5 Basic Balls!');
     this.persistState();
@@ -1534,6 +1601,16 @@ export class AetherGameEngine {
     this.bannerTimer = 3.0;
   }
 
+  private showMissionBanner(
+    kind: 'mission' | 'completed',
+    eyebrow: string,
+    title: string,
+    hint?: string,
+    ttl = 5.0
+  ) {
+    this.missionBanner = { kind, eyebrow, title, hint, ttl };
+  }
+
   private pushLoot(text: string) {
     this.recentLoot.unshift({ id: this.lootSeq++, text, ttl: 3.0 });
     if (this.recentLoot.length > 4) this.recentLoot.pop();
@@ -1546,7 +1623,7 @@ export class AetherGameEngine {
       x: this.player.position.x,
       y: this.player.position.y,
       z: this.player.position.z,
-      yaw: this.player.yaw,
+      yaw: this.player.cameraYaw,
     };
     this.state.structures = [...this.baseBuilder.structures];
     return SaveSystem.save(this.state);
@@ -1588,6 +1665,27 @@ export class AetherGameEngine {
 
   private handleKeyDown(e: KeyboardEvent) {
     if (this.modalOpen || this.phase !== 'playing') return;
+    if (
+      this.introActive &&
+      this.introTimer > 0.45 &&
+      (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter' || SettingsManager.isActionCode('moveForward', e.code))
+    ) {
+      if (!this.introScattered) {
+        this.introScattered = true;
+        this.palAI.scatterWakeUpCutscenePals(this.player.position);
+        soundFX.playShrineDiscover();
+        this.showMissionBanner(
+          'mission',
+          'Main Mission',
+          'Activate Great Eagle Statue',
+          '[Tab] View Mission Info'
+        );
+      }
+      this.introActive = false;
+      this.player.setCutscenePose(false, 1);
+      this.emitHudSnapshot();
+      return;
+    }
     this.keys.add(e.code);
 
     if (SettingsManager.isActionCode('jumpGlide', e.code)) {
@@ -1628,15 +1726,17 @@ export class AetherGameEngine {
           }
         }
       }
+    } else if (e.code === 'KeyG' && this.buildMode && !e.repeat) {
+      this.flipBuildPiece();
     } else if (SettingsManager.isActionCode('interact', e.code) && !e.repeat) {
       this.handleInteract();
     } else if (SettingsManager.isActionCode('summonRecall', e.code)) {
       this.summonActivePartyPal(false);
     } else if (SettingsManager.isActionCode('aimThrowSphere', e.code) && !e.repeat) {
-      const invKey = getSphereInvKey(this.equippedSphere);
-      if ((this.state.inventory[invKey] || 0) <= 0) {
-        this.showBanner(`Out of ${SPHERES[this.equippedSphere].name}s! Craft at Crafting Bench or press [V] to switch.`);
+      if (this.getTotalSpheres() <= 0) {
+        this.showBanner('No Capture Balls yet! Craft Basic Balls at a Crafting Bench first.');
       } else {
+        this.syncEquippedSphere();
         this.isHoldingSphereAim = true;
         this.player.isAimingSphere = false;
         this.player.isHoldingSphereReady = true;
@@ -1670,8 +1770,15 @@ export class AetherGameEngine {
     } else if (e.code === 'Minus') {
       this.selectWeapon(WEAPON_ORDER[10]);
     } else if (e.code === 'KeyV') {
-      const next = SPHERE_ORDER[(SPHERE_ORDER.indexOf(this.equippedSphere) + 1) % SPHERE_ORDER.length];
-      this.selectSphere(next);
+      if (this.getTotalSpheres() <= 0) return;
+      const curIdx = SPHERE_ORDER.indexOf(this.equippedSphere);
+      for (let step = 1; step <= SPHERE_ORDER.length; step++) {
+        const cand = SPHERE_ORDER[(curIdx + step) % SPHERE_ORDER.length];
+        if ((this.state.inventory[getSphereInvKey(cand)] || 0) > 0) {
+          this.selectSphere(cand);
+          break;
+        }
+      }
     }
   }
 
@@ -1817,6 +1924,15 @@ export class AetherGameEngine {
       if (this.selectedBuildPiece === 'palbox') {
         const workers = this.state.pals.filter((p) => p.slot === 'base');
         this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+        if (!this.completedFirstPalboxBanner) {
+          this.completedFirstPalboxBanner = true;
+          this.showMissionBanner(
+            'completed',
+            'Completed',
+            'Home Camp Established',
+            '[Tab] View Mission Info'
+          );
+        }
       }
       this.persistState();
     } else if (res.reason) {
@@ -1929,17 +2045,24 @@ export class AetherGameEngine {
   }
 
   private performThrowSphere() {
-    const key = getSphereInvKey(this.equippedSphere);
-    if (this.state.inventory[key] <= 0) {
-      this.showBanner(`Out of ${SPHERES[this.equippedSphere].name}s! Craft at Crafting Bench or press [V] to switch.`);
+    if (this.getTotalSpheres() <= 0) {
+      this.showBanner('No Capture Balls yet! Craft Basic Balls at a Crafting Bench first.');
       return;
     }
+    this.syncEquippedSphere();
+    const key = getSphereInvKey(this.equippedSphere);
+    if ((this.state.inventory[key] || 0) <= 0) {
+      this.showBanner(`Out of ${SPHERES[this.equippedSphere].name}s! Craft at Crafting Bench first.`);
+      return;
+    }
+    const thrownTier = this.equippedSphere;
     this.state.inventory[key] -= 1;
     this.player.yaw = this.player.cameraYaw + Math.PI;
     const origin = this.player.getSphereHandWorldPos(_throwOrigin);
     this.player.triggerSphereThrowAnim();
     const vel = this.player.getAimThrowVelocity(_throwVel);
-    this.palAI.throwAetherSphere(origin, vel, this.equippedSphere);
+    this.palAI.throwAetherSphere(origin, vel, thrownTier);
+    this.syncEquippedSphere();
     this.emitHudSnapshot();
   }
 
@@ -2133,6 +2256,7 @@ export class AetherGameEngine {
         this.state.inventory.ingot += 2;
         this.state.inventory.aetherShard += 5;
         this.state.inventory.leather += 4;
+        this.syncEquippedSphere();
         this.grantXp(40);
         soundFX.playCaptureSuccess();
         this.pushLoot('+3 Mega Balls · +2 Ingots · +5 Shards');
@@ -2199,6 +2323,10 @@ export class AetherGameEngine {
     this.nearbyShrineId = shrineId;
     this.interactionPrompt = `${shrine?.name ?? 'Station'} · [F] Open Fast-Travel Map`;
     this.showBanner(`Fast-Travel Station Unlocked: ${shrine?.name ?? 'Sanctuary'}! Map region revealed.`);
+    if (!this.completedFirstShrineBanner) {
+      this.completedFirstShrineBanner = true;
+      this.showMissionBanner('completed', 'Completed', 'The First Islander', '[Tab] View Mission Info');
+    }
     this.persistState();
     this.emitHudSnapshot();
   }
@@ -2267,13 +2395,13 @@ export class AetherGameEngine {
     this.elapsed += dt;
 
     if (this.phase === 'title') {
-      const ang = this.elapsed * 0.14;
+      const ang = this.elapsed * 0.11;
       this.rig.camera.position.set(
-        Math.sin(ang) * 58,
-        24 + Math.sin(this.elapsed * 0.25) * 4,
-        Math.cos(ang) * 58
+        Math.sin(ang) * 44,
+        22 + Math.sin(this.elapsed * 0.22) * 3.2,
+        10 + Math.cos(ang) * 42
       );
-      this.rig.camera.lookAt(12, 8, -28);
+      this.rig.camera.lookAt(0, 8, -58);
       this.rig.updateAtmosphere(this.rig.camera.position, 'emerald', this.elapsed, dt);
       this.world.update(
         this.elapsed,
@@ -2297,6 +2425,10 @@ export class AetherGameEngine {
       if (this.bannerTimer > 0) {
         this.bannerTimer -= dt;
         if (this.bannerTimer <= 0) this.statusBanner = null;
+      }
+      if (this.missionBanner) {
+        this.missionBanner.ttl -= dt;
+        if (this.missionBanner.ttl <= 0) this.missionBanner = null;
       }
       for (let i = this.recentLoot.length - 1; i >= 0; i--) {
         this.recentLoot[i].ttl -= dt;
@@ -2333,26 +2465,82 @@ export class AetherGameEngine {
         this.isHoldingSphereAim
       );
 
+      if (this.introActive) {
+        this.introTimer += dt;
+        if (this.introTimer < 2.1) {
+          this.player.setCutscenePose(true, 0);
+        } else {
+          if (!this.introScattered) {
+            this.introScattered = true;
+            this.palAI.scatterWakeUpCutscenePals(this.player.position);
+            soundFX.playShrineDiscover();
+            this.showMissionBanner(
+              'mission',
+              'Main Mission',
+              'Activate Great Eagle Statue',
+              '[Tab] View Mission Info'
+            );
+          }
+          const standT = THREE.MathUtils.clamp((this.introTimer - 2.1) / 1.4, 0, 1);
+          this.player.setCutscenePose(false, standT);
+        }
+      }
+
       const dynamicEntities = this.palAI.getDynamicEntityColliders(this.player.position);
       const moveRes = this.player.update(
         dt,
         this.elapsed,
         {
-          forward: THREE.MathUtils.clamp(fwd, -1, 1),
-          strafe: THREE.MathUtils.clamp(strafe, -1, 1),
-          sprint,
-          jumpPressed: this.jumpQueued,
-          jumpHeld,
-          descendPressed,
-          dodgePressed: this.dodgeQueued,
+          forward: this.introActive ? 0 : THREE.MathUtils.clamp(fwd, -1, 1),
+          strafe: this.introActive ? 0 : THREE.MathUtils.clamp(strafe, -1, 1),
+          sprint: this.introActive ? false : sprint,
+          jumpPressed: this.introActive ? false : this.jumpQueued,
+          jumpHeld: this.introActive ? false : jumpHeld,
+          descendPressed: this.introActive ? false : descendPressed,
+          dodgePressed: this.introActive ? false : this.dodgeQueued,
         },
         this.stamina,
         this.world,
         this.baseBuilder,
         this.physics,
         dynamicEntities,
-        this.rig.camera
+        this.rig.camera,
+        this.introActive
       );
+
+      if (this.introActive) {
+        const px = this.player.position.x;
+        const py = this.player.position.y;
+        const pz = this.player.position.z;
+        if (this.introTimer < 2.1) {
+          _introCamPos.set(px, py + 0.54, pz + 0.28);
+          _introCamLook.set(px, py + 1.52, pz - 1.45);
+          this.rig.camera.position.copy(_introCamPos);
+          this.rig.camera.lookAt(_introCamLook);
+        } else if (this.introTimer < 4.6) {
+          const u = THREE.MathUtils.clamp((this.introTimer - 2.1) / 2.5, 0, 1);
+          const s = u * u * (3 - 2 * u);
+          const sinY = Math.sin(this.player.cameraYaw);
+          const cosY = Math.cos(this.player.cameraYaw);
+          const cosP = Math.cos(this.player.cameraPitch);
+          const sinP = Math.sin(this.player.cameraPitch);
+          const dist = this.player.cameraDistance;
+          _introCamPos.set(px, py + 0.58, pz + 0.35);
+          _introCamLook.set(px, py + 1.45, pz - 1.5);
+          _introEndLook.set(px + cosY * 0.72, py + 1.55, pz - sinY * 0.72);
+          _introEndPos.set(
+            _introEndLook.x + sinY * cosP * dist,
+            _introEndLook.y + sinP * dist,
+            _introEndLook.z + cosY * cosP * dist
+          );
+          this.rig.camera.position.lerpVectors(_introCamPos, _introEndPos, s);
+          _introCamLook.lerpVectors(_introCamLook, _introEndLook, s);
+          this.rig.camera.lookAt(_introCamLook);
+        } else {
+          this.introActive = false;
+          this.player.setCutscenePose(false, 1);
+        }
+      }
       this.jumpQueued = false;
       this.dodgeQueued = false;
       this.recordExplorationAround(this.player.position.x, this.player.position.z);
@@ -2544,7 +2732,8 @@ export class AetherGameEngine {
         this.player.cameraYaw,
         this.world,
         this.state.inventory,
-        this.state.unlockedTech
+        this.state.unlockedTech,
+        this.player.cameraPitch
       );
 
       const currentIsland = this.world.getIslandAt(this.player.position.x, this.player.position.z);
@@ -3036,6 +3225,35 @@ export class AetherGameEngine {
       this.exploredCacheLen = this.state.exploredCells.length;
     }
 
+    const kbState = SettingsManager.getState().keybinds;
+    const interactKey = formatKeyCode(kbState.interact);
+    const buildKey = formatKeyCode(kbState.toggleBuild);
+    const tabKey = formatKeyCode(kbState.inventoryTab);
+    let tutorialHint: GameHudSnapshot['tutorialHint'] = null;
+    if (!this.introActive && this.phase === 'playing') {
+      if (this.state.discoveredShrines.length === 0) {
+        tutorialHint = {
+          keys: [interactKey],
+          text: 'Climb the ruins stairs and activate the Great Eagle Statue',
+        };
+      } else if (!palbox) {
+        tutorialHint = {
+          keys: [buildKey],
+          text: 'Open the Build Menu with',
+        };
+      } else if (this.state.statPoints > 0) {
+        tutorialHint = {
+          keys: [tabKey],
+          text: 'to open the inventory and use Status Points to strengthen your character.',
+        };
+      } else if (this.getTotalSpheres() === 0 && !this.isNearWorkbench()) {
+        tutorialHint = {
+          keys: [buildKey],
+          text: 'Build a Crafting Bench to craft Basic Balls & tools.',
+        };
+      }
+    }
+
     this.onHudUpdate({
       phase: this.phase,
       playerName: this.state.appearance.name,
@@ -3077,6 +3295,8 @@ export class AetherGameEngine {
       buildMode: this.buildMode,
       selectedBuildPiece: this.selectedBuildPiece,
       buildValid: this.baseBuilder.previewValid,
+      buildInvalidReason: this.baseBuilder.previewInvalidReason,
+      buildRotDeg: (((Math.round((this.baseBuilder.previewRotY * 180) / Math.PI)) % 360) + 360) % 360,
       demolishTargetName,
       currentIsland: island,
       playerX: this.player.position.x,
@@ -3127,6 +3347,15 @@ export class AetherGameEngine {
       nearbyStation: this.nearbyStation,
       nearbyShrineId: this.nearbyShrineId,
       statusBanner: this.statusBanner,
+      missionBanner: this.missionBanner
+        ? {
+            kind: this.missionBanner.kind,
+            eyebrow: this.missionBanner.eyebrow,
+            title: this.missionBanner.title,
+            hint: this.missionBanner.hint,
+          }
+        : null,
+      tutorialHint,
       recentLoot: this.recentLoot.map(({ id, text }) => ({ id, text })),
       compassMarkers: this.buildCompassMarkers(),
       floatingDamages: this.floatingDamages,

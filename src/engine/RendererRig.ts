@@ -294,40 +294,40 @@ export class RendererRig {
     );
     this.rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.65, dayFactor);
 
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.68, 1.95, dayFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(0.72, 2.15, dayFactor);
     this.sunLight.color.lerpColors(this._cNightSun, this._cDaySun, dayFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.5, 0.94, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.52, 0.98, dayFactor);
     this.hemiLight.color.lerpColors(this._cNightHemi, this._cDayHemi, dayFactor);
 
     // Biome Day Palette across 110 countries
-    let dayZenith = 0x2874c9;
-    let dayHorizon = 0xaad8f5;
-    let targetFogDensity = 0.00075;
+    let dayZenith = 0x2b78cc;
+    let dayHorizon = 0xb5dcf4;
+    let targetFogDensity = 0.0005;
 
     if (biomeOrId === 'cinder' || biomeOrId === 'cinderpeak') {
       dayZenith = 0x4b5563;
       dayHorizon = 0xf0a67c;
-      targetFogDensity = 0.0012;
+      targetFogDensity = 0.00085;
     } else if (biomeOrId === 'frost' || biomeOrId === 'frostcrown') {
       dayZenith = 0x4b83b8;
       dayHorizon = 0xdbeafe;
-      targetFogDensity = 0.00095;
+      targetFogDensity = 0.00068;
     } else if (biomeOrId === 'zephyr' || biomeOrId === 'zephyr_coast' || biomeOrId === 'sky_spires') {
       dayZenith = 0x1d68c2;
       dayHorizon = 0xc5e6fb;
-      targetFogDensity = 0.00075;
+      targetFogDensity = 0.00052;
     } else if (biomeOrId === 'desert' || biomeOrId === 'sunspire_desert') {
       dayZenith = 0x1e88e5;
       dayHorizon = 0xfde68a;
-      targetFogDensity = 0.00085;
+      targetFogDensity = 0.00062;
     } else if (biomeOrId === 'jade' || biomeOrId === 'jade_bamboo') {
       dayZenith = 0x0f766e;
       dayHorizon = 0xa7f3d0;
-      targetFogDensity = 0.0009;
+      targetFogDensity = 0.00065;
     } else if (biomeOrId === 'twilight' || biomeOrId === 'twilight_marsh') {
       dayZenith = 0x4c1d95;
       dayHorizon = 0xd8b4fe;
-      targetFogDensity = 0.001;
+      targetFogDensity = 0.00072;
     }
 
     this._dayZenithCol.setHex(dayZenith);
