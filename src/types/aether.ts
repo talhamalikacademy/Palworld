@@ -264,23 +264,30 @@ interface LandmassHubDef {
 }
 
 const LANDMASS_HUB_DEFS: LandmassHubDef[] = [
-  { id: 'emerald_ruins', name: 'Windswept Hills', hubX: 0, hubZ: 0, biome: 'emerald', mixBiomes: ['emerald', 'zephyr', 'jade'], ringRadius: 92 },
-  { id: 'zephyr_coast', name: 'Bamboo Grove', hubX: -210, hubZ: -135, biome: 'zephyr', mixBiomes: ['zephyr', 'emerald', 'jade'], ringRadius: 84 },
-  { id: 'jade_bamboo', name: 'Eastern Wild Island', hubX: 530, hubZ: 85, biome: 'jade', mixBiomes: ['jade', 'emerald', 'zephyr'], ringRadius: 88 },
-  { id: 'sunspire_desert', name: 'Desiccated Desert', hubX: 645, hubZ: -620, biome: 'desert', mixBiomes: ['desert', 'cinder', 'emerald'], ringRadius: 94 },
-  { id: 'sky_spires', name: 'Cloudreach Spires', hubX: -260, hubZ: -340, biome: 'zephyr', mixBiomes: ['zephyr', 'frost', 'emerald'], ringRadius: 84 },
-  { id: 'twilight_marsh', name: 'Isle of Silence', hubX: -470, hubZ: -210, biome: 'twilight', mixBiomes: ['twilight', 'jade', 'frost'], ringRadius: 82 },
-  { id: 'cinderpeak', name: 'Mount Obsidian', hubX: -645, hubZ: 415, biome: 'cinder', mixBiomes: ['cinder', 'desert', 'twilight'], ringRadius: 96 },
-  { id: 'frostcrown', name: 'Astral Mountains', hubX: 115, hubZ: -655, biome: 'frost', mixBiomes: ['frost', 'zephyr', 'twilight'], ringRadius: 94 },
-  { id: 'verdant_brook', name: 'Verdant Brook', hubX: 155, hubZ: 225, biome: 'emerald', mixBiomes: ['emerald', 'jade', 'zephyr'], ringRadius: 86 },
-  { id: 'marsh_island', name: 'Marsh Island', hubX: 245, hubZ: 45, biome: 'emerald', mixBiomes: ['emerald', 'jade', 'zephyr'], ringRadius: 82 },
-  { id: 'sea_breeze', name: 'Sea Breeze Archipelago', hubX: -215, hubZ: 75, biome: 'zephyr', mixBiomes: ['zephyr', 'emerald', 'twilight'], ringRadius: 84 },
-  { id: 'eastern_reach', name: 'Emerald Coast', hubX: 625, hubZ: 240, biome: 'jade', mixBiomes: ['jade', 'emerald', 'zephyr'], ringRadius: 80 },
-  { id: 'ice_wind_island', name: 'Ice Wind Island', hubX: -165, hubZ: -630, biome: 'frost', mixBiomes: ['frost', 'emerald', 'zephyr'], ringRadius: 86 },
-  { id: 'frost_ridge', name: 'Frostbound Ridge', hubX: 295, hubZ: -565, biome: 'frost', mixBiomes: ['frost', 'desert', 'zephyr'], ringRadius: 84 },
-  { id: 'twilight_dunes', name: 'Twilight Dunes', hubX: 795, hubZ: -505, biome: 'desert', mixBiomes: ['desert', 'cinder', 'jade'], ringRadius: 90 },
-  { id: 'sakurajima', name: 'Sakurajima', hubX: -640, hubZ: 655, biome: 'cinder', mixBiomes: ['cinder', 'emerald', 'twilight'], ringRadius: 82 },
-  { id: 'feybreak', name: 'Feybreak Island', hubX: -845, hubZ: 365, biome: 'cinder', mixBiomes: ['cinder', 'twilight', 'desert'], ringRadius: 84 },
+  // Starter Meadow Mainland (center 0,0) + nearby southern/eastern starter provinces
+  { id: 'emerald_ruins', name: 'Windswept Hills', hubX: 0, hubZ: 0, biome: 'emerald', mixBiomes: ['emerald', 'jade'], ringRadius: 240 },
+  { id: 'verdant_brook', name: 'Verdant Brook', hubX: 980, hubZ: 1280, biome: 'emerald', mixBiomes: ['emerald', 'jade'], ringRadius: 230 },
+  { id: 'marsh_island', name: 'Marsh Island', hubX: 1480, hubZ: -320, biome: 'jade', mixBiomes: ['jade', 'emerald'], ringRadius: 220 },
+  // Distant Water & Coastal Archipelago (~10,000+ units West-NW = ~20 min walk from Green)
+  { id: 'zephyr_coast', name: 'Bamboo Grove Coast', hubX: -8600, hubZ: -5200, biome: 'zephyr', mixBiomes: ['zephyr', 'emerald', 'jade'], ringRadius: 560 },
+  { id: 'sea_breeze', name: 'Sea Breeze Archipelago', hubX: -9400, hubZ: -2400, biome: 'zephyr', mixBiomes: ['zephyr', 'emerald', 'twilight'], ringRadius: 520 },
+  { id: 'sky_spires', name: 'Cloudreach Spires', hubX: -7200, hubZ: -7600, biome: 'zephyr', mixBiomes: ['zephyr', 'frost', 'emerald'], ringRadius: 540 },
+  // Distant Eastern Jade & Bamboo Continent (~9,675+ units East = ~19-20 min walk)
+  { id: 'jade_bamboo', name: 'Eastern Wild Island', hubX: 9600, hubZ: 1200, biome: 'jade', mixBiomes: ['jade', 'emerald', 'zephyr'], ringRadius: 580 },
+  { id: 'eastern_reach', name: 'Emerald Coast', hubX: 10800, hubZ: 3600, biome: 'jade', mixBiomes: ['jade', 'emerald', 'zephyr'], ringRadius: 520 },
+  // Distant Northeast Golden Desert (~12,590 units NE)
+  { id: 'sunspire_desert', name: 'Desiccated Desert', hubX: 9200, hubZ: -8600, biome: 'desert', mixBiomes: ['desert', 'cinder', 'emerald'], ringRadius: 620 },
+  { id: 'twilight_dunes', name: 'Twilight Dunes', hubX: 11400, hubZ: -6800, biome: 'desert', mixBiomes: ['desert', 'cinder', 'jade'], ringRadius: 560 },
+  // Distant Mid-West Crystal Marsh (~10,200 units West = ~20 min walk)
+  { id: 'twilight_marsh', name: 'Isle of Silence', hubX: -10200, hubZ: -400, biome: 'twilight', mixBiomes: ['twilight', 'jade', 'frost'], ringRadius: 560 },
+  // Distant Southwest Volcanic Fire Continent (~11,200+ units SW = ~22 min walk)
+  { id: 'cinderpeak', name: 'Mount Obsidian', hubX: -8400, hubZ: 7400, biome: 'cinder', mixBiomes: ['cinder', 'desert', 'twilight'], ringRadius: 640 },
+  { id: 'sakurajima', name: 'Sakurajima', hubX: -7800, hubZ: 9800, biome: 'cinder', mixBiomes: ['cinder', 'emerald', 'twilight'], ringRadius: 520 },
+  { id: 'feybreak', name: 'Feybreak Island', hubX: -10800, hubZ: 6200, biome: 'cinder', mixBiomes: ['cinder', 'twilight', 'desert'], ringRadius: 520 },
+  // Distant Far-North Snow & Frost Empire (~10,400+ units North = ~20-21 min walk)
+  { id: 'frostcrown', name: 'Astral Mountains', hubX: 600, hubZ: -10400, biome: 'frost', mixBiomes: ['frost', 'zephyr', 'twilight'], ringRadius: 620 },
+  { id: 'ice_wind_island', name: 'Ice Wind Island', hubX: -2200, hubZ: -9900, biome: 'frost', mixBiomes: ['frost', 'emerald', 'zephyr'], ringRadius: 540 },
+  { id: 'frost_ridge', name: 'Frostbound Ridge', hubX: 3200, hubZ: -9600, biome: 'frost', mixBiomes: ['frost', 'desert', 'zephyr'], ringRadius: 540 },
 ];
 
 function build110Countries(): { islands: IslandConfig[]; hubs: ClusterHub[] } {
@@ -292,6 +299,7 @@ function build110Countries(): { islands: IslandConfig[]; hubs: ClusterHub[] } {
     const size = CLUSTER_SIZES[cIdx];
     const def = LANDMASS_HUB_DEFS[cIdx];
     const isStarter = cIdx === 0;
+    const isNearStarter = cIdx <= 2;
     const hubX = def.hubX;
     const hubZ = def.hubZ;
     const primaryBiome = def.biome;
@@ -303,19 +311,19 @@ function build110Countries(): { islands: IslandConfig[]; hubs: ClusterHub[] } {
       size,
       centerX: hubX,
       centerZ: hubZ,
-      radius: ringRadius + 100,
+      radius: ringRadius + (isNearStarter ? 340 : 680),
       primaryBiome,
     });
 
     const ringCount = size - 1;
     const distFromOrigin = Math.hypot(hubX, hubZ);
-    const clusterMinLv = isStarter ? 1 : Math.min(54, Math.max(4, Math.round(distFromOrigin / 26) + 2));
+    const clusterMinLv = isStarter ? 1 : Math.min(54, Math.max(4, Math.round(distFromOrigin / 250) + 2));
 
     for (let m = 0; m < size; m++) {
       const idx = globalIdx++;
       const isHubCenter = m === 0;
       const ang = isHubCenter ? 0 : ((m - 1) / Math.max(1, ringCount)) * Math.PI * 2 + (cIdx % 5) * 0.42;
-      const jitterR = isHubCenter ? 0 : Math.sin(idx * 5.3) * 8;
+      const jitterR = isHubCenter ? 0 : Math.sin(idx * 5.3) * (isNearStarter ? 18 : 42);
       const rad = isHubCenter ? 0 : ringRadius + jitterR;
       const cx = hubX + Math.round(Math.cos(ang) * rad);
       const cz = hubZ + Math.round(Math.sin(ang) * rad);
@@ -323,9 +331,7 @@ function build110Countries(): { islands: IslandConfig[]; hubs: ClusterHub[] } {
       const biomeKind: BiomeKind = isHubCenter
         ? primaryBiome
         : isStarter
-        ? m % 3 === 0
-          ? 'zephyr'
-          : m % 4 === 0
+        ? m % 4 === 0
           ? 'jade'
           : 'emerald'
         : mixPool[m % mixPool.length];
@@ -350,7 +356,7 @@ function build110Countries(): { islands: IslandConfig[]; hubs: ClusterHub[] } {
         clusterSize: size,
         centerX: cx,
         centerZ: cz,
-        radius: isStarter && isHubCenter ? 132 : 112,
+        radius: isStarter && isHubCenter ? 240 : isNearStarter ? 220 : 480,
         baseElevation: isStarter && isHubCenter ? 0 : pal.elev,
         levelRange: [minLv, maxLv],
         mapColor: pal.mapColor,
@@ -418,13 +424,14 @@ export interface StrangerCampConfig {
   rewardLevel: number;
 }
 
-const ZEPHYR_C = getCoreIslandCoords('zephyr_coast', -230, -160);
-const JADE_C = getCoreIslandCoords('jade_bamboo', 560, 60);
-const DESERT_C = getCoreIslandCoords('sunspire_desert', 640, -620);
-const SKY_C = getCoreIslandCoords('sky_spires', -310, -330);
-const TWILIGHT_C = getCoreIslandCoords('twilight_marsh', -680, -240);
-const CINDER_C = getCoreIslandCoords('cinderpeak', -660, 420);
-const FROST_C = getCoreIslandCoords('frostcrown', -90, -680);
+const ZEPHYR_C = getCoreIslandCoords('zephyr_coast', -8600, -5200);
+const JADE_C = getCoreIslandCoords('jade_bamboo', 9600, 1200);
+const DESERT_C = getCoreIslandCoords('sunspire_desert', 9200, -8600);
+const SKY_C = getCoreIslandCoords('sky_spires', -7200, -7600);
+const TWILIGHT_C = getCoreIslandCoords('twilight_marsh', -10200, -400);
+const CINDER_C = getCoreIslandCoords('cinderpeak', -8400, 7400);
+const FROST_C = getCoreIslandCoords('frostcrown', 600, -10400);
+const VERDANT_C = getCoreIslandCoords('verdant_brook', 980, 1280);
 
 export const STRANGER_CAMPS: StrangerCampConfig[] = [
   {
@@ -520,8 +527,8 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   {
     id: 'camp_south',
     name: 'Southern Frontier Jail',
-    x: 118,
-    z: 215,
+    x: VERDANT_C.x - 42,
+    z: VERDANT_C.z + 38,
     guardCount: 5,
     guardLevel: 16,
     rewardSpeciesId: 'kingpaca',
@@ -626,6 +633,10 @@ export interface PalSpeciesSpec {
     jumpCount?: number;
     maxAcceleration: number;
     groundBrakingDeceleration: number;
+    transportSpeed?: number;
+    swimSpeed?: number;
+    swimDashSpeed?: number;
+    price?: number;
   };
   workMaxSuitability?: Partial<Record<keyof WorkSuitability, { maxLevel: number; workLabel: string }>>;
   partnerSkill?: {
@@ -651,17 +662,23 @@ function buildCompendiumSpeciesMap(): Record<CompendiumSpeciesId, PalSpeciesSpec
   ][]) {
     const customLevels: number[] | undefined =
       'skillLevels' in e && Array.isArray(e.skillLevels) ? (e.skillLevels as unknown as number[]) : undefined;
-    const activeSkills: PalActiveSkillSpec[] = e.skills.map(([name, element, power, summary], i) => ({
-      level: customLevels?.[i] ?? (i === 0 ? 1 : i === 1 ? 14 : 30),
-      name,
-      element,
-      power,
-      ct: Math.min(45, i === 0 ? 2 : i === 1 ? 4 : i * 6),
-      rangeMin: i === 0 ? 0 : 300,
-      rangeMax: i === 0 ? 1200 : 3500,
-      aoeRadius: power >= 200 ? 6.5 : power >= 120 ? 4.2 : i >= 1 ? 3 : undefined,
-      summary,
-    }));
+    const explicitSkills =
+      'activeSkills' in e && Array.isArray(e.activeSkills)
+        ? (e.activeSkills as unknown as PalActiveSkillSpec[])
+        : undefined;
+    const activeSkills: PalActiveSkillSpec[] =
+      explicitSkills ??
+      e.skills.map(([name, element, power, summary], i) => ({
+        level: customLevels?.[i] ?? (i === 0 ? 1 : i === 1 ? 14 : 30),
+        name,
+        element,
+        power,
+        ct: Math.min(45, i === 0 ? 2 : i === 1 ? 4 : i * 6),
+        rangeMin: i === 0 ? 0 : 300,
+        rangeMax: i === 0 ? 1200 : 3500,
+        aoeRadius: power >= 200 ? 6.5 : power >= 120 ? 4.2 : i >= 1 ? 3 : undefined,
+        summary,
+      }));
     out[rawId] = {
       id: rawId,
       dexNumber: e.dexNumber,
@@ -678,11 +695,15 @@ function buildCompendiumSpeciesMap(): Record<CompendiumSpeciesId, PalSpeciesSpec
       baseAtk: e.baseAtk,
       speed: e.speed,
       scale: e.scale,
-      skillName: e.skills.map((s) => s[0]).join(' · '),
+      skillName: activeSkills.map((s) => s.name).join(' · '),
       workRole: e.workRole,
       workSuitability: e.workSuitability,
+      workMaxSuitability:
+        'workMaxSuitability' in e
+          ? (e.workMaxSuitability as PalSpeciesSpec['workMaxSuitability'])
+          : undefined,
       mountable: 'mountable' in e ? (e.mountable as PalSpeciesSpec['mountable']) : undefined,
-      isMultiPower: 'isMultiPower' in e ? Boolean(e.isMultiPower) : e.skills.length >= 5,
+      isMultiPower: 'isMultiPower' in e ? Boolean(e.isMultiPower) : activeSkills.length >= 5,
       primaryColor: e.primaryColor,
       secondaryColor: e.secondaryColor,
       accentColor: e.accentColor,
@@ -694,6 +715,7 @@ function buildCompendiumSpeciesMap(): Record<CompendiumSpeciesId, PalSpeciesSpec
       breedingPower: 'breedingPower' in e ? (e.breedingPower as number | undefined) : undefined,
       breedingCombos: 'breedingCombos' in e ? ([...(e.breedingCombos as PalBreedingCombo[])]) : undefined,
       normalDrops: 'normalDrops' in e ? ([...(e.normalDrops as PalDropEntry[])]) : undefined,
+      bossDrops: 'bossDrops' in e ? ([...(e.bossDrops as PalDropEntry[])]) : undefined,
       partnerSkill: {
         name: e.partnerSkillName,
         description: e.partnerSkillDesc,
@@ -1736,6 +1758,7 @@ export interface Inventory {
   cookedFood: number;
   leather: number;
   wool: number;
+  aquaticFluids: number;
   lamballMutton: number;
   chikipiPoultry: number;
   ancientCivParts: number;

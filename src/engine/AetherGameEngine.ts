@@ -1426,6 +1426,7 @@ export class AetherGameEngine {
       'chikipiPoultry',
       'leather',
       'wool',
+      'aquaticFluids',
       'fiber',
       'coal',
       'sulfur',
@@ -3063,7 +3064,7 @@ export class AetherGameEngine {
     for (const s of this.world.shrines) {
       const dist = Math.hypot(s.x - this.player.position.x, s.z - this.player.position.z);
       const isOpen = this.state.discoveredShrines.includes(s.id);
-      if (dist < 420 || isOpen) {
+      if (dist < 3200 || isOpen) {
         addMarker(s.id, s.name, s.x, s.z, isOpen ? 'shrine_open' : 'shrine_locked');
       }
     }
@@ -3088,7 +3089,7 @@ export class AetherGameEngine {
     for (const wp of this.palAI.worldPals) {
       if (wp.isAlpha && !wp.isDead && wp.hp > 0) {
         const dist = Math.hypot(wp.pos.x - this.player.position.x, wp.pos.z - this.player.position.z);
-        if (dist < 420) {
+        if (dist < 1800) {
           addMarker(wp.uid, `Alpha ${PAL_SPECIES[wp.speciesId].name}`, wp.pos.x, wp.pos.z, 'boss');
         }
       }

@@ -6,20 +6,20 @@ import {
 } from '../types/aether';
 
 export const WORLD_MAP_BOUNDS = {
-  minX: -1120,
-  maxX: 1120,
-  spanX: 2240,
+  minX: -14000,
+  maxX: 14000,
+  spanX: 28000,
   centerX: 0,
-  minZ: -960,
-  maxZ: 960,
-  spanZ: 1920,
-  centerZ: 0,
+  minZ: -13500,
+  maxZ: 12500,
+  spanZ: 26000,
+  centerZ: -500,
 } as const;
 
-export const EXPLORE_CELL_SIZE = 55;
-export const EXPLORE_REVEAL_RADIUS = 195;
-const EXPLORE_SOFT_INNER = 165;
-const EXPLORE_SOFT_OUTER = 205;
+export const EXPLORE_CELL_SIZE = 320;
+export const EXPLORE_REVEAL_RADIUS = 1100;
+const EXPLORE_SOFT_INNER = 900;
+const EXPLORE_SOFT_OUTER = 1180;
 const EXPLORE_SEARCH_RANGE = Math.ceil(EXPLORE_SOFT_OUTER / EXPLORE_CELL_SIZE);
 
 export function getExploreCellKey(x: number, z: number): string {
@@ -69,14 +69,15 @@ export function worldToNormalizedMap(x: number, z: number): { nx: number; ny: nu
 }
 
 // O(1) Spatial Hash Grid over all 110 countries
-const BUCKET_SIZE = 220;
+const BUCKET_SIZE = 950;
 const ISLAND_BUCKETS = new Map<string, IslandConfig[]>();
 
 for (const isl of ISLANDS) {
-  const minBx = Math.floor((isl.centerX - 240) / BUCKET_SIZE);
-  const maxBx = Math.floor((isl.centerX + 240) / BUCKET_SIZE);
-  const minBz = Math.floor((isl.centerZ - 240) / BUCKET_SIZE);
-  const maxBz = Math.floor((isl.centerZ + 240) / BUCKET_SIZE);
+  const pad = Math.max(480, isl.radius * 1.45);
+  const minBx = Math.floor((isl.centerX - pad) / BUCKET_SIZE);
+  const maxBx = Math.floor((isl.centerX + pad) / BUCKET_SIZE);
+  const minBz = Math.floor((isl.centerZ - pad) / BUCKET_SIZE);
+  const maxBz = Math.floor((isl.centerZ + pad) / BUCKET_SIZE);
   for (let bz = minBz; bz <= maxBz; bz++) {
     for (let bx = minBx; bx <= maxBx; bx++) {
       const k = `${bx},${bz}`;
@@ -90,13 +91,24 @@ for (const isl of ISLANDS) {
   }
 }
 
-const CINDER_PEAK_COORDS = getCoreIslandCoords('cinderpeak', -660, 420);
-export const VOLCANO_X = CINDER_PEAK_COORDS.x - 10;
-export const VOLCANO_Z = CINDER_PEAK_COORDS.z - 18;
+const CINDER_PEAK_COORDS = getCoreIslandCoords('cinderpeak', -8400, 7400);
+export const VOLCANO_X = CINDER_PEAK_COORDS.x - 45;
+export const VOLCANO_Z = CINDER_PEAK_COORDS.z - 65;
 
-const FROST_COORDS = getCoreIslandCoords('frostcrown', -90, -680);
-export const FROST_LAKE_X = FROST_COORDS.x + 10;
-export const FROST_LAKE_Z = FROST_COORDS.z - 42;
+const FROST_COORDS = getCoreIslandCoords('frostcrown', 600, -10400);
+export const FROST_LAKE_X = FROST_COORDS.x + 55;
+export const FROST_LAKE_Z = FROST_COORDS.z - 180;
+
+const DESERT_COORDS = getCoreIslandCoords('sunspire_desert', 9200, -8600);
+export const DESERT_OASIS_X = DESERT_COORDS.x + 240;
+export const DESERT_OASIS_Z = DESERT_COORDS.z - 190;
+
+const JADE_COORDS = getCoreIslandCoords('jade_bamboo', 9600, 1200);
+export const JADE_POND_X = JADE_COORDS.x + 160;
+export const JADE_POND_Z = JADE_COORDS.z + 140;
+
+const SAKURA_COORDS = getCoreIslandCoords('sakurajima', -7800, 9800);
+const VERDANT_COORDS = getCoreIslandCoords('verdant_brook', 980, 1280);
 
 function getCandidateIslands(x: number, z: number): IslandConfig[] | undefined {
   const bx = Math.floor(x / BUCKET_SIZE);
@@ -146,7 +158,6 @@ export function pointToSegmentDist2D(
   return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
 }
 
-// Palpagos-style connected continental landmasses matching the reference satellite maps
 interface ContinentLobe {
   cx: number;
   cz: number;
@@ -155,44 +166,39 @@ interface ContinentLobe {
 }
 
 const CONTINENT_LOBES: ContinentLobe[] = [
-  // Central Connected Green Mainland (Emerald + Zephyr + Central Hills + Southern Archipelago)
-  { cx: 0, cz: 10, rx: 300, rz: 255 },
-  { cx: 155, cz: 215, rx: 250, rz: 205 },
-  { cx: 245, cz: 40, rx: 230, rz: 205 },
-  { cx: -210, cz: -135, rx: 230, rz: 215 },
-  { cx: -215, cz: 75, rx: 210, rz: 185 },
-  { cx: -260, cz: -340, rx: 230, rz: 195 },
-  { cx: -115, cz: -290, rx: 195, rz: 170 },
-  { cx: 315, cz: 325, rx: 205, rz: 185 },
-  { cx: -90, cz: 410, rx: 195, rz: 170 },
-  { cx: 65, cz: -420, rx: 200, rz: 170 },
-  // East Lush Green & Bamboo Island Mass
-  { cx: 530, cz: 85, rx: 255, rz: 225 },
-  { cx: 625, cz: 240, rx: 210, rz: 180 },
-  { cx: 445, cz: -95, rx: 185, rz: 165 },
-  { cx: 465, cz: -310, rx: 180, rz: 160 },
-  // Northern Snow Mountains (Astral Mountains) + Twin Green North Isles
-  { cx: 115, cz: -655, rx: 310, rz: 255 },
-  { cx: -165, cz: -630, rx: 245, rz: 210 },
-  { cx: 295, cz: -565, rx: 250, rz: 215 },
-  { cx: -355, cz: -580, rx: 165, rz: 150 },
-  // Northeast Golden Desert Plateau
-  { cx: 645, cz: -620, rx: 300, rz: 255 },
-  { cx: 795, cz: -505, rx: 265, rz: 230 },
-  // Southwest Huge Obsidian Volcanic Continent + Southern Sakurajima & Feybreak Isles
-  { cx: -645, cz: 415, rx: 310, rz: 265 },
-  { cx: -640, cz: 655, rx: 265, rz: 210 },
-  { cx: -845, cz: 365, rx: 235, rz: 215 },
-  { cx: -785, cz: 760, rx: 235, rz: 185 },
-  // Mid-West Isle of Silence (Twilight Crystal Marsh)
-  { cx: -470, cz: -210, rx: 230, rz: 205 },
-  // Three Iconic Circular Sanctuary Ring Atolls (NW, South-Center, East)
-  { cx: -780, cz: -460, rx: 92, rz: 88 },
-  { cx: 160, cz: 695, rx: 95, rz: 88 },
-  { cx: 925, cz: 75, rx: 88, rz: 82 },
+  // Central Starter Meadow Mainland (Emerald Ruins + Verdant Brook + Marsh Island)
+  { cx: 0, cz: -10, rx: 460, rz: 420 },
+  { cx: 980, cz: 1280, rx: 520, rz: 460 },
+  { cx: 1480, cz: -320, rx: 480, rz: 430 },
+  { cx: 480, cz: 620, rx: 360, rz: 320 },
+  // Distant Water & Coastal Continent (Zephyr + Sea Breeze + Cloudreach Spires)
+  { cx: -8600, cz: -5200, rx: 1250, rz: 1080 },
+  { cx: -9400, cz: -2400, rx: 1100, rz: 960 },
+  { cx: -7200, cz: -7600, rx: 1120, rz: 980 },
+  { cx: -8800, cz: -3900, rx: 760, rz: 700 },
+  // Distant Eastern Jade & Bamboo Continent
+  { cx: 9600, cz: 1200, rx: 1250, rz: 1060 },
+  { cx: 10800, cz: 3600, rx: 1080, rz: 940 },
+  // Distant Far-North Snow & Frost Empire (Astral Mountains + Ice Wind + Frostbound Ridge)
+  { cx: 600, cz: -10400, rx: 1380, rz: 1120 },
+  { cx: -2200, cz: -9900, rx: 1120, rz: 960 },
+  { cx: 3200, cz: -9600, rx: 1120, rz: 960 },
+  // Distant Northeast Golden Desert Plateau
+  { cx: 9200, cz: -8600, rx: 1320, rz: 1120 },
+  { cx: 11400, cz: -6800, rx: 1140, rz: 980 },
+  // Distant Southwest Huge Obsidian Volcanic Continent + Sakurajima + Feybreak
+  { cx: -8400, cz: 7400, rx: 1360, rz: 1140 },
+  { cx: -7800, cz: 9800, rx: 1100, rz: 940 },
+  { cx: -10800, cz: 6200, rx: 1100, rz: 940 },
+  // Distant West Isle of Silence (Twilight Crystal Marsh)
+  { cx: -10200, cz: -400, rx: 1180, rz: 1040 },
+  // Three Iconic Sanctuary Atolls along outer seas
+  { cx: -11600, cz: -6600, rx: 380, rz: 360 },
+  { cx: 1800, cz: 8200, rx: 400, rz: 370 },
+  { cx: 12600, cz: 1200, rx: 380, rz: 350 },
 ];
 
-// Winding Palpagos trails across the Spawn Cove, Plateau of Beginnings, Valley Bridges, and Continents
+// Winding Palpagos trails across the Spawn Cove, Plateau of Beginnings, Valley Bridges, and Landmarks
 const WORLD_TRAIL_SEGMENTS: [number, number, number, number][] = [
   [0, 58, 0, 22],
   [0, 22, 14, 12],
@@ -204,10 +210,9 @@ const WORLD_TRAIL_SEGMENTS: [number, number, number, number][] = [
   [-34, -98, -76, -28],
   [14, 12, 68, 18],
   [0, -18, 155, 225],
-  [68, 18, 245, 45],
-  [-76, -28, -210, -135],
-  [-210, -135, -260, -340],
-  [530, 85, 625, 240],
+  [68, 18, 220, 45],
+  [-76, -28, -180, -120],
+  [JADE_COORDS.x - 160, JADE_COORDS.z, JADE_COORDS.x + 180, JADE_COORDS.z + 120],
 ];
 
 function terraceCurve(v: number, step: number, cliffSharpness = 0.58): number {
@@ -219,26 +224,32 @@ function terraceCurve(v: number, step: number, cliffSharpness = 0.58): number {
 }
 
 export function isSakuraZone(x: number, z: number): number {
-  const dNorth = Math.hypot(x + 125, z + 315) / 118;
-  const dSouth = Math.hypot((x + 640) / 1.45, z - 715) / 135;
-  const w = fbm2D(x * 0.015 + 3, z * 0.015 + 9) * 0.25;
+  const dNorth = Math.hypot(x + 125, z + 315) / 145;
+  const dSouth = Math.hypot((x - SAKURA_COORDS.x) / 1.35, z - SAKURA_COORDS.z) / 520;
+  const w = fbm2D(x * 0.008 + 3, z * 0.008 + 9) * 0.25;
   const s1 = Math.max(0, 1 - (dNorth + w));
   const s2 = Math.max(0, 1 - (dSouth + w));
   return Math.max(s1, s2);
 }
 
 export function isMagmaVein(x: number, z: number): boolean {
-  if (x > -240 || z < 110) return false;
-  const dVol = Math.hypot(x - VOLCANO_X, z - VOLCANO_Z);
-  if (dVol < 26) return true;
-  const dPool1 = Math.hypot(x + 545, z - 445);
-  const dPool2 = Math.hypot(x + 745, z - 340);
-  if (dPool1 < 19 || dPool2 < 15) return true;
-  const vein1 = pointToSegmentDist2D(x, z, VOLCANO_X, VOLCANO_Z, -545, 445);
-  const vein2 = pointToSegmentDist2D(x, z, VOLCANO_X, VOLCANO_Z, -745, 340);
-  const vein3 = pointToSegmentDist2D(x, z, -545, 445, -495, 555);
-  const jitter = (fbm2D(x * 0.05, z * 0.05) - 0.5) * 9;
-  return Math.min(vein1, vein2, vein3) + jitter < 9.2;
+  const dx = x - VOLCANO_X;
+  const dz = z - VOLCANO_Z;
+  if (Math.abs(dx) > 650 || Math.abs(dz) > 650) return false;
+  const dVol = Math.hypot(dx, dz);
+  if (dVol < 52) return true;
+  const p1x = VOLCANO_X + 190;
+  const p1z = VOLCANO_Z + 110;
+  const p2x = VOLCANO_X - 210;
+  const p2z = VOLCANO_Z - 140;
+  const p3x = VOLCANO_X + 340;
+  const p3z = VOLCANO_Z + 290;
+  if (Math.hypot(x - p1x, z - p1z) < 42 || Math.hypot(x - p2x, z - p2z) < 36) return true;
+  const vein1 = pointToSegmentDist2D(x, z, VOLCANO_X, VOLCANO_Z, p1x, p1z);
+  const vein2 = pointToSegmentDist2D(x, z, VOLCANO_X, VOLCANO_Z, p2x, p2z);
+  const vein3 = pointToSegmentDist2D(x, z, p1x, p1z, p3x, p3z);
+  const jitter = (fbm2D(x * 0.025, z * 0.025) - 0.5) * 22;
+  return Math.min(vein1, vein2, vein3) + jitter < 18.5;
 }
 
 export function getTrailMask(x: number, z: number): number {
@@ -278,7 +289,8 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   if (candidates) {
     for (let i = 0; i < candidates.length; i++) {
       const isl = candidates[i];
-      const dist = Math.hypot(x - isl.centerX, z - isl.centerZ) / 135;
+      const normScale = Math.max(210, isl.radius * 1.18);
+      const dist = Math.hypot(x - isl.centerX, z - isl.centerZ) / normScale;
       if (dist > 2.4) continue;
       const weight = Math.exp(-dist * dist * 1.45);
       w[isl.biomeKind] += weight;
@@ -287,12 +299,12 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   }
 
   if (sum <= 1e-5) {
-    if (z < -340 && x < 280) w.frost = 1;
-    else if (z < -220 && x >= 280) w.desert = 1;
-    else if (x < -250 && z > 60) w.cinder = 1;
-    else if (x < -400 && z <= 60) w.twilight = 1;
-    else if (x > 330) w.jade = 1;
-    else if (x < -120) w.zephyr = 1;
+    if (z < -6200 && x < 5500 && x > -5200) w.frost = 1;
+    else if (z < -4200 && x >= 5500) w.desert = 1;
+    else if (x < -4200 && z > 3200) w.cinder = 1;
+    else if (x < -6400 && z <= 3200 && z >= -2600) w.twilight = 1;
+    else if (x > 5200) w.jade = 1;
+    else if (x < -4200) w.zephyr = 1;
     else w.emerald = 1;
     return w;
   }
@@ -345,7 +357,7 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
     }
   }
 
-  if (bestDistSq < 340 * 340) return best;
+  if (bestDistSq < 1100 * 1100) return best;
 
   return {
     id: 'open_sea',
@@ -358,7 +370,7 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
     clusterSize: 0,
     centerX: Math.round(x),
     centerZ: Math.round(z),
-    radius: 120,
+    radius: 240,
     baseElevation: 0,
     levelRange: [25, 60],
     mapColor: '#38bdf8',
@@ -367,8 +379,11 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
 }
 
 export function sampleContinentGroundHeight(x: number, z: number): number {
-  const warpedX = x + (fbm2D(x * 0.0055 + 11, z * 0.0055) - 0.5) * 62;
-  const warpedZ = z + (fbm2D(x * 0.0055, z * 0.0055 + 23) - 0.5) * 62;
+  const isNearStarter = Math.abs(x) < 260 && Math.abs(z + 20) < 260;
+  const warpScale = isNearStarter ? 0.0055 : 0.0018;
+  const warpAmp = isNearStarter ? 48 : 185;
+  const warpedX = x + (fbm2D(x * warpScale + 11, z * warpScale) - 0.5) * warpAmp;
+  const warpedZ = z + (fbm2D(x * warpScale, z * warpScale + 23) - 0.5) * warpAmp;
 
   // 1. Evaluate Palpagos Continental Lobes
   let minNorm = 2.0;
@@ -378,7 +393,7 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     if (dNorm < minNorm) minNorm = dNorm;
   }
 
-  // 2. Also ensure every one of the 110 country points sits on solid ground
+  // 2. Ensure every one of the 110 country hubs sits on solid ground
   const candidates = getCandidateIslands(warpedX, warpedZ);
   if (candidates) {
     for (let i = 0; i < candidates.length; i++) {
@@ -388,64 +403,47 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     }
   }
 
-  // Natural fjords, coves & narrow channels between mainlands
   let landMask = 0;
   if (minNorm < 1.18) {
-    const bayNoise = fbm2D(x * 0.0062 + 41, z * 0.0062 + 19);
+    const bayNoise = fbm2D(x * (isNearStarter ? 0.0062 : 0.0021) + 41, z * (isNearStarter ? 0.0062 : 0.0021) + 19);
     const edgeFade = THREE.MathUtils.smoothstep(minNorm, 0.78, 1.08);
-    landMask = THREE.MathUtils.clamp(1 - edgeFade - Math.max(0, bayNoise - 0.8) * 0.75, 0, 1);
-  }
-
-  // Narrow scenic waterways/straits slicing cleanly between continents like Palpagos Islands
-  if (x > 305 && x < 405 && z > -260 && z < 340) {
-    const straitWave = Math.sin(z * 0.025) * 18;
-    const dStrait = Math.abs(x - (355 + straitWave));
-    if (dStrait < 24) {
-      landMask *= THREE.MathUtils.smoothstep(dStrait, 10, 24);
-    }
-  }
-
-  // Channel separating SW Volcanic Continent from the Central Mainland
-  if (x > -435 && x < -315 && z > 85 && z < 560) {
-    const volcWave = Math.cos(z * 0.022) * 16;
-    const dChan = Math.abs(x - (-375 + volcWave));
-    if (dChan < 28) {
-      landMask *= THREE.MathUtils.smoothstep(dChan, 12, 28);
-    }
+    landMask = THREE.MathUtils.clamp(1 - edgeFade - Math.max(0, bayNoise - 0.8) * 0.72, 0, 1);
   }
 
   if (landMask <= 0.001) {
-    return -4.6 + fbm2D(x * 0.02, z * 0.02) * 1.2;
+    return -4.6 + fbm2D(x * 0.014, z * 0.014) * 1.2;
   }
 
   const w = getBiomeWeights(x, z);
-  const macroNoise = fbm2D(x * 0.0095, z * 0.0095);
-  const ridgeRaw = 1 - Math.abs(fbm2D(x * 0.014 + 31, z * 0.014 - 19) * 2 - 1);
+  const macroFreq = isNearStarter ? 0.0095 : 0.0032;
+  const ridgeFreq = isNearStarter ? 0.014 : 0.0046;
+  const macroNoise = fbm2D(x * macroFreq, z * macroFreq);
+  const ridgeRaw = 1 - Math.abs(fbm2D(x * ridgeFreq + 31, z * ridgeFreq - 19) * 2 - 1);
   const ridgeVal = Math.pow(THREE.MathUtils.clamp(ridgeRaw, 0, 1), 1.65);
-  const detailNoise = fbm2D(x * 0.045 + 5, z * 0.045 + 9);
+  const detailNoise = fbm2D(x * 0.035 + 5, z * 0.035 + 9);
 
   // Sculpt dramatic terraced continental plateaus, valleys & craggy ridges
   const rawHills =
-    landMask * (7.6 + macroNoise * 18.5 + ridgeVal * 12.0 + detailNoise * 2.6);
+    landMask * (7.6 + macroNoise * 19.5 + ridgeVal * 13.5 + detailNoise * 2.6);
   const tieredHills = terraceCurve(Math.max(0, rawHills), 5.6, 0.56);
   let h = -3.4 + THREE.MathUtils.lerp(rawHills, tieredHills, 0.62);
 
   if (w.zephyr > 0.2) {
-    h += THREE.MathUtils.smoothstep(macroNoise, 0.34, 0.84) * 15.5 * w.zephyr;
+    h += THREE.MathUtils.smoothstep(macroNoise, 0.34, 0.84) * 16.5 * w.zephyr;
   }
   if (w.desert > 0.25) {
-    const duneWave = Math.sin(x * 0.048 + z * 0.026) * 4.2 + Math.cos(z * 0.058) * 2.1;
+    const duneWave = Math.sin(x * 0.018 + z * 0.011) * 5.2 + Math.cos(z * 0.022) * 2.6;
     h += duneWave * w.desert;
   }
   if (w.jade > 0.25) {
-    const rawTier = terraceCurve(h, 4.2, 0.65);
+    const rawTier = terraceCurve(h, 4.4, 0.65);
     h = THREE.MathUtils.lerp(h, rawTier, w.jade * 0.58);
   }
   if (w.frost > 0.2) {
-    h += Math.max(0, macroNoise - 0.32) * 26.0 * w.frost;
+    h += Math.max(0, macroNoise - 0.3) * 28.0 * w.frost;
   }
   if (w.cinder > 0.25) {
-    h += Math.max(0, macroNoise - 0.28) * 24.0 * w.cinder;
+    h += Math.max(0, macroNoise - 0.28) * 25.0 * w.cinder;
   }
 
   // Prominent Mountain Peaks & Highland Ridges for Boss Habitats & Distant Vistas
@@ -453,41 +451,42 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
   if (highlandD < 58) {
     h += Math.pow(1 - highlandD / 58, 1.35) * 19.5;
   }
-  const cloudPeakD = Math.hypot(x + 260, z + 340);
-  if (cloudPeakD < 86) {
-    h += Math.pow(1 - cloudPeakD / 86, 1.38) * 29.0;
+  const skyCoords = getCoreIslandCoords('sky_spires', -7200, -7600);
+  const cloudPeakD = Math.hypot(x - skyCoords.x, z - skyCoords.z);
+  if (cloudPeakD < 260) {
+    h += Math.pow(1 - cloudPeakD / 260, 1.38) * 34.0;
   }
-  const astralPeakD = Math.hypot(x - 115, z + 655);
-  if (astralPeakD < 96) {
-    h += Math.pow(1 - astralPeakD / 96, 1.35) * 26.0;
+  const astralPeakD = Math.hypot(x - FROST_COORDS.x, z - FROST_COORDS.z);
+  if (astralPeakD < 290) {
+    h += Math.pow(1 - astralPeakD / 290, 1.35) * 32.0;
   }
 
-  // Cinderpeak Volcano Peak & Magma Basin (towering jagged horizon silhouette)
+  // Cinderpeak Volcano Peak & Magma Basin
   const volDist = Math.hypot(x - VOLCANO_X, z - VOLCANO_Z);
-  if (volDist < 115) {
-    const cone = Math.max(0, 1 - volDist / 96) * 48;
-    const crater = volDist < 22 ? (22 - volDist) * 1.15 : 0;
+  if (volDist < 320) {
+    const cone = Math.max(0, 1 - volDist / 260) * 56;
+    const crater = volDist < 42 ? (42 - volDist) * 1.15 : 0;
     h += cone - crater;
   }
 
-  // Frostcrown Frozen Crater Lake
+  // Frostcrown Frozen Crater Lake (Fuack's icy lake habitat!)
   const frostLakeD = Math.hypot(x - FROST_LAKE_X, z - FROST_LAKE_Z);
-  if (frostLakeD < 52) {
-    const lakeMask = 1 - THREE.MathUtils.smoothstep(frostLakeD, 24, 52);
+  if (frostLakeD < 120) {
+    const lakeMask = 1 - THREE.MathUtils.smoothstep(frostLakeD, 56, 120);
     h = THREE.MathUtils.lerp(h, 2.2, lakeMask);
   }
 
   // Sunspire Desert Oasis
-  const oasisD = Math.hypot(x - 740, z + 660);
-  if (oasisD < 32) {
-    const oMask = 1 - THREE.MathUtils.smoothstep(oasisD, 14, 32);
+  const oasisD = Math.hypot(x - DESERT_OASIS_X, z - DESERT_OASIS_Z);
+  if (oasisD < 92) {
+    const oMask = 1 - THREE.MathUtils.smoothstep(oasisD, 40, 92);
     h = THREE.MathUtils.lerp(h, -1.6, oMask);
   }
 
-  // Willow Mist Lake at (145, 195)
-  const willowLakeD = Math.hypot(x - 145, z - 195);
-  if (willowLakeD < 26) {
-    const wlMask = 1 - THREE.MathUtils.smoothstep(willowLakeD, 11, 26);
+  // Willow Mist Lake on Verdant Brook
+  const willowLakeD = Math.hypot(x - (VERDANT_COORDS.x - 45), z - (VERDANT_COORDS.z - 65));
+  if (willowLakeD < 75) {
+    const wlMask = 1 - THREE.MathUtils.smoothstep(willowLakeD, 32, 75);
     h = THREE.MathUtils.lerp(h, -1.85, wlMask);
   }
 
@@ -501,20 +500,19 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
   }
 
   // Jade Inland Pond
-  const jadePondD = Math.hypot(x - 555, z - 115);
-  if (jadePondD < 26) {
-    const jpMask = 1 - THREE.MathUtils.smoothstep(jadePondD, 10, 26);
+  const jadePondD = Math.hypot(x - JADE_POND_X, z - JADE_POND_Z);
+  if (jadePondD < 72) {
+    const jpMask = 1 - THREE.MathUtils.smoothstep(jadePondD, 30, 72);
     h = THREE.MathUtils.lerp(h, -1.45, jpMask);
   }
 
   // =========================================================================
-  // STARTER CONTINENT GEOGRAPHY (Screenshots 2-5):
+  // STARTER CONTINENT GEOGRAPHY:
   // Spawn Sandy Cove (z: 48..84) -> Ruined Colonnade Stair Pass (z: 20..48) ->
   // Plateau of Beginnings Overlook (y=11.4m, z: -24..22) -> Steep Drop into
   // Deep Lush Emerald Valley (y~3.2m, z: -48..-205) + Winding River & Bridges!
   // =========================================================================
   if (x > -175 && x < 175 && z > -215 && z < 115) {
-    // 1. Deep Emerald Valley floor north of the Plateau (z: -48..-200)
     const valleyLat =
       THREE.MathUtils.smoothstep(z, -210, -170) *
       (1 - THREE.MathUtils.smoothstep(z, -58, -26));
@@ -530,7 +528,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       h = THREE.MathUtils.lerp(h, valleyFloor, valleyMask * 0.88);
     }
 
-    // 2. Plateau of Beginnings (elevated cliff overlook at y = 11.4m)
     const platW = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 24, 46);
     const platN = 1 - THREE.MathUtils.smoothstep(-z, 18, 34);
     const platS = 1 - THREE.MathUtils.smoothstep(z, 18, 32);
@@ -539,7 +536,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       h = THREE.MathUtils.lerp(h, 11.4, plateauMask);
     }
 
-    // 3. Flanking Craggy Cliffs beside the Colonnade Pass (West x:-44..-10, East x:10..44, z: 6..46)
     const cliffZ =
       THREE.MathUtils.smoothstep(z, 2, 14) * (1 - THREE.MathUtils.smoothstep(z, 36, 52));
     if (cliffZ > 0.001) {
@@ -555,7 +551,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       }
     }
 
-    // 4. Spawn Beach / Cove south of cliffs (z: 46..86, x: -38..38)
     const coveZ =
       THREE.MathUtils.smoothstep(z, 40, 50) * (1 - THREE.MathUtils.smoothstep(z, 76, 98));
     const coveX = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 22, 48);
@@ -565,7 +560,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       h = THREE.MathUtils.lerp(h, beachSlope, coveMask);
     }
 
-    // 5. Colonnade Gorge Ascent Ramp (x: -9..9, z: 48 -> 20 rising smoothly 1.7m -> 11.4m)
     const passDistX = Math.abs(x);
     if (passDistX < 13 && z > 16 && z < 52) {
       const passXMask = 1 - THREE.MathUtils.smoothstep(passDistX, 5.2, 12.2);
@@ -579,7 +573,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       }
     }
 
-    // 6. Climbable East Switchback Trail from Plateau (14, 12) -> (46, -42) -> (34, -76) -> Valley (46, -102)
     const dSw1 = pointToSegmentDist2D(x, z, 18, 4, 46, -42);
     const dSw2 = pointToSegmentDist2D(x, z, 46, -42, 34, -76);
     const dSw3 = pointToSegmentDist2D(x, z, 34, -76, 46, -98);
@@ -591,7 +584,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       h = THREE.MathUtils.lerp(h, switchY, swMask * 0.9);
     }
 
-    // 7. Emerald Valley River curving across valley floor (-185, -112) -> (-34, -98) -> (46, -107) -> (185, -94)
     const rSeg1 = pointToSegmentDist2D(x, z, -185, -112, -34, -98);
     const rSeg2 = pointToSegmentDist2D(x, z, -34, -98, 46, -107);
     const rSeg3 = pointToSegmentDist2D(x, z, 46, -107, 185, -94);
@@ -601,7 +593,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
       h = THREE.MathUtils.lerp(h, -1.75, vrMask);
     }
 
-    // 8. Level pads for Starter Stranger Camps & Hillside Cave
     const eastCampBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - 68, z - 18), 12, 24);
     h = THREE.MathUtils.lerp(h, 10.6, eastCampBlend);
 
@@ -611,7 +602,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     const caveLedgeBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - 106, z + 68), 10, 20);
     h = THREE.MathUtils.lerp(h, 11.6, caveLedgeBlend);
 
-    // 9. Scenic Emerald Pond at (-38, 46) & outlet stream
     const pondDist = Math.hypot(x + 38, z - 46);
     if (pondDist < 22) {
       const pondMask = 1 - THREE.MathUtils.smoothstep(pondDist, 8, 22);
@@ -628,13 +618,15 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
 }
 
 const BAKED_MAP_W = 560;
-const BAKED_MAP_H = 440;
+const BAKED_MAP_H = 520;
 let cachedFullWorldCanvas: HTMLCanvasElement | null = null;
 let bakedRowsDone = 0;
 let bakedImageData: ImageData | null = null;
 let prewarmScheduled = false;
 
-function sampleTerrainPixelRgb(wx: number, wz: number): [number, number, number] {
+const FEYBREAK_COORDS = getCoreIslandCoords('feybreak', -10800, 6200);
+
+function sampleTerrainPixelRgb(wx: number, wz: number, shadeStep = 38): [number, number, number] {
   const h = sampleContinentGroundHeight(wx, wz);
 
   let r = 10;
@@ -647,12 +639,16 @@ function sampleTerrainPixelRgb(wx: number, wz: number): [number, number, number]
     g = Math.round(52 + shallow * 76);
     b = Math.round(86 + shallow * 64);
   } else {
-    const hx = sampleContinentGroundHeight(wx + 6, wz);
-    const hz = sampleContinentGroundHeight(wx, wz + 6);
+    const hx = sampleContinentGroundHeight(wx + shadeStep, wz);
+    const hz = sampleContinentGroundHeight(wx, wz + shadeStep);
     const hillShade = THREE.MathUtils.clamp(0.92 + (h - hx) * 0.032 + (h - hz) * 0.028, 0.58, 1.24);
 
     const sakura = isSakuraZone(wx, wz);
-    const feybreakZone = THREE.MathUtils.clamp(1 - Math.hypot((wx + 785) / 1.15, wz - 790) / 185, 0, 1);
+    const feybreakZone = THREE.MathUtils.clamp(
+      1 - Math.hypot((wx - FEYBREAK_COORDS.x) / 1.15, wz - FEYBREAK_COORDS.z) / 520,
+      0,
+      1
+    );
 
     if (h < 1.35) {
       if (sakura > 0.25) {
@@ -695,7 +691,7 @@ function sampleTerrainPixelRgb(wx: number, wz: number): [number, number, number]
       }
 
       if (feybreakZone > 0.15) {
-        const fAmber = wx > -760 ? 0.55 : 0;
+        const fAmber = wx > FEYBREAK_COORDS.x + 80 ? 0.55 : 0;
         const fbR = fAmber > 0 ? 196 : 118;
         const fbG = fAmber > 0 ? 148 : 68;
         const fbB = fAmber > 0 ? 72 : 162;
@@ -705,7 +701,7 @@ function sampleTerrainPixelRgb(wx: number, wz: number): [number, number, number]
         b = Math.round(THREE.MathUtils.lerp(b, fbB * hillShade, fbBlend));
       }
 
-      if (Math.hypot(wx - FROST_LAKE_X, wz - FROST_LAKE_Z) < 28) {
+      if (Math.hypot(wx - FROST_LAKE_X, wz - FROST_LAKE_Z) < 62) {
         r = 165;
         g = 220;
         b = 248;
@@ -752,16 +748,17 @@ function bakeRowsSlice(rowCount: number): boolean {
   if (!cachedFullWorldCanvas || !bakedImageData) return true;
   const data = bakedImageData.data;
   const viewSpanX = WORLD_MAP_BOUNDS.spanX;
-  const viewSpanZ = viewSpanX * (BAKED_MAP_H / BAKED_MAP_W);
-  const minX = -viewSpanX * 0.5;
-  const minZ = -viewSpanZ * 0.5;
+  const viewSpanZ = WORLD_MAP_BOUNDS.spanZ;
+  const minX = WORLD_MAP_BOUNDS.minX;
+  const minZ = WORLD_MAP_BOUNDS.minZ;
   const endRow = Math.min(BAKED_MAP_H, bakedRowsDone + rowCount);
+  const shadeStep = Math.max(8, Math.round(viewSpanX / 550));
 
   for (let py = bakedRowsDone; py < endRow; py++) {
     const wz = minZ + (py / BAKED_MAP_H) * viewSpanZ;
     for (let px = 0; px < BAKED_MAP_W; px++) {
       const wx = minX + (px / BAKED_MAP_W) * viewSpanX;
-      const [r, g, b] = sampleTerrainPixelRgb(wx, wz);
+      const [r, g, b] = sampleTerrainPixelRgb(wx, wz, shadeStep);
       const idx = (py * BAKED_MAP_W + px) * 4;
       data[idx] = r;
       data[idx + 1] = g;
@@ -813,8 +810,8 @@ export function renderWorldTerrainViewport(
   if (!ctx) return;
 
   const isFullWorld =
-    centerX === 0 &&
-    centerZ === 0 &&
+    centerX === WORLD_MAP_BOUNDS.centerX &&
+    centerZ === WORLD_MAP_BOUNDS.centerZ &&
     Math.abs(viewSpanX - WORLD_MAP_BOUNDS.spanX) < 0.01;
 
   // Instant <1ms GPU blit when full map is already baked; avoid synchronous 500k-pixel stall on small minimap
@@ -841,6 +838,7 @@ export function renderWorldTerrainViewport(
   const viewSpanZ = viewSpanX * (height / Math.max(1, width));
   const minX = centerX - viewSpanX * 0.5;
   const minZ = centerZ - viewSpanZ * 0.5;
+  const shadeStep = Math.max(4, Math.round(viewSpanX / 360));
 
   for (let py = 0; py < height; py++) {
     const wz = minZ + (py / height) * viewSpanZ;
@@ -858,7 +856,7 @@ export function renderWorldTerrainViewport(
         continue;
       }
 
-      let [r, g, b] = sampleTerrainPixelRgb(wx, wz);
+      let [r, g, b] = sampleTerrainPixelRgb(wx, wz, shadeStep);
 
       if (exploreFactor < 0.99) {
         const rimGlow = Math.sin(exploreFactor * Math.PI) * 28;
@@ -883,5 +881,13 @@ export function renderWorldTerrainToCanvas(
   height: number,
   exploredSet?: Set<string> | null
 ) {
-  renderWorldTerrainViewport(canvas, width, height, 0, 0, WORLD_MAP_BOUNDS.spanX, exploredSet ?? null);
+  renderWorldTerrainViewport(
+    canvas,
+    width,
+    height,
+    WORLD_MAP_BOUNDS.centerX,
+    WORLD_MAP_BOUNDS.centerZ,
+    WORLD_MAP_BOUNDS.spanX,
+    exploredSet ?? null
+  );
 }

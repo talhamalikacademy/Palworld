@@ -2,6 +2,7 @@ import type {
   BodyArchetype,
   ElementType,
   IslandId,
+  PalActiveSkillSpec,
   PalBreedingCombo,
   PalDropEntry,
   SizeTier,
@@ -25,6 +26,7 @@ export interface CompendiumRawEntry {
   scale: number;
   workRole: string;
   workSuitability: WorkSuitability;
+  workMaxSuitability?: Partial<Record<keyof WorkSuitability, { maxLevel: number; workLabel: string }>>;
   mountable?: 'ground' | 'aquatic' | 'flying';
   isMultiPower?: boolean;
   primaryColor: string;
@@ -36,6 +38,7 @@ export interface CompendiumRawEntry {
   partnerSkillDesc: string;
   skills: [string, ElementType, number, string][];
   skillLevels?: number[];
+  activeSkills?: PalActiveSkillSpec[];
   statProfile?: {
     hp: number;
     attack: number;
@@ -55,10 +58,15 @@ export interface CompendiumRawEntry {
     jumpCount?: number;
     maxAcceleration: number;
     groundBrakingDeceleration: number;
+    transportSpeed?: number;
+    swimSpeed?: number;
+    swimDashSpeed?: number;
+    price?: number;
   };
   breedingPower?: number;
   breedingCombos?: PalBreedingCombo[];
   normalDrops?: PalDropEntry[];
+  bossDrops?: PalDropEntry[];
   description: string;
 }
 
@@ -215,31 +223,73 @@ export const COMPENDIUM_ENTRIES = {
     rarity: 'Common',
     sizeTier: 1,
     bodyArchetype: 'bird',
-    baseHp: 75,
+    baseHp: 60,
     baseAtk: 80,
     speed: 7.4,
-    scale: 0.95,
-    workRole: 'Watering & Handiwork',
-    workSuitability: { watering: 1, handiwork: 1, transport: 1 },
-    primaryColor: '#2563eb',
-    secondaryColor: '#93c5fd',
-    accentColor: '#facc15',
-    eyeColor: '#38bdf8',
-    habitats: ['zephyr_coast', 'sea_breeze', 'marsh_island'],
+    scale: 0.94,
+    workRole: 'Watering · Handiwork · Transporting',
+    workSuitability: { watering: 2, handiwork: 1, transport: 1 },
+    workMaxSuitability: {
+      watering: { maxLevel: 3, workLabel: 'Work 100' },
+      handiwork: { maxLevel: 3, workLabel: 'Work 140' },
+      transport: { maxLevel: 3, workLabel: 'Work 10' },
+    },
+    isMultiPower: true,
+    primaryColor: '#2ea8e6',
+    secondaryColor: '#f8fafc',
+    accentColor: '#f5b82e',
+    eyeColor: '#2563eb',
+    habitats: ['zephyr_coast', 'sea_breeze', 'sky_spires', 'frostcrown', 'ice_wind_island'],
     partnerSkillName: 'Surfing Slam',
-    partnerSkillDesc: 'Surfs across water and land to body-slam enemies.',
-    skillLevels: [1, 7, 15, 22, 30],
+    partnerSkillDesc: 'When activated, Fuack body surfs towards an enemy and slams into them.',
+    skillLevels: [1, 7, 15, 22, 30, 40, 50, 70],
     skills: [
       ['Aqua Gun', 'Water', 50, 'Hurls a ball of water straight at an enemy.'],
-      ['Surfing Slam', 'Water', 80, 'Fuack Exclusive: rides a cresting wave into a crashing body slam.'],
-      ['Acid Rain', 'Water', 120, 'Creates acidic clouds that pour down rain on enemies.'],
+      ['Power Shot', 'Neutral', 80, 'Charges energy into a focused blast.'],
+      ['Hydro Jet', 'Water', 40, 'Hurls a high speed ball of water at an enemy.'],
+      ['Ice Missile', 'Ice', 40, 'Creates ice lances in the air that fly towards enemies.'],
+      ['Bubble Blast', 'Water', 80, 'Fires numerous bubbles that slowly pursue an enemy.'],
       ['Aqua Burst', 'Water', 200, 'Creates a giant ball of water and hurls it at an enemy.'],
-      ['Hydro Laser', 'Water', 350, 'Fires a pressurized torrent beam.'],
+      ['Hydro Laser', 'Water', 450, 'Shoots pressurized water at extreme velocities, sweeping over a wide area in front of it.'],
+      ['Geyser Gush', 'Water', 600, 'Erupts massive pillars of water beneath and around the enemy.'],
     ],
-    statProfile: { hp: 75, attack: 80, meleeAttack: 75, defense: 70, support: 100, workSpeed: 100, stamina: 95, foodIndex: 2 },
-    kinematics: { slowWalkSpeed: 65, walkSpeed: 105, runSpeed: 490, rideSprintSpeed: 580, jumpPower: 720, jumpCount: 1, maxAcceleration: 900, groundBrakingDeceleration: 500 },
+    activeSkills: [
+      { level: 1, name: 'Aqua Gun', element: 'Water', power: 50, ct: 2, rangeMin: 500, rangeMax: 5000, summary: 'Hurls a ball of water straight at an enemy.' },
+      { level: 7, name: 'Power Shot', element: 'Neutral', power: 80, ct: 4, rangeMin: 600, rangeMax: 3000, chargeSec: 0.45, summary: 'Charges energy into a focused blast.' },
+      { level: 15, name: 'Hydro Jet', element: 'Water', power: 40, ct: 2, rangeMin: 500, rangeMax: 5000, summary: 'Hurls a high speed ball of water at an enemy.' },
+      { level: 22, name: 'Ice Missile', element: 'Ice', power: 40, ct: 2, rangeMin: 800, rangeMax: 3000, homingDegPerSec: 45, summary: 'Creates ice lances in the air that fly towards enemies.' },
+      { level: 30, name: 'Bubble Blast', element: 'Water', power: 80, ct: 4, rangeMin: 400, rangeMax: 3500, homingDegPerSec: 65, aoeRadius: 3.2, summary: 'Fires numerous bubbles that slowly pursue an enemy.' },
+      { level: 40, name: 'Aqua Burst', element: 'Water', power: 200, ct: 12, rangeMin: 200, rangeMax: 5000, aoeRadius: 6.5, summary: 'Creates a giant ball of water and hurls it at an enemy.' },
+      { level: 50, name: 'Hydro Laser', element: 'Water', power: 450, ct: 20, rangeMin: 500, rangeMax: 1800, aoeRadius: 5.5, summary: 'Shoots pressurized water at extreme velocities, sweeping over a wide area in front of it.' },
+      { level: 70, name: 'Geyser Gush', element: 'Water', power: 600, ct: 30, rangeMin: 0, rangeMax: 5000, aoeRadius: 8.0, summary: 'Erupts massive pillars of water beneath and around the enemy.' },
+    ],
+    statProfile: { hp: 60, attack: 80, meleeAttack: 80, defense: 60, support: 100, workSpeed: 100, stamina: 100, foodIndex: 1 },
+    kinematics: {
+      slowWalkSpeed: 70,
+      walkSpeed: 105,
+      runSpeed: 300,
+      rideSprintSpeed: 400,
+      jumpPower: 650,
+      jumpCount: 1,
+      maxAcceleration: 1000,
+      groundBrakingDeceleration: 500,
+      transportSpeed: 202,
+      swimSpeed: 540,
+      swimDashSpeed: 720,
+      price: 376,
+    },
+    normalDrops: [
+      { itemKey: 'aquaticFluids', label: 'Aquatic Pal Fluids', min: 1, max: 1, chancePct: 100 },
+      { itemKey: 'leather', label: 'Leather', min: 1, max: 1, chancePct: 100 },
+    ],
+    bossDrops: [
+      { itemKey: 'ancientCivParts', label: 'Ancient Civilization Parts', min: 1, max: 2, chancePct: 100 },
+      { itemKey: 'aquaticFluids', label: 'Aquatic Pal Fluids', min: 1, max: 1, chancePct: 100 },
+      { itemKey: 'leather', label: 'Leather', min: 1, max: 1, chancePct: 100 },
+      { itemKey: 'preciousPelt', label: 'Precious Pelt', min: 1, max: 2, chancePct: 100 },
+    ],
     breedingPower: 1330,
-    description: 'A spirited blue duck-platypus that rides its own belly waves along sunny coastlines.',
+    description: 'Using its own body water, this duck-platypus Pal can surf anywhere. Found strictly along coastal waters and icy frost shores.',
   },
   fuack_ignis: {
     dexNumber: 5,

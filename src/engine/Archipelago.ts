@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  CLUSTER_HUBS,
   EGG_SPECS,
   EggKind,
   ISLANDS,
@@ -23,11 +24,12 @@ import {
 import { CylinderCollider } from './PhysicsWorld';
 import { PalVisualRig, animatePalRig, createPalVisualRig } from './PalFactory';
 import {
+  DESERT_OASIS_X,
+  DESERT_OASIS_Z,
   FROST_LAKE_X,
   FROST_LAKE_Z,
   VOLCANO_X,
   VOLCANO_Z,
-  WORLD_MAP_BOUNDS,
   fbm2D,
   getBiomeWeights,
   getIslandAtWorldPos,
@@ -174,9 +176,15 @@ export class Archipelago {
   private grassUniforms: { uTime: { value: number } };
   private worldTreeParticles: THREE.Points | null = null;
   private updateTick = 0;
+  private oceanMesh: THREE.Mesh | null = null;
+  private terrainChunks: { cx: number; cz: number; mesh: THREE.Mesh }[] = [];
   private terrainGridHeights: Float32Array | null = null;
-  private terrainSegX = 400;
-  private terrainSegZ = 340;
+  private readonly starterChunkW = 560;
+  private readonly starterChunkD = 560;
+  private readonly starterChunkCX = 0;
+  private readonly starterChunkCZ = -40;
+  private readonly terrainSegX = 140;
+  private readonly terrainSegZ = 140;
 
   // Shared Shrine materials so 110 statues render with minimal WebGL state changes
   private shrineCrystalLockedMat = new THREE.MeshStandardMaterial({
@@ -306,41 +314,37 @@ export class Archipelago {
   }
 
   public getGroundHeight(x: number, z: number): number {
-    if (!this.terrainGridHeights) {
-      return sampleContinentGroundHeight(x, z);
+    if (this.terrainGridHeights) {
+      const width = this.starterChunkW;
+      const depth = this.starterChunkD;
+      const localX = x - this.starterChunkCX + width * 0.5;
+      const localZ = z - this.starterChunkCZ + depth * 0.5;
+      if (localX >= 0 && localX <= width && localZ >= 0 && localZ <= depth) {
+        const segX = this.terrainSegX;
+        const segZ = this.terrainSegZ;
+        const cols = segX + 1;
+        const fx = (localX / width) * segX;
+        const fz = (localZ / depth) * segZ;
+        const ix = Math.min(segX - 1, Math.max(0, Math.floor(fx)));
+        const iz = Math.min(segZ - 1, Math.max(0, Math.floor(fz)));
+        const u = fx - ix;
+        const v = fz - iz;
+        const h = this.terrainGridHeights;
+        const h00 = h[iz * cols + ix];
+        const h10 = h[iz * cols + ix + 1];
+        const h01 = h[(iz + 1) * cols + ix];
+        const h11 = h[(iz + 1) * cols + ix + 1];
+        if (u + v <= 1) {
+          return h00 + u * (h10 - h00) + v * (h01 - h00);
+        }
+        return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+      }
     }
-    const width = WORLD_MAP_BOUNDS.spanX;
-    const depth = WORLD_MAP_BOUNDS.spanZ;
-    const halfW = width * 0.5;
-    const halfD = depth * 0.5;
-    const localX = x + halfW;
-    const localZ = z - WORLD_MAP_BOUNDS.centerZ + halfD;
-    if (localX < 0 || localX > width || localZ < 0 || localZ > depth) {
-      return sampleContinentGroundHeight(x, z);
-    }
-    const segX = this.terrainSegX;
-    const segZ = this.terrainSegZ;
-    const cols = segX + 1;
-    const fx = (localX / width) * segX;
-    const fz = (localZ / depth) * segZ;
-    const ix = Math.min(segX - 1, Math.max(0, Math.floor(fx)));
-    const iz = Math.min(segZ - 1, Math.max(0, Math.floor(fz)));
-    const u = fx - ix;
-    const v = fz - iz;
-    const h = this.terrainGridHeights;
-    const h00 = h[iz * cols + ix];
-    const h10 = h[iz * cols + ix + 1];
-    const h01 = h[(iz + 1) * cols + ix];
-    const h11 = h[(iz + 1) * cols + ix + 1];
-    // Match Three.js PlaneGeometry diagonal split: top-left (h00, h01, h10) vs bottom-right (h10, h01, h11)
-    if (u + v <= 1) {
-      return h00 + u * (h10 - h00) + v * (h01 - h00);
-    }
-    return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+    return sampleContinentGroundHeight(x, z);
   }
 
   private buildOcean() {
-    const geo = new THREE.PlaneGeometry(5200, 5200, 96, 96);
+    const geo = new THREE.PlaneGeometry(24000, 24000, 96, 96);
     geo.rotateX(-Math.PI / 2);
 
     const mat = new THREE.ShaderMaterial({
@@ -351,14 +355,13 @@ export class Archipelago {
         varying vec3 vWorldPos;
         varying float vWave;
         void main() {
-          vec3 pos = position;
-          float w1 = sin(pos.x * 0.065 + pos.z * 0.032 + uTime * 1.45) * 0.18;
-          float w2 = cos(pos.z * 0.085 - pos.x * 0.041 + uTime * 1.15) * 0.15;
-          float w3 = sin((pos.x + pos.z) * 0.14 - uTime * 2.1) * 0.07;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          float w1 = sin(wp.x * 0.065 + wp.z * 0.032 + uTime * 1.45) * 0.18;
+          float w2 = cos(wp.z * 0.085 - wp.x * 0.041 + uTime * 1.15) * 0.15;
+          float w3 = sin((wp.x + wp.z) * 0.14 - uTime * 2.1) * 0.07;
           float w = w1 + w2 + w3;
-          pos.y += w;
+          wp.y += w;
           vWave = w;
-          vec4 wp = modelMatrix * vec4(pos, 1.0);
           vWorldPos = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
@@ -374,7 +377,6 @@ export class Archipelago {
         void main() {
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
 
-          // Multi-frequency analytical surface normal for realistic water glints
           float px = vWorldPos.x;
           float pz = vWorldPos.z;
           float dx = cos(px * 0.36 + pz * 0.18 + uTime * 1.9) * 0.09 +
@@ -404,7 +406,7 @@ export class Archipelago {
           col = mix(col, uHorizonColor * 0.55 + vec3(0.45), foamBand * 0.28 * dayWeight);
 
           float dist = length(cameraPosition.xz - vWorldPos.xz);
-          float fogFactor = 1.0 - exp(-pow(dist * 0.00072, 2.0));
+          float fogFactor = 1.0 - exp(-pow(dist * 0.00022, 2.0));
           col = mix(col, uHorizonColor, clamp(fogFactor, 0.0, 1.0));
 
           gl_FragColor = vec4(col, 0.93);
@@ -413,20 +415,29 @@ export class Archipelago {
     });
 
     const ocean = new THREE.Mesh(geo, mat);
-    ocean.position.set(0, 0, WORLD_MAP_BOUNDS.centerZ);
+    ocean.position.set(0, 0, 0);
+    this.oceanMesh = ocean;
     this.group.add(ocean);
   }
 
-  private buildAllIslands() {
-    const width = WORLD_MAP_BOUNDS.spanX;
-    const depth = WORLD_MAP_BOUNDS.spanZ;
-    const centerZ = WORLD_MAP_BOUNDS.centerZ;
-    const geo = new THREE.PlaneGeometry(width, depth, this.terrainSegX, this.terrainSegZ);
+  private buildTerrainChunkMesh(
+    cx: number,
+    cz: number,
+    width: number,
+    depth: number,
+    segX: number,
+    segZ: number,
+    mat: THREE.MeshStandardMaterial,
+    recordGrid: boolean,
+    suppressStarterOverlap = false
+  ): THREE.Mesh {
+    const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
     geo.rotateX(-Math.PI / 2);
-
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
-    this.terrainGridHeights = new Float32Array(pos.count);
+    if (recordGrid) {
+      this.terrainGridHeights = new Float32Array(pos.count);
+    }
 
     const colWetSand = new THREE.Color(0x9b8763);
     const colSand = new THREE.Color(0xd5be93);
@@ -451,21 +462,27 @@ export class Archipelago {
 
     const tmpCol = new THREE.Color();
     const biomeCol = new THREE.Color();
-    const terrainTex = getTerrainDetailTexture();
-    terrainTex.repeat.set(110, 100);
-    const terrainBump = getTerrainBumpTexture();
-    terrainBump.repeat.set(110, 100);
+    const slopeStep = recordGrid ? 3.0 : 8.0;
 
     for (let i = 0; i < pos.count; i++) {
-      const wx = pos.getX(i);
-      const wz = pos.getZ(i) + centerZ;
-      const wy = sampleContinentGroundHeight(wx, wz);
+      const wx = pos.getX(i) + cx;
+      const wz = pos.getZ(i) + cz;
+      let wy = sampleContinentGroundHeight(wx, wz);
+      if (recordGrid) {
+        this.terrainGridHeights![i] = wy;
+      }
+      if (
+        suppressStarterOverlap &&
+        Math.abs(wx - this.starterChunkCX) < this.starterChunkW * 0.48 &&
+        Math.abs(wz - this.starterChunkCZ) < this.starterChunkD * 0.48
+      ) {
+        wy -= 1.25;
+      }
       pos.setY(i, wy);
-      this.terrainGridHeights![i] = wy;
 
-      const hx = sampleContinentGroundHeight(wx + 3.0, wz);
-      const hz = sampleContinentGroundHeight(wx, wz + 3.0);
-      const slope = Math.hypot(hx - wy, hz - wy) / 3.0;
+      const hx = sampleContinentGroundHeight(wx + slopeStep, wz);
+      const hz = sampleContinentGroundHeight(wx, wz + slopeStep);
+      const slope = Math.hypot(hx - wy, hz - wy) / slopeStep;
       const sakura = isSakuraZone(wx, wz);
 
       if (wy < 1.45) {
@@ -513,7 +530,7 @@ export class Archipelago {
           tmpCol.lerp(colSakura, THREE.MathUtils.clamp(sakura * 1.1, 0, 0.85));
         }
 
-        if (Math.hypot(wx - FROST_LAKE_X, wz - FROST_LAKE_Z) < 28) {
+        if (Math.hypot(wx - FROST_LAKE_X, wz - FROST_LAKE_Z) < 64) {
           tmpCol.copy(colIce);
         }
 
@@ -542,6 +559,19 @@ export class Archipelago {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, 0, cz);
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  private buildAllIslands() {
+    const terrainTex = getTerrainDetailTexture();
+    terrainTex.repeat.set(60, 60);
+    const terrainBump = getTerrainBumpTexture();
+    terrainBump.repeat.set(60, 60);
+
     const mat = new THREE.MeshStandardMaterial({
       map: terrainTex,
       bumpMap: terrainBump,
@@ -551,10 +581,49 @@ export class Archipelago {
       metalness: 0.02,
     });
 
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0, 0, centerZ);
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
+    // 1. High-resolution 4m Starter Basin Mesh (Plateau of Beginnings, Gorge Stairs, Emerald Valley)
+    const starterMesh = this.buildTerrainChunkMesh(
+      this.starterChunkCX,
+      this.starterChunkCZ,
+      this.starterChunkW,
+      this.starterChunkD,
+      this.terrainSegX,
+      this.terrainSegZ,
+      mat,
+      true,
+      false
+    );
+    this.terrainChunks.push({ cx: this.starterChunkCX, cz: this.starterChunkCZ, mesh: starterMesh });
+
+    // 2. Regional Continent Chunks covering all 17 Hubs + 3 Outer Sanctuary Atolls
+    const regionCenters: { cx: number; cz: number; size: number; segs: number; suppressStarter?: boolean }[] =
+      CLUSTER_HUBS.map((hub) => ({
+        cx: hub.centerX,
+        cz: hub.centerZ,
+        size: hub.clusterId <= 2 ? 1400 : 2800,
+        segs: hub.clusterId <= 2 ? 72 : 84,
+        suppressStarter: hub.clusterId === 0,
+      }));
+    regionCenters.push(
+      { cx: -11600, cz: -6600, size: 1100, segs: 40 },
+      { cx: 1800, cz: 8200, size: 1100, segs: 40 },
+      { cx: 12600, cz: 1200, size: 1100, segs: 40 }
+    );
+
+    for (const rc of regionCenters) {
+      const mesh = this.buildTerrainChunkMesh(
+        rc.cx,
+        rc.cz,
+        rc.size,
+        rc.size,
+        rc.segs,
+        rc.segs,
+        mat,
+        false,
+        Boolean(rc.suppressStarter)
+      );
+      this.terrainChunks.push({ cx: rc.cx, cz: rc.cz, mesh });
+    }
   }
 
   private buildEmeraldRuinsLandmarks() {
@@ -845,12 +914,12 @@ export class Archipelago {
     const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.1 });
     const hubMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3, metalness: 0.4 });
 
-    const zep = getCoreIslandCoords('zephyr_coast', -230, -160);
+    const zep = getCoreIslandCoords('zephyr_coast', -8600, -5200);
     const coords: [number, number][] = [
-      [zep.x - 15, zep.z - 22],
-      [zep.x - 40, zep.z + 15],
-      [zep.x + 15, zep.z + 28],
-      [zep.x + 28, zep.z - 34],
+      [zep.x - 45, zep.z - 62],
+      [zep.x - 110, zep.z + 45],
+      [zep.x + 55, zep.z + 78],
+      [zep.x + 92, zep.z - 84],
     ];
 
     coords.forEach(([tx, tz], idx) => {
@@ -908,11 +977,11 @@ export class Archipelago {
     const topY = Math.max(24, this.getGroundHeight(vx, vz));
     const lavaCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(vx, topY, vz),
-      new THREE.Vector3(vx + 22, topY * 0.72, vz + 12),
-      new THREE.Vector3(vx + 56, topY * 0.36, vz + 26),
-      new THREE.Vector3(vx + 96, 3.2, vz + 42),
+      new THREE.Vector3(vx + 55, topY * 0.72, vz + 32),
+      new THREE.Vector3(vx + 135, topY * 0.36, vz + 72),
+      new THREE.Vector3(vx + 220, 3.2, vz + 118),
     ]);
-    const lavaGeo = new THREE.TubeGeometry(lavaCurve, 28, 3.2, 8, false);
+    const lavaGeo = new THREE.TubeGeometry(lavaCurve, 28, 4.2, 8, false);
     const lavaMat = new THREE.ShaderMaterial({
       uniforms: this.lavaUniforms,
       fog: false,
@@ -942,18 +1011,18 @@ export class Archipelago {
 
     const fissureRoutes: THREE.Vector3[][] = [
       [
-        new THREE.Vector3(vx + 6, topY * 0.92, vz - 10),
-        new THREE.Vector3(vx + 28, topY * 0.62, vz - 28),
-        new THREE.Vector3(vx + 56, topY * 0.31, vz - 44),
+        new THREE.Vector3(vx + 18, topY * 0.92, vz - 28),
+        new THREE.Vector3(vx + 72, topY * 0.62, vz - 68),
+        new THREE.Vector3(vx + 136, topY * 0.31, vz - 112),
       ],
       [
-        new THREE.Vector3(vx - 8, topY * 0.88, vz - 12),
-        new THREE.Vector3(vx + 12, topY * 0.54, vz - 36),
-        new THREE.Vector3(vx + 30, topY * 0.24, vz - 54),
+        new THREE.Vector3(vx - 22, topY * 0.88, vz - 32),
+        new THREE.Vector3(vx + 36, topY * 0.54, vz - 92),
+        new THREE.Vector3(vx + 86, topY * 0.24, vz - 142),
       ],
     ];
     fissureRoutes.forEach((pts) => {
-      const fGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 2.5, 6, false);
+      const fGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 3.2, 6, false);
       this.group.add(new THREE.Mesh(fGeo, lavaMat));
     });
 
@@ -964,12 +1033,12 @@ export class Archipelago {
     });
     for (let i = 0; i < 10; i++) {
       const ang = (i / 10) * Math.PI * 2;
-      const rad = 32 + (i % 3) * 16;
+      const rad = 72 + (i % 3) * 38;
       const sx = vx + Math.cos(ang) * rad;
       const sz = vz + Math.sin(ang) * rad;
       const sy = this.getGroundHeight(sx, sz);
       if (sy < 2) continue;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(2.4, 9 + (i % 4) * 3, 6), obsMat);
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(2.6, 10 + (i % 4) * 3, 6), obsMat);
       spire.position.set(sx, sy + 3.5, sz);
       spire.rotation.z = Math.sin(i) * 0.18;
       spire.castShadow = true;
@@ -986,14 +1055,14 @@ export class Archipelago {
   }
 
   private buildFrostcrownWorldTree() {
-    const fr = getCoreIslandCoords('frostcrown', -90, -680);
+    const fr = getCoreIslandCoords('frostcrown', 600, -10400);
     const tx = fr.x;
-    const tz = fr.z - 165;
+    const tz = fr.z - 420;
     const gy = Math.max(8, this.getGroundHeight(tx, tz));
 
     const treeGroup = new THREE.Group();
     treeGroup.position.set(tx, gy, tz);
-    treeGroup.scale.setScalar(2.15);
+    treeGroup.scale.setScalar(2.4);
 
     const trunkPts = [
       new THREE.Vector2(18, 0),
@@ -1015,8 +1084,8 @@ export class Archipelago {
       x: tx,
       y: gy,
       z: tz,
-      radius: 28,
-      height: 180,
+      radius: 30,
+      height: 200,
     });
 
     const canopyMat = new THREE.MeshStandardMaterial({
@@ -1076,13 +1145,13 @@ export class Archipelago {
   private buildNewCountryLandmarks() {
     // 1. Sunspire Dunes: Golden Sandstone Pyramid
     const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xd99b44, roughness: 0.9 });
-    const des = getCoreIslandCoords('sunspire_desert', 640, -620);
+    const des = getCoreIslandCoords('sunspire_desert', 9200, -8600);
     const pyX = des.x;
     const pyZ = des.z;
     const pyY = Math.max(2, this.getGroundHeight(pyX, pyZ));
-    const pyramid = new THREE.Mesh(new THREE.ConeGeometry(20, 18, 4), sandstoneMat);
+    const pyramid = new THREE.Mesh(new THREE.ConeGeometry(28, 24, 4), sandstoneMat);
     pyramid.rotation.y = Math.PI / 4;
-    pyramid.position.set(pyX, pyY + 8, pyZ);
+    pyramid.position.set(pyX, pyY + 11, pyZ);
     pyramid.castShadow = true;
     pyramid.receiveShadow = true;
     this.group.add(pyramid);
@@ -1091,15 +1160,15 @@ export class Archipelago {
       x: pyX,
       y: pyY,
       z: pyZ,
-      radius: 13.5,
-      height: 18,
+      radius: 19,
+      height: 24,
     });
 
     // 2. Jade Bamboo Reach: Red Torii Gate
     const toriiMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 });
-    const jade = getCoreIslandCoords('jade_bamboo', 560, 60);
+    const jade = getCoreIslandCoords('jade_bamboo', 9600, 1200);
     const toriiX = jade.x;
-    const toriiZ = jade.z - 12;
+    const toriiZ = jade.z - 28;
     const toriiY = Math.max(1.5, this.getGroundHeight(toriiX, toriiZ));
     const torii = new THREE.Group();
     torii.position.set(toriiX, toriiY, toriiZ);
@@ -1124,18 +1193,18 @@ export class Archipelago {
       roughness: 0.22,
       metalness: 0.2,
     });
-    const twi = getCoreIslandCoords('twilight_marsh', -680, -240);
-    const crystalGeo = new THREE.OctahedronGeometry(1.9, 0);
-    for (let t = 0; t < 10; t++) {
-      const ang = (t / 10) * Math.PI * 2;
-      const rad = 26 + (t % 3) * 18;
+    const twi = getCoreIslandCoords('twilight_marsh', -10200, -400);
+    const crystalGeo = new THREE.OctahedronGeometry(2.2, 0);
+    for (let t = 0; t < 12; t++) {
+      const ang = (t / 12) * Math.PI * 2;
+      const rad = 52 + (t % 3) * 34;
       const cx = twi.x + Math.cos(ang) * rad;
       const cz = twi.z + Math.sin(ang) * rad;
       const cy = this.getGroundHeight(cx, cz);
       if (cy < 0.8) continue;
       const crystal = new THREE.Mesh(crystalGeo, twilightCrystalMat);
-      crystal.scale.set(0.68, 2.7, 0.68);
-      crystal.position.set(cx, cy + 2.6, cz);
+      crystal.scale.set(0.75, 2.9, 0.75);
+      crystal.position.set(cx, cy + 2.8, cz);
       crystal.rotation.z = Math.sin(t) * 0.22;
       this.group.add(crystal);
       this.staticColliders.push({
@@ -1143,19 +1212,23 @@ export class Archipelago {
         x: cx,
         y: cy,
         z: cz,
-        radius: 1.35,
-        height: 6,
+        radius: 1.5,
+        height: 6.5,
       });
     }
   }
 
   private buildCaves() {
+    const zep = getCoreIslandCoords('zephyr_coast', -8600, -5200);
+    const cin = getCoreIslandCoords('cinderpeak', -8400, 7400);
+    const fro = getCoreIslandCoords('frostcrown', 600, -10400);
+    const des = getCoreIslandCoords('sunspire_desert', 9200, -8600);
     const caveConfigs = [
       { id: 'cave_emerald', name: 'Emerald Hillside Grotto', x: 106, z: -68, entranceYaw: -Math.PI * 0.75, rockHex: 0x64748b, crystalHex: 0x22d3ee },
-      { id: 'cave_zephyr', name: 'Zephyr Sea Cavern', x: -205, z: -125, entranceYaw: Math.PI * 0.5, rockHex: 0x475569, crystalHex: 0x38bdf8 },
-      { id: 'cave_cinder', name: 'Obsidian Cave', x: -688, z: 372, entranceYaw: -Math.PI * 0.25, rockHex: 0x27272a, crystalHex: 0xf97316 },
-      { id: 'cave_frost', name: 'Astral Ice Cavern', x: 96, z: -622, entranceYaw: Math.PI * 0.15, rockHex: 0x60a5fa, crystalHex: 0x67e8f9 },
-      { id: 'cave_desert', name: 'Sunspire Canyon Cavern', x: 602, z: -582, entranceYaw: Math.PI * 0.65, rockHex: 0xb45309, crystalHex: 0xfbbf24 },
+      { id: 'cave_zephyr', name: 'Zephyr Sea Cavern', x: zep.x + 85, z: zep.z + 65, entranceYaw: Math.PI * 0.5, rockHex: 0x475569, crystalHex: 0x38bdf8 },
+      { id: 'cave_cinder', name: 'Obsidian Cave', x: cin.x - 110, z: cin.z - 95, entranceYaw: -Math.PI * 0.25, rockHex: 0x27272a, crystalHex: 0xf97316 },
+      { id: 'cave_frost', name: 'Astral Ice Cavern', x: fro.x - 95, z: fro.z + 90, entranceYaw: Math.PI * 0.15, rockHex: 0x60a5fa, crystalHex: 0x67e8f9 },
+      { id: 'cave_desert', name: 'Sunspire Canyon Cavern', x: des.x - 120, z: des.z + 105, entranceYaw: Math.PI * 0.65, rockHex: 0xb45309, crystalHex: 0xfbbf24 },
     ];
 
     const crystalGeo = new THREE.OctahedronGeometry(0.58, 0);
@@ -1510,18 +1583,24 @@ export class Archipelago {
   }
 
   private buildWorldChests() {
+    const zep = getCoreIslandCoords('zephyr_coast', -8600, -5200);
+    const des = getCoreIslandCoords('sunspire_desert', 9200, -8600);
+    const jade = getCoreIslandCoords('jade_bamboo', 9600, 1200);
+    const twi = getCoreIslandCoords('twilight_marsh', -10200, -400);
+    const cin = getCoreIslandCoords('cinderpeak', -8400, 7400);
+    const fro = getCoreIslandCoords('frostcrown', 600, -10400);
     const chestCoords: { id: string; x: number; z: number }[] = [
       { id: 'chest_ruins', x: 8, z: -12 },
       { id: 'chest_pond', x: -56, z: 42 },
       { id: 'chest_cove', x: -128, z: 22 },
-      { id: 'chest_zephyr_ridge', x: -245, z: -145 },
-      { id: 'chest_sunspire_pyramid', x: 615, z: -595 },
-      { id: 'chest_sunspire_west', x: 590, z: -640 },
-      { id: 'chest_jade_gate', x: 540, z: 45 },
-      { id: 'chest_jade_east', x: 615, z: 85 },
-      { id: 'chest_twilight_lake', x: -695, z: -215 },
-      { id: 'chest_cinder_pass', x: -630, z: 445 },
-      { id: 'chest_frost_tree', x: -74, z: -822 },
+      { id: 'chest_zephyr_ridge', x: zep.x - 45, z: zep.z + 35 },
+      { id: 'chest_sunspire_pyramid', x: des.x - 55, z: des.z + 45 },
+      { id: 'chest_sunspire_west', x: DESERT_OASIS_X - 35, z: DESERT_OASIS_Z + 25 },
+      { id: 'chest_jade_gate', x: jade.x - 32, z: jade.z - 28 },
+      { id: 'chest_jade_east', x: jade.x + 85, z: jade.z + 55 },
+      { id: 'chest_twilight_lake', x: twi.x - 45, z: twi.z + 40 },
+      { id: 'chest_cinder_pass', x: cin.x + 65, z: cin.z + 55 },
+      { id: 'chest_frost_tree', x: fro.x + 48, z: fro.z - 360 },
       { id: 'chest_east_camp', x: 75, z: 28 },
     ];
 
@@ -1580,20 +1659,26 @@ export class Archipelago {
   }
 
   private buildWildEggs() {
+    const zep = getCoreIslandCoords('zephyr_coast', -8600, -5200);
+    const des = getCoreIslandCoords('sunspire_desert', 9200, -8600);
+    const jade = getCoreIslandCoords('jade_bamboo', 9600, 1200);
+    const twi = getCoreIslandCoords('twilight_marsh', -10200, -400);
+    const cin = getCoreIslandCoords('cinderpeak', -8400, 7400);
+    const fro = getCoreIslandCoords('frostcrown', 600, -10400);
     const eggSpawns: { id: string; kind: EggKind; x: number; z: number }[] = [
       { id: 'egg_starter_common', kind: 'common', x: 18, z: 26 },
       { id: 'egg_meadow_common_w', kind: 'common', x: -28, z: 12 },
       { id: 'egg_meadow_ridge', kind: 'wind', x: -24, z: 32 },
       { id: 'egg_ruins_east', kind: 'rocky', x: 34, z: -14 },
-      { id: 'egg_zephyr_cliff', kind: 'wind', x: -215, z: -185 },
-      { id: 'egg_sunspire_dune', kind: 'rocky', x: 665, z: -610 },
-      { id: 'egg_sunspire_oasis', kind: 'flame', x: 625, z: -575 },
-      { id: 'egg_jade_grove', kind: 'common', x: 585, z: 75 },
-      { id: 'egg_twilight_spire', kind: 'wind', x: -660, z: -210 },
-      { id: 'egg_cinder_base', kind: 'flame', x: -635, z: 465 },
-      { id: 'egg_frost_valley', kind: 'rocky', x: -115, z: -655 },
-      { id: 'egg_giant_tree_sky', kind: 'wind', x: -108, z: -830 },
-      { id: 'egg_giant_tree_flame', kind: 'flame', x: -72, z: -835 },
+      { id: 'egg_zephyr_cliff', kind: 'wind', x: zep.x + 35, z: zep.z - 55 },
+      { id: 'egg_sunspire_dune', kind: 'rocky', x: des.x + 65, z: des.z - 45 },
+      { id: 'egg_sunspire_oasis', kind: 'flame', x: DESERT_OASIS_X + 28, z: DESERT_OASIS_Z - 18 },
+      { id: 'egg_jade_grove', kind: 'common', x: jade.x + 48, z: jade.z + 32 },
+      { id: 'egg_twilight_spire', kind: 'wind', x: twi.x + 42, z: twi.z + 38 },
+      { id: 'egg_cinder_base', kind: 'flame', x: cin.x + 55, z: cin.z + 75 },
+      { id: 'egg_frost_valley', kind: 'rocky', x: fro.x - 65, z: fro.z + 45 },
+      { id: 'egg_giant_tree_sky', kind: 'wind', x: fro.x - 45, z: fro.z - 395 },
+      { id: 'egg_giant_tree_flame', kind: 'flame', x: fro.x + 38, z: fro.z - 395 },
     ];
 
     const nestMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.92 });
@@ -2155,60 +2240,25 @@ export class Archipelago {
 
     for (const isl of ISLANDS) {
       const isCore = isl.row === 0;
-      const count = isl.id === 'emerald_ruins' ? 46 : isCore ? 30 : 16;
+      const count = isl.id === 'emerald_ruins' ? 56 : isCore ? 42 : 18;
       for (let i = 0; i < count; i++) {
         const kind = kindsCycle[i % kindsCycle.length];
         const ang = (i / count) * Math.PI * 2 + hash2D(isl.centerX, i) * 0.65;
-        const rad = 18 + (i % 6) * 16 + hash2D(i, isl.centerZ) * 6;
+        const rad = 22 + ((i * 7) % 10) * (isl.radius * 0.085) + hash2D(i, isl.centerZ) * 14;
         const x = isl.centerX + Math.cos(ang) * rad;
         const z = isl.centerZ + Math.sin(ang) * rad;
-        if (isl.id === 'emerald_ruins' && Math.hypot(x, z - 12) < 19) continue;
+        if (isl.id === 'emerald_ruins' && Math.hypot(x, z - 12) < 22) continue;
+        if (Math.hypot(x - FROST_LAKE_X, z - FROST_LAKE_Z) < 60) continue;
+        if (Math.hypot(x - VOLCANO_X, z - VOLCANO_Z) < 75) continue;
         if (getTrailMask(x, z) > 0.14) continue;
         if (this.getGroundHeight(x, z) < 1.45) continue;
 
         if (kind === 'wood' || kind === 'apples') {
-          if (isNearExistingTree(x, z, 13.5)) continue;
+          if (isNearExistingTree(x, z, 15.0)) continue;
           addPlacedTree(x, z);
         }
 
         spawnNode(kind, x, z, i, isl.biomeKind);
-      }
-    }
-
-    // Natural continent-wide tree scatter so distant ridges & valleys stay lush
-    const cellStep = 32;
-    let gridSeed = 1000;
-    for (let gx = WORLD_MAP_BOUNDS.minX + 30; gx <= WORLD_MAP_BOUNDS.maxX - 30; gx += cellStep) {
-      for (let gz = WORLD_MAP_BOUNDS.minZ + 30; gz <= WORLD_MAP_BOUNDS.maxZ - 30; gz += cellStep) {
-        gridSeed++;
-        const jx = (hash2D(gx, gz) - 0.5) * 24;
-        const jz = (hash2D(gz + 17, gx - 31) - 0.5) * 24;
-        const x = gx + jx;
-        const z = gz + jz;
-
-        if (Math.hypot(x, z - 28) < 28) continue;
-        if (Math.hypot(x - FROST_LAKE_X, z - FROST_LAKE_Z) < 30) continue;
-        if (Math.hypot(x - VOLCANO_X, z - VOLCANO_Z) < 42) continue;
-        if (getTrailMask(x, z) > 0.12) continue;
-
-        const y = this.getGroundHeight(x, z);
-        if (y < 1.65 || y > 34) continue;
-
-        const w = getBiomeWeights(x, z);
-        const aridWeight = w.desert + w.cinder;
-        const keepProb = aridWeight > 0.55 ? 0.22 : 0.72;
-        if (hash2D(x * 0.37, z * 0.41) > keepProb) continue;
-
-        const spacing = aridWeight > 0.55 ? 24 : 14.5;
-        if (isNearExistingTree(x, z, spacing)) continue;
-
-        const treeBiome =
-          w.frost > 0.45 ? 'frost' : w.desert > 0.45 ? 'desert' : w.jade > 0.4 ? 'jade' : 'emerald';
-        const kind: HarvestNode['kind'] =
-          treeBiome === 'emerald' && gridSeed % 7 === 0 ? 'apples' : 'wood';
-
-        addPlacedTree(x, z);
-        spawnNode(kind, x, z, gridSeed, treeBiome);
       }
     }
   }
@@ -2256,6 +2306,23 @@ export class Archipelago {
     this.lavaUniforms.uTime.value = elapsed;
     this.grassUniforms.uTime.value = elapsed;
 
+    const px = playerPos?.x ?? 0;
+    const pz = playerPos?.z ?? 0;
+
+    if (this.oceanMesh) {
+      const snap = 250;
+      this.oceanMesh.position.set(Math.round(px / snap) * snap, 0, Math.round(pz / snap) * snap);
+    }
+
+    if ((this.updateTick & 7) === 0 && playerPos) {
+      for (let i = 0; i < this.terrainChunks.length; i++) {
+        const ch = this.terrainChunks[i];
+        const dx = ch.cx - px;
+        const dz = ch.cz - pz;
+        ch.mesh.visible = dx * dx + dz * dz < 8800 * 8800;
+      }
+    }
+
     for (const r of this.turbineRotors) {
       r.rotation.z -= dt * 1.6;
     }
@@ -2264,20 +2331,18 @@ export class Archipelago {
       this.worldTreeParticles.rotation.y = elapsed * 0.08;
     }
 
-    const px = playerPos?.x ?? 0;
-    const pz = playerPos?.z ?? 0;
     const tick4 = this.updateTick & 3;
 
-    // Distance-cull & animate the 110 Fast-Travel Statues cleanly
+    // Distance-cull & animate the 17 Fast-Travel Statues cleanly
     for (let i = 0; i < this.shrines.length; i++) {
       const s = this.shrines[i];
       if (!s.group.visible && (i & 3) !== tick4) continue;
       const dx = s.x - px;
       const dz = s.z - pz;
       const dSq = dx * dx + dz * dz;
-      const visible = !playerPos || dSq < 260 * 260;
+      const visible = !playerPos || dSq < 450 * 450;
       s.group.visible = visible;
-      if (visible && dSq < 130 * 130) {
+      if (visible && dSq < 160 * 160) {
         s.crystalMesh.rotation.y = elapsed * 1.2;
         s.crystalMesh.position.y = 4.35 + Math.sin(elapsed * 2.2) * 0.18;
         s.ringMesh.rotation.z = elapsed * (s.discovered ? 1.8 : 0.5);
@@ -2289,7 +2354,7 @@ export class Archipelago {
       const dx = jail.x - px;
       const dz = jail.z - pz;
       const dSq = dx * dx + dz * dz;
-      jail.group.visible = !playerPos || dSq < 240 * 240;
+      jail.group.visible = !playerPos || dSq < 360 * 360;
       if (jail.group.visible) {
         jail.beaconMesh.rotation.y = elapsed * 1.8;
         jail.beaconMesh.position.y = 4.75 + Math.sin(elapsed * 2.4) * 0.18;

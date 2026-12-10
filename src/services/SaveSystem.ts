@@ -12,6 +12,7 @@ import {
   QualityLevel,
   WeaponId,
 } from '../types/aether';
+import { EXPLORE_CELL_SIZE } from '../engine/worldTerrain';
 
 const SAVE_KEY = 'palworld_1_0_save_v5';
 
@@ -137,6 +138,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       cookedFood: 1,
       leather: 0,
       wool: 0,
+      aquaticFluids: 0,
       lamballMutton: 0,
       chikipiPoultry: 0,
       ancientCivParts: 0,
@@ -164,8 +166,8 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
     collectedEggs: [],
     exploredCells: (() => {
       const cells: string[] = [];
-      const cx0 = Math.floor(-4 / 55);
-      const cz0 = Math.floor(22 / 55);
+      const cx0 = Math.floor(-4 / EXPLORE_CELL_SIZE);
+      const cz0 = Math.floor(22 / EXPLORE_CELL_SIZE);
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx * dx + dz * dz <= 2) {

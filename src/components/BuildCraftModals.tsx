@@ -97,6 +97,7 @@ const MAT_LABELS: Record<keyof Inventory, string> = {
   cookedFood: 'Campfire Skewers',
   leather: 'Leather',
   wool: 'Wool',
+  aquaticFluids: 'Aquatic Pal Fluids',
   fiber: 'Fiber',
   coal: 'Coal',
   sulfur: 'Sulfur',
@@ -2395,7 +2396,7 @@ export function BuildCraftModals({
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
                   <div className="text-xs font-semibold text-amber-300">Resources &amp; Materials</div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {(['wood', 'stone', 'fiber', 'coal', 'sulfur', 'gunpowder', 'aetherShard', 'ingot', 'leather', 'wool', 'ancientCivParts', 'preciousPelt', 'preciousClaw'] as const).map((matKey) => (
+                    {(['wood', 'stone', 'fiber', 'coal', 'sulfur', 'gunpowder', 'aetherShard', 'ingot', 'leather', 'wool', 'aquaticFluids', 'ancientCivParts', 'preciousPelt', 'preciousClaw'] as const).map((matKey) => (
                       <div
                         key={matKey}
                         className="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-900 border border-white/10"

@@ -89,7 +89,20 @@ export function getContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export type PalExpression = 'idle' | 'happy' | 'angry' | 'dizzy' | 'ko';
+export type PalExpression =
+  | 'idle'
+  | 'happy'
+  | 'angry'
+  | 'sad'
+  | 'hungry'
+  | 'eating'
+  | 'sleeping'
+  | 'tired'
+  | 'dizzy'
+  | 'ko'
+  | 'charging'
+  | 'hurt'
+  | 'proud';
 
 export function getAnimeEyeTexture(
   speciesId: PalSpeciesId | 'explorer',
@@ -109,20 +122,80 @@ export function getAnimeEyeTexture(
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  if (expression === 'happy') {
+  if (expression === 'happy' || expression === 'eating') {
     ctx.beginPath();
-    ctx.moveTo(96, 316);
-    ctx.quadraticCurveTo(256, 134, 416, 316);
-    ctx.lineWidth = 44;
+    ctx.moveTo(86, 316);
+    ctx.quadraticCurveTo(256, 126, 426, 316);
+    ctx.lineWidth = 46;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = '#fef08a';
+    ctx.strokeStyle = expression === 'eating' ? '#fde047' : '#fef08a';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(96, 316);
-    ctx.quadraticCurveTo(256, 134, 416, 316);
-    ctx.lineWidth = 22;
+    ctx.moveTo(86, 316);
+    ctx.quadraticCurveTo(256, 126, 426, 316);
+    ctx.lineWidth = 24;
     ctx.strokeStyle = '#0f172a';
+    ctx.stroke();
+
+    if (expression === 'eating') {
+      ctx.fillStyle = 'rgba(251, 113, 133, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(256, 396, 95, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = anisotropy;
+    eyeCache.set(key, tex);
+    return tex;
+  }
+
+  if (expression === 'sleeping') {
+    ctx.beginPath();
+    ctx.moveTo(84, 240);
+    ctx.quadraticCurveTo(256, 368, 428, 240);
+    ctx.lineWidth = 30;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#0f172a';
+    ctx.stroke();
+
+    // Subtle relaxed lashes
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.moveTo(148, 294);
+    ctx.lineTo(126, 338);
+    ctx.moveTo(256, 312);
+    ctx.lineTo(256, 360);
+    ctx.moveTo(364, 294);
+    ctx.lineTo(386, 338);
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = anisotropy;
+    eyeCache.set(key, tex);
+    return tex;
+  }
+
+  if (expression === 'hurt') {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 48;
+    ctx.strokeStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.moveTo(116, 146);
+    ctx.lineTo(376, 260);
+    ctx.lineTo(116, 374);
+    ctx.stroke();
+
+    ctx.lineWidth = 20;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(116, 146);
+    ctx.lineTo(376, 260);
+    ctx.lineTo(116, 374);
     ctx.stroke();
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -209,7 +282,7 @@ export function getAnimeEyeTexture(
     cattiva: { top: '#0369a1', mid: '#38bdf8', bot: '#bae6fd', slit: false },
     chikipi: { top: '#9a3412', mid: '#f97316', bot: '#fde047', slit: false },
     lifmunk: { top: '#991b1b', mid: '#ef4444', bot: '#fca5a5', slit: false },
-    fuack: { top: '#075985', mid: '#38bdf8', bot: '#e0f2fe', slit: false },
+    fuack: { top: '#0c4a6e', mid: '#0284c7', bot: '#7dd3fc', slit: false },
     fuack_ignis: { top: '#9a3412', mid: '#f97316', bot: '#fed7aa', slit: false },
     vixy: { top: '#14532d', mid: '#22c55e', bot: '#bbf7d0', slit: false },
     cremis: { top: '#92400e', mid: '#f59e0b', bot: '#fef3c7', slit: false },
@@ -256,25 +329,26 @@ export function getAnimeEyeTexture(
   ctx.save();
   ctx.beginPath();
   ctx.ellipse(256, 266, 210, 200, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = expression === 'charging' ? '#e0f2fe' : '#f8fafc';
   ctx.fill();
   ctx.clip();
 
   // Subtle sclera shadow under upper eyelid
   const scleraShade = ctx.createLinearGradient(0, 60, 0, 230);
-  scleraShade.addColorStop(0, 'rgba(148, 163, 184, 0.55)');
+  scleraShade.addColorStop(0, expression === 'tired' ? 'rgba(71, 85, 105, 0.72)' : 'rgba(148, 163, 184, 0.55)');
   scleraShade.addColorStop(1, 'rgba(248, 250, 252, 0)');
   ctx.fillStyle = scleraShade;
   ctx.fillRect(0, 0, size, size);
 
   // Iris gradient
   const irisGrad = ctx.createLinearGradient(256, 110, 256, 420);
-  irisGrad.addColorStop(0, p.top);
-  irisGrad.addColorStop(0.5, p.mid);
+  irisGrad.addColorStop(0, expression === 'charging' ? '#38bdf8' : p.top);
+  irisGrad.addColorStop(0.5, expression === 'charging' ? '#bae6fd' : p.mid);
   irisGrad.addColorStop(1, p.bot);
 
+  const irisY = expression === 'sad' || expression === 'hungry' ? 290 : 272;
   ctx.beginPath();
-  ctx.ellipse(256, 272, 134, 152, 0, 0, Math.PI * 2);
+  ctx.ellipse(256, irisY, 134, expression === 'hungry' ? 162 : 152, 0, 0, Math.PI * 2);
   ctx.fillStyle = irisGrad;
   ctx.fill();
 
@@ -284,51 +358,90 @@ export function getAnimeEyeTexture(
 
   // Pupil
   ctx.beginPath();
-  if (p.slit || expression === 'angry') {
-    ctx.ellipse(256, 274, expression === 'angry' ? 30 : 34, 98, 0, 0, Math.PI * 2);
+  if (expression === 'charging') {
+    ctx.ellipse(256, irisY, 44, 112, 0, 0, Math.PI * 2);
+  } else if (p.slit || expression === 'angry') {
+    ctx.ellipse(256, irisY + 2, expression === 'angry' ? 30 : 34, 98, 0, 0, Math.PI * 2);
+  } else if (expression === 'hungry') {
+    ctx.ellipse(256, irisY + 4, 72, 86, 0, 0, Math.PI * 2);
   } else {
-    ctx.ellipse(256, 276, 62, 76, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, irisY + 4, 62, 76, 0, 0, Math.PI * 2);
   }
-  ctx.fillStyle = '#090d16';
+  ctx.fillStyle = expression === 'charging' ? '#0c4a6e' : '#090d16';
   ctx.fill();
 
   // Lower luminous crescent reflection
   ctx.beginPath();
-  ctx.ellipse(256, 362, 78, 32, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+  ctx.ellipse(256, irisY + 90, 78, 32, 0, 0, Math.PI * 2);
+  ctx.fillStyle = expression === 'sad' || expression === 'hungry' ? 'rgba(186, 230, 253, 0.7)' : 'rgba(255, 255, 255, 0.34)';
   ctx.fill();
 
   // Primary glossy anime highlight (upper left)
   ctx.beginPath();
-  ctx.ellipse(194, 198, 44, 34, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(194, irisY - 70, expression === 'hungry' ? 54 : 44, expression === 'hungry' ? 42 : 34, -0.35, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
   // Secondary micro highlight (lower right)
   ctx.beginPath();
-  ctx.arc(320, 336, 20, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.arc(320, irisY + 66, expression === 'sad' || expression === 'hungry' ? 28 : 20, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
   ctx.fill();
 
-  if (expression === 'angry') {
+  // Star gleam for proud or charging
+  if (expression === 'charging' || expression === 'proud') {
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(256, irisY - 38);
+    ctx.lineTo(268, irisY - 12);
+    ctx.lineTo(294, irisY);
+    ctx.lineTo(268, irisY + 12);
+    ctx.lineTo(256, irisY + 38);
+    ctx.lineTo(244, irisY + 12);
+    ctx.lineTo(218, irisY);
+    ctx.lineTo(244, irisY - 12);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tear puddle at bottom of eye for sad / hungry
+  if (expression === 'sad' || expression === 'hungry') {
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.92)';
+    ctx.beginPath();
+    ctx.ellipse(256, 420, 145, 58, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (expression === 'angry' || expression === 'charging') {
     // Fierce lowered upper lid across brow
-    ctx.fillStyle = '#291d18';
+    ctx.fillStyle = expression === 'charging' ? '#0c4a6e' : '#291d18';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(size, 0);
-    ctx.lineTo(size, 240);
-    ctx.lineTo(0, 148);
+    ctx.lineTo(size, 232);
+    ctx.lineTo(0, 142);
     ctx.closePath();
     ctx.fill();
+  } else if (expression === 'tired' || expression === 'proud') {
+    // Heavy half-lidded top cover
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.45)';
+    ctx.fillRect(0, 0, size, expression === 'tired' ? 236 : 196);
   }
 
   ctx.restore();
 
   // Bold upper anime lash line
   ctx.beginPath();
-  if (expression === 'angry') {
-    ctx.moveTo(42, 160);
-    ctx.lineTo(470, 246);
+  if (expression === 'angry' || expression === 'charging') {
+    ctx.moveTo(42, 152);
+    ctx.lineTo(470, 238);
+  } else if (expression === 'sad') {
+    // Drooping sympathetic brow tilting down toward outer corner
+    ctx.moveTo(52, 248);
+    ctx.quadraticCurveTo(230, 198, 456, 134);
+  } else if (expression === 'tired' || expression === 'proud') {
+    ctx.moveTo(48, 224);
+    ctx.quadraticCurveTo(256, 202, 464, 224);
   } else {
     ctx.moveTo(46, 232);
     ctx.bezierCurveTo(132, 86, 380, 86, 466, 232);
@@ -342,8 +455,8 @@ export function getAnimeEyeTexture(
   ctx.beginPath();
   ctx.moveTo(96, 396);
   ctx.bezierCurveTo(185, 456, 327, 456, 416, 396);
-  ctx.lineWidth = 12;
-  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = expression === 'hungry' || expression === 'sad' ? 16 : 12;
+  ctx.strokeStyle = expression === 'sad' ? '#38bdf8' : '#1e293b';
   ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);

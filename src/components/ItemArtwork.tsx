@@ -307,6 +307,18 @@ export function ItemIcon({ kind, size = 40, className = '' }: ItemIconProps) {
           <path d="M15 26 Q24 22 33 27" stroke="#cbd5e1" strokeWidth="1.5" fill="none" strokeLinecap="round" />
         </g>
       )}
+      {kind === 'mat:aquaticFluids' && (
+        <g>
+          <rect x="19" y="7" width="10" height="5" rx="1.5" fill="#b45309" stroke="#451a03" strokeWidth="1.2" />
+          <rect x="17" y="12" width="14" height="3.5" rx="1.5" fill="#cbd5e1" stroke="#334155" strokeWidth="1.1" />
+          <path d="M15 16 H33 L35 37 C35 40 31 42 24 42 C17 42 13 40 13 37 Z" fill="#0f172a" fillOpacity="0.65" stroke="#94a3b8" strokeWidth="1.5" />
+          <path d="M15 23 C19 21 29 25 33 23 L34 36 C34 39 30 40.5 24 40.5 C18 40.5 14 39 14 36 Z" fill="#0ea5e9" />
+          <path d="M16 25 C20 24 28 27 32 25 L32 32 C27 34 21 31 16 32 Z" fill="#38bdf8" opacity="0.85" />
+          <circle cx="21" cy="31" r="1.8" fill="#e0f2fe" />
+          <circle cx="27" cy="28" r="1.3" fill="#bae6fd" />
+          <line x1="18" y1="19" x2="18" y2="35" stroke="#ffffff" strokeWidth="1.4" strokeOpacity="0.45" strokeLinecap="round" />
+        </g>
+      )}
       {kind === 'mat:lamballMutton' && (
         <g>
           <path d="M11 27 C11 16 21 11 31 14 C38 17 39 28 33 35 C25 40 12 36 11 27 Z" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.5" />

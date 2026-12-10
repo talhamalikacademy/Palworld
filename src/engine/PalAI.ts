@@ -19,14 +19,24 @@ import {
   BossBannerUi,
   CaptureWobbleUi,
   calculateCombatDamage,
+  getCoreIslandCoords,
   getElementMultiplier,
   getPalSizeTier,
 } from '../types/aether';
 import { Archipelago, HarvestNode } from './Archipelago';
-import { FROST_LAKE_X, FROST_LAKE_Z } from './worldTerrain';
+import {
+  DESERT_OASIS_X,
+  DESERT_OASIS_Z,
+  FROST_LAKE_X,
+  FROST_LAKE_Z,
+  JADE_POND_X,
+  JADE_POND_Z,
+  VOLCANO_X,
+  VOLCANO_Z,
+} from './worldTerrain';
 import { BaseBuilder } from './BaseBuilder';
 import { DynamicEntityCollider, PhysicsWorld } from './PhysicsWorld';
-import { PalVisualRig, animatePalRig, createPalVisualRig, createStrangerVisualRig } from './PalFactory';
+import { PalExpression, PalVisualRig, animatePalRig, createPalVisualRig, createStrangerVisualRig } from './PalFactory';
 import { soundFX } from '../audio/SoundFX';
 
 export interface ActiveWorldPal {
@@ -87,6 +97,9 @@ export interface ActiveWorldPal {
   fleeTimer?: number;
   dizzyTimer?: number;
   shockTimer?: number;
+  hurtTimer?: number;
+  activeSkillVfxName?: string;
+  activeSkillVfxTimer?: number;
   skillCooldowns?: Record<string, number>;
   pendingSkill?: {
     skillName: string;
@@ -108,6 +121,11 @@ type ProjectileShape =
   | 'boulder'
   | 'seed_dart'
   | 'power_bomb'
+  | 'water_jet'
+  | 'ice_lance'
+  | 'bubble_orb'
+  | 'aqua_burst_sphere'
+  | 'power_shot_beam'
   | 'orb';
 
 interface Projectile {
@@ -139,7 +157,7 @@ interface BeamVfx {
   growSpeed?: number;
 }
 
-type PillarStyle = 'holy_pillar' | 'rock_lance' | 'lightning_bolt' | 'ground_slam';
+type PillarStyle = 'holy_pillar' | 'rock_lance' | 'lightning_bolt' | 'ground_slam' | 'geyser_pillar';
 
 interface PillarTelegraph {
   mesh: THREE.Mesh;
@@ -382,6 +400,119 @@ function createProjectileVisual(
     return g;
   }
 
+  if (shape === 'water_jet') {
+    const g = new THREE.Group();
+    const torpedoGeo = new THREE.ConeGeometry(radius * 0.72, radius * 4.4, 10);
+    torpedoGeo.rotateX(Math.PI / 2);
+    const torpedo = new THREE.Mesh(
+      torpedoGeo,
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.92 })
+    );
+    const coreGeo = new THREE.CylinderGeometry(radius * 0.24, radius * 0.42, radius * 3.4, 8);
+    coreGeo.rotateX(Math.PI / 2);
+    const core = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({ color: '#f0f9ff' }));
+    const wakeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.95, 0.045, 6, 16),
+      new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.85 })
+    );
+    wakeRing.position.z = -radius * 1.1;
+    g.add(torpedo, core, wakeRing);
+    return g;
+  }
+
+  if (shape === 'ice_lance') {
+    const g = new THREE.Group();
+    const spearGeo = new THREE.OctahedronGeometry(radius * 0.85, 0);
+    spearGeo.scale(0.65, 0.65, 2.8);
+    const spear = new THREE.Mesh(
+      spearGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#bae6fd',
+        emissive: '#38bdf8',
+        emissiveIntensity: 0.45,
+        roughness: 0.15,
+        metalness: 0.2,
+      })
+    );
+    const finGeo = new THREE.OctahedronGeometry(radius * 0.42, 0);
+    finGeo.scale(1.6, 0.25, 1.2);
+    const fins = new THREE.Mesh(finGeo, new THREE.MeshBasicMaterial({ color: '#e0f2fe' }));
+    fins.position.z = -radius * 0.6;
+    g.add(spear, fins);
+    return g;
+  }
+
+  if (shape === 'bubble_orb') {
+    const g = new THREE.Group();
+    const bubbleMat = new THREE.MeshStandardMaterial({
+      color: '#7dd3fc',
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.35,
+      transparent: true,
+      opacity: 0.68,
+      roughness: 0.08,
+    });
+    const mainOrb = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.15, 14, 12), bubbleMat);
+    const specHighlight = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 0.35, 8, 6),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 })
+    );
+    specHighlight.position.set(-radius * 0.38, radius * 0.42, radius * 0.55);
+    const mini1 = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.45, 8, 6), bubbleMat);
+    mini1.position.set(radius * 0.95, radius * 0.4, -radius * 0.3);
+    const mini2 = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.36, 8, 6), bubbleMat);
+    mini2.position.set(-radius * 0.85, -radius * 0.45, -radius * 0.2);
+    g.add(mainOrb, specHighlight, mini1, mini2);
+    return g;
+  }
+
+  if (shape === 'aqua_burst_sphere') {
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 0.85, 14, 12),
+      new THREE.MeshBasicMaterial({ color: '#e0f2fe' })
+    );
+    const swirl = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 1.25, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: '#0ea5e9',
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const r1 = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.48, 0.075, 8, 22),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    const r2 = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.48, 0.075, 8, 22),
+      new THREE.MeshBasicMaterial({ color: '#bae6fd' })
+    );
+    r2.rotation.x = Math.PI / 2;
+    r2.rotation.y = Math.PI / 4;
+    g.add(core, swirl, r1, r2);
+    return g;
+  }
+
+  if (shape === 'power_shot_beam') {
+    const g = new THREE.Group();
+    const coreGeo = new THREE.CylinderGeometry(radius * 0.28, radius * 0.48, radius * 4.2, 10);
+    coreGeo.rotateX(Math.PI / 2);
+    const core = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({ color: '#fef9c3' }));
+    const tipGeo = new THREE.ConeGeometry(radius * 0.72, radius * 1.6, 8);
+    tipGeo.rotateX(Math.PI / 2);
+    const tip = new THREE.Mesh(tipGeo, new THREE.MeshBasicMaterial({ color: '#fde047' }));
+    tip.position.z = radius * 2.1;
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.08, 0.055, 6, 18),
+      new THREE.MeshBasicMaterial({ color: '#f8fafc', transparent: true, opacity: 0.9 })
+    );
+    g.add(core, tip, halo);
+    return g;
+  }
+
   // Fallback crystal shard bolt instead of plain round ball
   const boltGeo = new THREE.OctahedronGeometry(radius, 0);
   boltGeo.scale(0.85, 0.85, 1.55);
@@ -483,112 +614,115 @@ export class PalAIManager {
       {
         islandId: 'emerald_ruins',
         slots: [
-          { species: 'lamball', pool: ['lamball', 'cremis'], xOff: 28, zOff: 32, lvl: 1 },
-          { species: 'chikipi', pool: ['chikipi', 'vixy'], xOff: -28, zOff: 36, lvl: 2 },
-          { species: 'cattiva', pool: ['cattiva', 'lamball'], xOff: 44, zOff: -44, lvl: 2 },
-          { species: 'cremis', pool: ['cremis', 'vixy', 'chikipi'], xOff: -46, zOff: -24, lvl: 3 },
-          { species: 'fuack', pool: ['fuack', 'teafant'], xOff: -30, zOff: 58, lvl: 3 },
-          { species: 'lamball', pool: ['lamball', 'vixy'], xOff: -42, zOff: -102, lvl: 4 },
-          { species: 'vixy', pool: ['vixy', 'cremis'], xOff: 48, zOff: -116, lvl: 5 },
-          { species: 'mammorest', pool: ['mammorest'], xOff: -14, zOff: -126, lvl: 18 },
+          { species: 'lamball', pool: ['lamball', 'cremis'], xOff: 46, zOff: 42, lvl: 1 },
+          { species: 'chikipi', pool: ['chikipi', 'vixy'], xOff: -48, zOff: 46, lvl: 2 },
+          { species: 'cattiva', pool: ['cattiva', 'lamball'], xOff: 68, zOff: -66, lvl: 2 },
+          { species: 'cremis', pool: ['cremis', 'vixy', 'chikipi'], xOff: -74, zOff: -38, lvl: 3 },
+          { species: 'teafant', pool: ['teafant', 'vixy'], xOff: -58, zOff: 92, lvl: 3 },
+          { species: 'lamball', pool: ['lamball', 'vixy'], xOff: -72, zOff: -124, lvl: 4 },
+          { species: 'vixy', pool: ['vixy', 'cremis'], xOff: 84, zOff: -128, lvl: 5 },
+          { species: 'mammorest', pool: ['mammorest'], xOff: -18, zOff: -148, lvl: 18 },
         ],
       },
       {
         islandId: 'zephyr_coast',
         slots: [
-          { species: 'fuack', pool: ['fuack', 'pengullet', 'celaray'], xOff: 56, zOff: -58 },
-          { species: 'fenglope', pool: ['fenglope', 'eikthyrdeer', 'celaray'], xOff: -64, zOff: -62 },
-          { species: 'pengullet', pool: ['pengullet', 'croajiro', 'teafant'], xOff: 48, zOff: 52 },
+          { species: 'fuack', pool: ['fuack', 'pengullet', 'celaray'], xOff: 135, zOff: -118 },
+          { species: 'fuack', pool: ['fuack', 'croajiro', 'celaray'], xOff: -128, zOff: 124 },
+          { species: 'fenglope', pool: ['fenglope', 'eikthyrdeer', 'celaray'], xOff: -142, zOff: -112 },
+          { species: 'pengullet', pool: ['pengullet', 'croajiro', 'teafant'], xOff: 118, zOff: 116 },
         ],
-        alpha: { species: 'fenglope', level: 16, xOff: 72, zOff: -14 },
+        alpha: { species: 'fenglope', level: 16, xOff: 168, zOff: -28 },
       },
       {
         islandId: 'jade_bamboo',
         slots: [
-          { species: 'tanzee', pool: ['tanzee', 'lifmunk', 'gorirat'], xOff: -62, zOff: 52 },
-          { species: 'gumoss', pool: ['gumoss', 'herbil', 'clovee'], xOff: 64, zOff: 48 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'tanzee'], xOff: -58, zOff: -48 },
+          { species: 'tanzee', pool: ['tanzee', 'lifmunk', 'gorirat'], xOff: -136, zOff: 112 },
+          { species: 'gumoss', pool: ['gumoss', 'herbil', 'clovee'], xOff: 144, zOff: 108 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'tanzee'], xOff: -128, zOff: -108 },
         ],
-        alpha: { species: 'gorirat', level: 24, xOff: 12, zOff: 78 },
+        alpha: { species: 'gorirat', level: 24, xOff: 26, zOff: 168 },
       },
       {
         islandId: 'verdant_brook',
         slots: [
-          { species: 'lamball', pool: ['lamball', 'cremis', 'melpaca'], xOff: 58, zOff: -48 },
-          { species: 'foxparks', pool: ['foxparks', 'cattiva', 'vixy'], xOff: -64, zOff: 46 },
+          { species: 'lamball', pool: ['lamball', 'cremis', 'melpaca'], xOff: 118, zOff: -96 },
+          { species: 'foxparks', pool: ['foxparks', 'cattiva', 'vixy'], xOff: -124, zOff: 94 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 15, xOff: -62, zOff: -60 },
+        alpha: { species: 'eikthyrdeer', level: 15, xOff: -132, zOff: -116 },
       },
       {
         islandId: 'marsh_island',
         slots: [
-          { species: 'croajiro', pool: ['croajiro', 'blue_slime', 'teafant'], xOff: -54, zOff: 46 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gumoss', 'herbil'], xOff: 60, zOff: -52 },
+          { species: 'croajiro', pool: ['croajiro', 'blue_slime', 'teafant'], xOff: -112, zOff: 96 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gumoss', 'herbil'], xOff: 122, zOff: -104 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 17, xOff: -58, zOff: -56 },
+        alpha: { species: 'eikthyrdeer', level: 17, xOff: -128, zOff: -112 },
       },
       {
         islandId: 'sea_breeze',
         slots: [
-          { species: 'fuack', pool: ['fuack', 'celaray', 'pengullet'], xOff: 52, zOff: 48 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'celaray_lux'], xOff: -58, zOff: 52 },
+          { species: 'fuack', pool: ['fuack', 'celaray', 'pengullet'], xOff: 118, zOff: 106 },
+          { species: 'fuack', pool: ['fuack', 'pengullet', 'blue_slime'], xOff: -126, zOff: -94 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'celaray_lux'], xOff: -118, zOff: 114 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 19, xOff: -54, zOff: -58 },
+        alpha: { species: 'eikthyrdeer', level: 19, xOff: -124, zOff: -138 },
       },
       {
         islandId: 'eastern_reach',
         slots: [
-          { species: 'gorirat', pool: ['gorirat', 'tanzee', 'eikthyrdeer'], xOff: -56, zOff: -48 },
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'lifmunk'], xOff: 60, zOff: 48 },
+          { species: 'gorirat', pool: ['gorirat', 'tanzee', 'eikthyrdeer'], xOff: -116, zOff: -98 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'lifmunk'], xOff: 122, zOff: 98 },
         ],
-        alpha: { species: 'gorirat', level: 28, xOff: -56, zOff: 58 },
+        alpha: { species: 'gorirat', level: 28, xOff: -126, zOff: 118 },
       },
       {
         islandId: 'sunspire_desert',
         slots: [
-          { species: 'rushoar', pool: ['rushoar', 'pupperai', 'mau'], xOff: 64, zOff: -60 },
-          { species: 'fenglope', pool: ['fenglope', 'anubis'], xOff: -68, zOff: 54 },
+          { species: 'rushoar', pool: ['rushoar', 'pupperai', 'mau'], xOff: 138, zOff: -128 },
+          { species: 'fenglope', pool: ['fenglope', 'anubis'], xOff: -144, zOff: 114 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 30, xOff: -52, zOff: -64 },
+        alpha: { species: 'eikthyrdeer', level: 30, xOff: -112, zOff: -144 },
       },
       {
         islandId: 'sky_spires',
         slots: [
-          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'fenglope'], xOff: 62, zOff: -52 },
-          { species: 'gorirat', pool: ['gorirat', 'fenglope', 'eikthyrdeer'], xOff: 54, zOff: 52 },
+          { species: 'eikthyrdeer', pool: ['eikthyrdeer', 'gorirat', 'fenglope'], xOff: 124, zOff: -106 },
+          { species: 'gorirat', pool: ['gorirat', 'fenglope', 'eikthyrdeer'], xOff: 112, zOff: 112 },
         ],
-        alpha: { species: 'kingpaca', level: 32, xOff: -54, zOff: 56 },
+        alpha: { species: 'kingpaca', level: 32, xOff: -118, zOff: 126 },
       },
       {
         islandId: 'twilight_marsh',
         slots: [
-          { species: 'nox', pool: ['nox', 'daedream', 'depresso'], xOff: 66, zOff: -54 },
-          { species: 'croajiro_noct', pool: ['croajiro_noct', 'hoocrates', 'demon_eye'], xOff: -68, zOff: 58 },
+          { species: 'nox', pool: ['nox', 'daedream', 'depresso'], xOff: 136, zOff: -114 },
+          { species: 'croajiro_noct', pool: ['croajiro_noct', 'hoocrates', 'demon_eye'], xOff: -138, zOff: 122 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 42, xOff: 52, zOff: 64 },
+        alpha: { species: 'eikthyrdeer', level: 42, xOff: 114, zOff: 134 },
       },
       {
         islandId: 'cinderpeak',
         slots: [
-          { species: 'rooby', pool: ['rooby', 'flambelle', 'foxparks'], xOff: -66, zOff: 58 },
-          { species: 'fuack_ignis', pool: ['fuack_ignis', 'tanzee_ignis', 'red_slime'], xOff: 68, zOff: -56 },
+          { species: 'rooby', pool: ['rooby', 'flambelle', 'foxparks'], xOff: -136, zOff: 118 },
+          { species: 'fuack_ignis', pool: ['fuack_ignis', 'tanzee_ignis', 'red_slime'], xOff: 138, zOff: -116 },
         ],
-        alpha: { species: 'gorirat', level: 44, xOff: 52, zOff: 64 },
+        alpha: { species: 'gorirat', level: 44, xOff: 116, zOff: 134 },
       },
       {
         islandId: 'frostcrown',
         slots: [
-          { species: 'jolthog_cryst', pool: ['jolthog_cryst', 'mau_cryst', 'pengullet'], xOff: -72, zOff: 58 },
-          { species: 'sibelyx', pool: ['sibelyx', 'lapure', 'sibelyx_primo'], xOff: -58, zOff: -70 },
+          { species: 'fuack', pool: ['fuack', 'pengullet', 'lapure'], xOff: 145, zOff: -110 },
+          { species: 'jolthog_cryst', pool: ['jolthog_cryst', 'mau_cryst', 'pengullet'], xOff: -142, zOff: 118 },
+          { species: 'sibelyx', pool: ['sibelyx', 'lapure', 'sibelyx_primo'], xOff: -118, zOff: -140 },
         ],
-        alpha: { species: 'eikthyrdeer', level: 48, xOff: 60, zOff: -54 },
+        alpha: { species: 'eikthyrdeer', level: 48, xOff: 124, zOff: -114 },
       },
     ];
 
     const spawnedCoords: { x: number; z: number }[] = [];
-    const isFarFromExisting = (px: number, pz: number, minGap = 32): boolean => {
-      if (Math.hypot(px, pz - 54) < 18) return false;
-      if (Math.hypot(px - 14, pz - 12) < 18) return false;
+    const isFarFromExisting = (px: number, pz: number, minGap = 52): boolean => {
+      if (Math.hypot(px, pz - 54) < 24) return false;
+      if (Math.hypot(px - 14, pz - 12) < 22) return false;
       for (let k = 0; k < spawnedCoords.length; k++) {
         if (Math.hypot(px - spawnedCoords[k].x, pz - spawnedCoords[k].z) < minGap) {
           return false;
@@ -628,7 +762,7 @@ export class PalAIManager {
       }
     });
 
-    // Populate all outer islands with rich biome-authentic Pals (only small critters near starter clearing)
+    // Populate all outer islands with rich biome-authentic Pals (Fuack strictly in Water & Frost biomes)
     const biomePools: Record<string, PalSpeciesId[]> = {
       emerald: ['lamball', 'cattiva', 'chikipi', 'vixy', 'cremis', 'melpaca', 'eikthyrdeer', 'green_slime'],
       zephyr: ['fuack', 'celaray', 'celaray_lux', 'lapure', 'pengullet', 'croajiro', 'teafant', 'fenglope', 'blue_slime'],
@@ -636,7 +770,7 @@ export class PalAIManager {
       desert: ['pupperai', 'rushoar', 'mau', 'fenglope', 'anubis', 'kingpaca'],
       twilight: ['depresso', 'daedream', 'hoocrates', 'nox', 'croajiro_noct', 'purple_slime', 'illuminant_slime', 'cave_bat', 'illuminant_bat', 'demon_eye'],
       cinder: ['foxparks', 'rooby', 'flambelle', 'fuack_ignis', 'tanzee_ignis', 'red_slime'],
-      frost: ['lapure', 'jolthog_cryst', 'pengullet', 'pengullet_lux', 'mau_cryst', 'sibelyx', 'sibelyx_primo'],
+      frost: ['fuack', 'lapure', 'jolthog_cryst', 'pengullet', 'pengullet_lux', 'mau_cryst', 'sibelyx', 'sibelyx_primo'],
     };
 
     const outerAlphaPool: PalSpeciesId[] = ['fenglope', 'gorirat', 'penking', 'sibelyx', 'grizzbolt', 'eikthyrdeer'];
@@ -644,10 +778,10 @@ export class PalAIManager {
     ISLANDS.forEach((isl, idx) => {
       if (coreIds.has(isl.id)) return;
       const basePool = biomePools[isl.biomeKind] ?? biomePools.emerald;
-      const slotsPerIsland = idx % 3 === 0 ? 2 : 1;
+      const slotsPerIsland = idx % 2 === 0 ? 2 : 1;
       for (let s = 0; s < slotsPerIsland; s++) {
         const ang = (idx * 2.3 + s * 3.14) % (Math.PI * 2);
-        const r = 46 + s * 38;
+        const r = Math.min(isl.radius * 0.58, 110 + s * 95);
         const pos = this.findDryGroundPos(
           world,
           isl.centerX + Math.cos(ang) * r,
@@ -655,8 +789,9 @@ export class PalAIManager {
           isl.centerX,
           isl.centerZ
         );
-        if (!isFarFromExisting(pos.x, pos.z, 36)) continue;
-        const nearStarter = Math.hypot(pos.x, pos.z - 34) < 125;
+        const minGap = Math.hypot(pos.x, pos.z) < 350 ? 55 : 95;
+        if (!isFarFromExisting(pos.x, pos.z, minGap)) continue;
+        const nearStarter = Math.hypot(pos.x, pos.z - 34) < 160;
         const pool = nearStarter ? SMALL_STARTER_POOL : basePool;
         const sp = pool[(idx + s) % pool.length];
         const lvl = nearStarter
@@ -667,17 +802,17 @@ export class PalAIManager {
         pal.levelRange = nearStarter ? [1, 3] : isl.levelRange;
         spawnedCoords.push({ x: pos.x, z: pos.z });
       }
-      if (idx % 7 === 0) {
+      if (idx % 6 === 0) {
         const pos = this.findDryGroundPos(
           world,
-          isl.centerX - 58,
-          isl.centerZ + 58,
+          isl.centerX - 110,
+          isl.centerZ + 110,
           isl.centerX,
           isl.centerZ
         );
-        if (Math.hypot(pos.x, pos.z - 34) >= 165 && isFarFromExisting(pos.x, pos.z, 40)) {
+        if (Math.hypot(pos.x, pos.z - 34) >= 220 && isFarFromExisting(pos.x, pos.z, 90)) {
           const preferred = basePool[idx % basePool.length];
-          const sp = idx % 14 === 0 ? outerAlphaPool[(idx / 7) % outerAlphaPool.length] : preferred;
+          const sp = idx % 12 === 0 ? outerAlphaPool[(idx / 6) % outerAlphaPool.length] : preferred;
           const alphaLvl = isl.levelRange[1] + 5 + (idx % 6);
           this.spawnWildPal(sp, alphaLvl, pos.x, Math.max(2, pos.y), pos.z, true);
           spawnedCoords.push({ x: pos.x, z: pos.z });
@@ -686,18 +821,28 @@ export class PalAIManager {
     });
 
     // Dedicated Habitat Alpha Bosses stationed at Hills, Mountain Peaks, Lakes, Ocean Coasts & Biomes
+    const zep = getCoreIslandCoords('zephyr_coast', -8600, -5200);
+    const sea = getCoreIslandCoords('sea_breeze', -9400, -2400);
+    const ver = getCoreIslandCoords('verdant_brook', 980, 1280);
+    const sky = getCoreIslandCoords('sky_spires', -7200, -7600);
+    const twi = getCoreIslandCoords('twilight_marsh', -10200, -400);
+    const cin = getCoreIslandCoords('cinderpeak', -8400, 7400);
+    const fro = getCoreIslandCoords('frostcrown', 600, -10400);
+    const des = getCoreIslandCoords('sunspire_desert', 9200, -8600);
+
     const landmarkBosses: { species: PalSpeciesId; lvl: number; x: number; z: number }[] = [
       { species: 'eikthyrdeer', lvl: 13, x: -134, z: -116 }, // Highland Overlook Ridge
-      { species: 'croajiro', lvl: 15, x: 174, z: 178 }, // Willow Mist Lake Shore
-      { species: 'penking', lvl: 18, x: -245, z: -155 }, // Zephyr Ocean Coast
-      { species: 'penking_lux', lvl: 21, x: -235, z: 85 }, // Sea Breeze Coast
-      { species: 'mammorest', lvl: 22, x: 206, z: 258 }, // Verdant Forest Peak
-      { species: 'fenglope', lvl: 30, x: -252, z: -348 }, // Cloudreach Spires Peak
-      { species: 'anubis', lvl: 34, x: 715, z: -640 }, // Sunspire Oasis / Pyramid
-      { species: 'eye_of_cthulhu', lvl: 40, x: -498, z: -212 }, // Twilight Crystal Marsh
-      { species: 'tanzee_ignis', lvl: 44, x: -615, z: 445 }, // Cinderpeak Volcano Rim
-      { species: 'sibelyx_primo', lvl: 46, x: FROST_LAKE_X + 28, z: FROST_LAKE_Z }, // Frozen Crater Lake
-      { species: 'kingpaca_cryst', lvl: 50, x: 92, z: -672 }, // Astral Mountains Peak
+      { species: 'croajiro', lvl: 15, x: JADE_POND_X + 35, z: JADE_POND_Z + 35 }, // Jade Bamboo Pond
+      { species: 'penking', lvl: 18, x: zep.x - 140, z: zep.z + 90 }, // Zephyr Ocean Coast
+      { species: 'fuack', lvl: 20, x: zep.x + 150, z: zep.z - 140 }, // Alpha Surfing Fuack on Zephyr Coast
+      { species: 'penking_lux', lvl: 21, x: sea.x - 120, z: sea.z + 95 }, // Sea Breeze Coast
+      { species: 'mammorest', lvl: 22, x: ver.x + 115, z: ver.z + 125 }, // Verdant Forest Peak
+      { species: 'fenglope', lvl: 30, x: sky.x - 110, z: sky.z - 125 }, // Cloudreach Spires Peak
+      { species: 'anubis', lvl: 34, x: DESERT_OASIS_X + 65, z: DESERT_OASIS_Z - 55 }, // Sunspire Oasis / Pyramid
+      { species: 'eye_of_cthulhu', lvl: 40, x: twi.x - 110, z: twi.z - 95 }, // Twilight Crystal Marsh
+      { species: 'tanzee_ignis', lvl: 44, x: VOLCANO_X + 120, z: VOLCANO_Z - 85 }, // Cinderpeak Volcano Rim
+      { species: 'sibelyx_primo', lvl: 46, x: FROST_LAKE_X + 42, z: FROST_LAKE_Z }, // Frozen Crater Lake
+      { species: 'kingpaca_cryst', lvl: 50, x: fro.x + 120, z: fro.z - 140 }, // Astral Mountains Peak
     ];
     landmarkBosses.forEach((lb) => {
       const by = Math.max(1.2, world.getGroundHeight(lb.x, lb.z));
@@ -707,10 +852,10 @@ export class PalAIManager {
     // 5 Alpha Cave Boss Guardians stationed inside the 5 explorable caverns
     const caveGuardians: { species: PalSpeciesId; lvl: number; x: number; z: number }[] = [
       { species: 'gorirat', lvl: 14, x: 106, z: -68 }, // Emerald Hillside Grotto
-      { species: 'illuminant_bat', lvl: 20, x: -205, z: -125 }, // Zephyr Sea Cavern
-      { species: 'enchanted_sword', lvl: 32, x: 602, z: -582 }, // Sunspire Canyon Cavern
-      { species: 'fuack_ignis', lvl: 36, x: -688, z: 372 }, // Obsidian Cave
-      { species: 'sibelyx', lvl: 42, x: 96, z: -622 }, // Astral Ice Cavern
+      { species: 'illuminant_bat', lvl: 20, x: zep.x + 85, z: zep.z + 65 }, // Zephyr Sea Cavern
+      { species: 'enchanted_sword', lvl: 32, x: des.x - 120, z: des.z + 105 }, // Sunspire Canyon Cavern
+      { species: 'fuack_ignis', lvl: 36, x: cin.x - 110, z: cin.z - 95 }, // Obsidian Cave
+      { species: 'sibelyx', lvl: 42, x: fro.x - 95, z: fro.z + 90 }, // Astral Ice Cavern
     ];
     caveGuardians.forEach((cg) => {
       const cy = Math.max(1.8, world.getGroundHeight(cg.x, cg.z));
@@ -804,7 +949,7 @@ export class PalAIManager {
     const atk = Math.round(spec.baseAtk * (1 + (level - 1) * 0.09 + (isAlpha ? 0.55 : 0)));
     const maxStamina = spec.statProfile?.stamina ?? 100;
     const maxEnergy = Math.round(100 + level * 4 + (spec.statProfile?.attack ?? spec.baseAtk) * 0.5);
-    const rig = createPalVisualRig(speciesId, isAlpha, 1);
+    const rig = createPalVisualRig(speciesId, isAlpha, 1, level);
     rig.root.position.set(x, y, z);
     this.group.add(rig.root);
 
@@ -956,6 +1101,7 @@ export class PalAIManager {
       const kept = existingMap.get(pal.uid);
       if (kept) {
         kept.level = pal.level;
+        kept.rig.level = pal.level;
         kept.hp = pal.hp;
         kept.maxHp = pal.maxHp;
         kept.attack = pal.attack;
@@ -967,7 +1113,7 @@ export class PalAIManager {
         return;
       }
 
-      const rig = createPalVisualRig(pal.speciesId, pal.isAlpha, pal.stars);
+      const rig = createPalVisualRig(pal.speciesId, pal.isAlpha, pal.stars, pal.level);
       const ang = (idx - (pals.length - 1) * 0.5) * 0.95 + 0.35;
       const spawnPos = new THREE.Vector3(
         playerPos.x + Math.cos(ang) * 2.4,
@@ -1030,6 +1176,7 @@ export class PalAIManager {
     const comp = this.companions.find((c) => c.linkedPalUid === pal.uid);
     if (!comp) return;
     comp.level = pal.level;
+    comp.rig.level = pal.level;
     comp.hp = pal.hp;
     comp.maxHp = pal.maxHp;
     comp.attack = pal.attack;
@@ -1211,7 +1358,7 @@ export class PalAIManager {
       const ang = (idx / Math.max(1, Math.min(10, workerPals.length))) * Math.PI * 2;
       const sx = palboxPos.x + Math.cos(ang) * 4.5;
       const sz = palboxPos.z + Math.sin(ang) * 4.5;
-      const rig = createPalVisualRig(p.speciesId, p.isAlpha, p.stars);
+      const rig = createPalVisualRig(p.speciesId, p.isAlpha, p.stars, p.level);
       rig.root.position.set(sx, palboxPos.y, sz);
       this.group.add(rig.root);
 
@@ -1291,6 +1438,7 @@ export class PalAIManager {
       aetherShard: 0x22d3ee,
       stone: 0x94a3b8,
       wool: 0xf8fafc,
+      aquaticFluids: 0x0ea5e9,
       lamballMutton: 0xef4444,
       chikipiPoultry: 0xfca5a5,
       ancientCivParts: 0x38bdf8,
@@ -1438,6 +1586,8 @@ export class PalAIManager {
     const lowerName = sk.name.toLowerCase();
 
     const badgeCol = ELEMENT_COLORS[sk.element] ?? '#f8fafc';
+    caster.activeSkillVfxName = sk.name;
+    caster.activeSkillVfxTimer = 0.9;
     this.addDamagePopup(caster.pos, `${sk.name}!`, badgeCol, 0.96);
 
     // 0a. Lamball Roly Poly rolling ball charge
@@ -1589,31 +1739,95 @@ export class PalAIManager {
       return;
     }
 
-    // 0e. Water & Ice skills: Aqua Gun, Aqua Burst, Ice Missile, Icicle Cutter, Frost Burst, Blizzard Spike
+    // 0e. Water & Ice skills: Aqua Gun, Hydro Jet, Bubble Blast, Aqua Burst, Ice Missile, Icicle Cutter, Frost Burst, Blizzard Spike
     if (
       lowerName.includes('aqua gun') ||
+      lowerName.includes('hydro jet') ||
+      lowerName.includes('bubble blast') ||
       lowerName.includes('aqua burst') ||
       lowerName.includes('ice missile') ||
       lowerName.includes('icicle cutter') ||
       lowerName.includes('frost burst') ||
       lowerName.includes('blizzard spike')
     ) {
-      const isGiant = lowerName.includes('aqua burst') || lowerName.includes('blizzard spike') || lowerName.includes('frost burst');
-      const count = lowerName.includes('ice missile') ? 3 : 1;
-      const perShot = Math.max(4, Math.round(powerDmg / (count > 1 ? 2.1 : 1)));
-      for (let i = 0; i < count; i++) {
-        const ang = count === 1 ? 0 : (i - 1) * 0.16;
-        const wDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-        this.spawnProjectile(origin, wDir, isGiant ? 23 : 38, perShot, sk.element, isCasterComp, isGiant ? 30 : 14, false, caster.level, atkTier, {
-          shape: isGiant ? 'power_bomb' : 'plasma_dart',
-          radius: isGiant ? 0.54 : 0.28,
-          aoeRadius: lowerName.includes('blizzard spike') ? 5.6 : isGiant ? 4.2 : undefined,
-          aoeColorHex: badgeCol,
-          life: 2.4,
-          isAlpha: caster.isAlpha,
+      if (lowerName.includes('hydro jet')) {
+        // Twin supersonic hydro torpedoes + pressurized launch ring
+        [-0.08, 0.08].forEach((ang) => {
+          const wDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+          this.spawnProjectile(origin, wDir, 48, Math.max(4, Math.round(powerDmg * 0.62)), 'Water', isCasterComp, 16, false, caster.level, atkTier, {
+            shape: 'water_jet',
+            radius: 0.28,
+            aoeColorHex: '#38bdf8',
+            life: 2.0,
+            isAlpha: caster.isAlpha,
+          });
         });
+        this.spawnShockwaveRing(origin, '#38bdf8', 0.65, 0.3, 9);
+        this.spawnBurst(origin, '#bae6fd', 10);
+        soundFX.playAttack(true);
+        return;
       }
-      this.spawnBurst(origin, badgeCol, 10);
+
+      if (lowerName.includes('bubble blast')) {
+        // 5 slow iridescent homing bubbles fan
+        const perBubble = Math.max(4, Math.round(powerDmg / 2.8));
+        [-0.36, -0.18, 0, 0.18, 0.36].forEach((ang, idx) => {
+          const bDir = new THREE.Vector3(dx / dist, 0.12 + (idx % 2) * 0.08, dz / dist)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), ang)
+            .normalize();
+          this.spawnProjectile(origin, bDir, 15, perBubble, 'Water', isCasterComp, 12, false, caster.level, atkTier, {
+            shape: 'bubble_orb',
+            radius: 0.34,
+            homingDegPerSec: 48,
+            aoeRadius: 2.2,
+            aoeColorHex: '#7dd3fc',
+            life: 3.1,
+            isAlpha: caster.isAlpha,
+          });
+        });
+        this.spawnBurst(origin, '#7dd3fc', 12);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      if (lowerName.includes('ice missile')) {
+        // 3 staggered airborne homing crystal ice lances
+        const perLance = Math.max(4, Math.round(powerDmg / 2.1));
+        [-0.22, 0, 0.22].forEach((ang, idx) => {
+          const launchOrigin = origin.clone().add(new THREE.Vector3(Math.cos(ang) * 0.45, 0.8 + (idx === 1 ? 0.35 : 0), 0));
+          const iDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+          this.spawnProjectile(launchOrigin, iDir, 36, perLance, 'Ice', isCasterComp, 16, false, caster.level, atkTier, {
+            shape: 'ice_lance',
+            radius: 0.3,
+            homingDegPerSec: 42,
+            aoeColorHex: '#bae6fd',
+            life: 2.5,
+            isAlpha: caster.isAlpha,
+          });
+        });
+        this.spawnBurst(origin, '#bae6fd', 12);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      const isGiant = lowerName.includes('aqua burst') || lowerName.includes('blizzard spike') || lowerName.includes('frost burst');
+      const shape: ProjectileShape = lowerName.includes('aqua burst')
+        ? 'aqua_burst_sphere'
+        : isGiant
+        ? 'power_bomb'
+        : lowerName.includes('aqua gun')
+        ? 'bubble_orb'
+        : 'ice_lance';
+      this.spawnProjectile(origin, dir, isGiant ? 22 : 34, powerDmg, sk.element, isCasterComp, isGiant ? 32 : 14, false, caster.level, atkTier, {
+        shape,
+        radius: isGiant ? 0.62 : 0.3,
+        spinRate: isGiant ? 6.5 : undefined,
+        aoeRadius: lowerName.includes('blizzard spike') ? 5.6 : isGiant ? 4.6 : undefined,
+        aoeColorHex: badgeCol,
+        life: 2.5,
+        isAlpha: caster.isAlpha,
+      });
+      this.spawnBurst(origin, badgeCol, 12);
       soundFX.playAttack(true);
       return;
     }
@@ -1783,6 +1997,7 @@ export class PalAIManager {
       lowerName.includes('earth impact');
     const isEruptionSkill =
       isSlamSkill ||
+      lowerName.includes('geyser') ||
       lowerName.includes('holy burst') ||
       lowerName.includes('tri-lightning') ||
       lowerName.includes('rock lance') ||
@@ -1794,7 +2009,7 @@ export class PalAIManager {
       (sk.aoeRadius ?? 0) >= 4.2;
 
     if (isBeamSkill || isEruptionSkill || lowerName.includes('power shot') || sk.power >= 80) {
-      const maxCharge = isBeamSkill ? 1.0 : lowerName.includes('power shot') ? 0.42 : 0.65;
+      const maxCharge = isBeamSkill ? 0.85 : lowerName.includes('power shot') ? 0.42 : 0.65;
       if (lowerName.includes('kingly slam')) {
         caster.vel.y = 10.5;
       } else if (lowerName.includes('ground pound')) {
@@ -1853,15 +2068,18 @@ export class PalAIManager {
     const badgeHex = ELEMENT_COLORS[skEl] ?? '#f8fafc';
     const powerDmg = Math.max(6, Math.round(caster.attack * (pend.skillPower / 48)));
 
+    caster.activeSkillVfxName = skName;
+    caster.activeSkillVfxTimer = 0.85;
+
     if (lowerName.includes('power shot')) {
-      this.spawnProjectile(origin, flatDir, 44, powerDmg, skEl, isCasterComp, 20, false, caster.level, atkTier, {
-        shape: 'plasma_dart',
+      this.spawnProjectile(origin, flatDir, 48, powerDmg, skEl, isCasterComp, 20, false, caster.level, atkTier, {
+        shape: 'power_shot_beam',
         radius: 0.36,
-        aoeColorHex: '#38bdf8',
+        aoeColorHex: '#fef08a',
         life: 2.0,
         isAlpha: caster.isAlpha,
       });
-      this.spawnShockwaveRing(origin, '#38bdf8', 0.45, 0.25, 7);
+      this.spawnShockwaveRing(origin, '#fef08a', 0.55, 0.28, 8);
       soundFX.playAttack(true);
     } else if (
       lowerName.includes('pal blast') ||
@@ -1869,57 +2087,69 @@ export class PalAIManager {
       lowerName.includes('laser') ||
       lowerName.includes('solar blast')
     ) {
-      // Wide dual-layer Energy Hyper-Beam (bright core + glowing elemental energy sheath)
-      const beamLen = 24;
-      const beamRadius = Math.min(0.82, 0.44 + pend.skillPower * 0.0018);
+      // Wide sweeping dual-layer Hyper-Beam / Hydro Laser
+      const isHydroLaser = lowerName.includes('hydro laser');
+      const beamLen = isHydroLaser ? 28 : 24;
+      const beamRadius = isHydroLaser ? 0.78 : Math.min(0.82, 0.44 + pend.skillPower * 0.0018);
       const beamGroup = new THREE.Group();
-      const coreGeo = new THREE.CylinderGeometry(beamRadius * 0.52, beamRadius * 0.52, beamLen, 12);
+      const coreGeo = new THREE.CylinderGeometry(beamRadius * 0.48, beamRadius * 0.62, beamLen, 12);
       coreGeo.rotateX(Math.PI / 2);
       const coreMesh = new THREE.Mesh(
         coreGeo,
-        new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.95 })
+        new THREE.MeshBasicMaterial({ color: isHydroLaser ? 0xe0f2fe : 0xf8fafc, transparent: true, opacity: 0.96 })
       );
-      const sheathGeo = new THREE.CylinderGeometry(beamRadius, beamRadius * 1.15, beamLen, 14, 1, true);
+      const sheathGeo = new THREE.CylinderGeometry(beamRadius * (isHydroLaser ? 1.55 : 1.0), beamRadius * 0.95, beamLen, 16, 1, true);
       sheathGeo.rotateX(Math.PI / 2);
       const sheathMesh = new THREE.Mesh(
         sheathGeo,
         new THREE.MeshBasicMaterial({
           color: colorHex,
           transparent: true,
-          opacity: 0.58,
+          opacity: 0.62,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
       beamGroup.add(coreMesh, sheathMesh);
+      if (isHydroLaser) {
+        for (let r = 0; r < 4; r++) {
+          const wRing = new THREE.Mesh(
+            new THREE.TorusGeometry(beamRadius * (0.9 + r * 0.14), 0.06, 8, 22),
+            new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.85 })
+          );
+          wRing.position.z = -beamLen * 0.35 + r * (beamLen * 0.24);
+          beamGroup.add(wRing);
+        }
+      }
       const mid = origin.clone().addScaledVector(flatDir, beamLen * 0.5);
       beamGroup.position.copy(mid);
       beamGroup.lookAt(origin.clone().addScaledVector(flatDir, beamLen));
       this.group.add(beamGroup);
-      this.beamVfxs.push({ mesh: beamGroup, life: 0.52, maxLife: 0.52 });
-      this.spawnShockwaveRing(origin, badgeHex, 0.9, 0.38, 12);
+      this.beamVfxs.push({ mesh: beamGroup, life: isHydroLaser ? 0.65 : 0.52, maxLife: isHydroLaser ? 0.65 : 0.52 });
+      this.spawnShockwaveRing(origin, badgeHex, 1.05, 0.42, 13);
 
       const beamDmg = Math.round(powerDmg * 1.15);
       const segEnd = origin.clone().addScaledVector(flatDir, beamLen);
       const line = new THREE.Line3(origin, segEnd);
       const closestPt = new THREE.Vector3();
+      const sweepWidth = isHydroLaser ? 3.2 : 2.1;
       if (isCasterComp) {
         for (const wp of this.worldPals) {
           if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
           line.closestPointToPoint(wp.pos, true, closestPt);
-          if (closestPt.distanceTo(wp.pos) <= (wp.isAlpha ? 2.8 : 2.0)) {
-            this.damageWildPal(wp, beamDmg, skEl, true, 38, false, caster.level, atkTier, caster.pos);
+          if (closestPt.distanceTo(wp.pos) <= (wp.isAlpha ? sweepWidth + 0.8 : sweepWidth)) {
+            this.damageWildPal(wp, beamDmg, skEl, true, 42, false, caster.level, atkTier, caster.pos);
           }
         }
       } else {
         line.closestPointToPoint(playerPos, true, closestPt);
-        if (closestPt.distanceTo(playerPos) <= 2.1) {
+        if (closestPt.distanceTo(playerPos) <= sweepWidth) {
           const hitDmg = this.interceptFluffyShieldHit(caster.pos, playerPos, playerYaw, Math.round(beamDmg * 0.42), callbacks);
           if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: caster.level, isAlpha: caster.isAlpha });
         }
       }
-      this.spawnBurst(segEnd, '#38bdf8', 14);
+      this.spawnBurst(segEnd, '#38bdf8', 16);
       soundFX.playHit(true);
     } else if (
       lowerName.includes('ground pound') ||
@@ -1962,6 +2192,7 @@ export class PalAIManager {
       }
       soundFX.playHit(true);
     } else if (
+      lowerName.includes('geyser') ||
       lowerName.includes('rock lance') ||
       lowerName.includes('tri-lightning') ||
       lowerName.includes('holy burst') ||
@@ -1972,16 +2203,24 @@ export class PalAIManager {
       lowerName.includes('thunder') ||
       (pend.aoeRadius ?? 0) >= 4.2
     ) {
-      const style: PillarStyle = lowerName.includes('rock lance')
+      const style: PillarStyle = lowerName.includes('geyser')
+        ? 'geyser_pillar'
+        : lowerName.includes('rock lance')
         ? 'rock_lance'
         : lowerName.includes('tri-lightning') || skEl === 'Electric'
         ? 'lightning_bolt'
         : 'holy_pillar';
       const ringCol =
-        style === 'rock_lance' ? 0xd97706 : style === 'lightning_bolt' ? 0xfacc15 : colorHex;
-      const ringRad = Math.max(2.6, (pend.aoeRadius ?? 4.8) * 0.65);
+        style === 'geyser_pillar'
+          ? 0x38bdf8
+          : style === 'rock_lance'
+          ? 0xd97706
+          : style === 'lightning_bolt'
+          ? 0xfacc15
+          : colorHex;
+      const ringRad = style === 'geyser_pillar' ? 4.2 : Math.max(2.6, (pend.aoeRadius ?? 4.8) * 0.65);
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(ringRad * 0.72, ringRad, 24),
+        new THREE.RingGeometry(ringRad * 0.72, ringRad, 28),
         new THREE.MeshBasicMaterial({ color: ringCol, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
       );
       ring.rotation.x = -Math.PI / 2;
@@ -1990,11 +2229,11 @@ export class PalAIManager {
       this.pillarTelegraphs.push({
         mesh: ring,
         pos: targetPos.clone(),
-        timer: 0.58,
-        damage: Math.round(powerDmg * 1.15),
+        timer: 0.56,
+        damage: Math.round(powerDmg * 1.18),
         element: skEl,
         colorHex: ringCol,
-        aoeRadius: Math.max(5.2, (pend.aoeRadius ?? 5.0) * 1.3),
+        aoeRadius: style === 'geyser_pillar' ? 6.2 : Math.max(5.2, (pend.aoeRadius ?? 5.0) * 1.3),
         fromPlayerTeam: isCasterComp,
         attackerLevel: caster.level,
         attackerTier: atkTier,
@@ -2529,6 +2768,7 @@ export class PalAIManager {
     }
 
     soundFX.playHit(tag === 'SUPER!' || tag === 'HEADSHOT!');
+    pal.hurtTimer = 0.55;
     const hitVfxCol = element === 'Physical' ? '#f8fafc' : (ELEMENT_COLORS[element] ?? '#f8fafc');
     this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), hitVfxCol, tag ? 10 : 6);
     this.spawnShockwaveRing(pal.pos, hitVfxCol, pal.isAlpha ? 0.95 : 0.55, 0.22, tag ? 10 : 7);
@@ -2553,6 +2793,14 @@ export class PalAIManager {
         this.spawnLootDrop(pal.pos, 'cookedFood', 1);
         this.spawnLootDrop(pal.pos, 'ancientCivParts', pal.isAlpha ? 2 : 1);
         this.spawnLootDrop(pal.pos, 'aetherShard', pal.isAlpha ? 5 : 2);
+      } else if (pal.speciesId === 'fuack') {
+        this.spawnLootDrop(pal.pos, 'aquaticFluids', 1);
+        this.spawnLootDrop(pal.pos, 'leather', 1);
+        if (pal.isAlpha) {
+          this.spawnLootDrop(pal.pos, 'ancientCivParts', 1 + Math.floor(Math.random() * 2));
+          this.spawnLootDrop(pal.pos, 'preciousPelt', 1 + Math.floor(Math.random() * 2));
+          this.spawnLootDrop(pal.pos, 'aetherShard', 4);
+        }
       } else if (pal.speciesId === 'gorirat') {
         this.spawnLootDrop(pal.pos, 'preciousClaw', 1 + Math.floor(Math.random() * 2));
         this.spawnLootDrop(pal.pos, 'leather', 2);
@@ -2875,8 +3123,10 @@ export class PalAIManager {
               if (nextSpecies !== p.speciesId) {
                 p.speciesId = nextSpecies;
                 this.group.remove(p.rig.root);
-                p.rig = createPalVisualRig(nextSpecies, false, 1);
+                p.rig = createPalVisualRig(nextSpecies, false, 1, p.level);
                 this.group.add(p.rig.root);
+              } else {
+                p.rig.level = p.level;
               }
             }
             const ang = Math.random() * Math.PI * 2;
@@ -2966,11 +3216,19 @@ export class PalAIManager {
         continue;
       }
 
+      if ((p.hurtTimer ?? 0) > 0) p.hurtTimer = Math.max(0, p.hurtTimer! - dt);
+      if ((p.activeSkillVfxTimer ?? 0) > 0) p.activeSkillVfxTimer = Math.max(0, p.activeSkillVfxTimer! - dt);
+
       if (p.pendingSkill) {
         p.pendingSkill.chargeTimer -= dt;
         p.rig.root.position.copy(p.pos);
         p.rig.root.rotation.y = p.yaw;
-        animatePalRig(p.rig, 0, true, false, elapsed, { expression: 'angry' });
+        animatePalRig(p.rig, 0, true, false, elapsed, {
+          expression: 'charging',
+          isChargingSkill: true,
+          activeSkillName: p.pendingSkill.skillName,
+          level: p.level,
+        });
         if (p.pendingSkill.chargeTimer <= 0) {
           this.resolvePalPendingSkill(p, p.pendingSkill.targetPos, false, playerPos, playerYaw, callbacks);
         }
@@ -3218,12 +3476,37 @@ export class PalAIManager {
         p.moodTimer = 6 + Math.random() * 7;
       }
       if ((p.eatingTimer ?? 0) > 0) p.eatingTimer = Math.max(0, p.eatingTimer! - stepDt);
+      const isSleepingWild = isNight && !spec.nocturnal && p.aiState === 'wander' && moveSpeed < 0.1;
+      const isCritWild = p.hp / Math.max(1, p.maxHp) <= 0.34;
+      const wildExpr: PalExpression =
+        (p.hurtTimer ?? 0) > 0
+          ? 'hurt'
+          : (p.eatingTimer ?? 0) > 0
+          ? 'eating'
+          : isSleepingWild
+          ? 'sleeping'
+          : p.aiState === 'flee'
+          ? 'sad'
+          : p.hunger < 30
+          ? 'hungry'
+          : isCritWild
+          ? 'tired'
+          : p.aiState === 'aggro' || p.mood === 'fierce'
+          ? 'angry'
+          : p.mood === 'proud'
+          ? 'proud'
+          : p.mood === 'playful'
+          ? 'happy'
+          : 'idle';
       animatePalRig(p.rig, moveSpeed, p.attackCooldown > 1.8, false, elapsed + p.homePos.x, {
-        isCritical: p.hp / Math.max(1, p.maxHp) <= 0.34,
+        isCritical: isCritWild,
         isFleeing: p.aiState === 'flee',
-        isSleeping: isNight && !spec.nocturnal && p.aiState === 'wander' && moveSpeed < 0.1,
+        isSleeping: isSleepingWild,
         isEating: (p.eatingTimer ?? 0) > 0,
+        activeSkillName: (p.activeSkillVfxTimer ?? 0) > 0 ? p.activeSkillVfxName : undefined,
+        level: p.level,
         mood: p.mood ?? 'calm',
+        expression: wildExpr,
       });
     }
 
@@ -3254,11 +3537,19 @@ export class PalAIManager {
         continue;
       }
 
+      if ((c.hurtTimer ?? 0) > 0) c.hurtTimer = Math.max(0, c.hurtTimer! - dt);
+      if ((c.activeSkillVfxTimer ?? 0) > 0) c.activeSkillVfxTimer = Math.max(0, c.activeSkillVfxTimer! - dt);
+
       if (c.pendingSkill) {
         c.pendingSkill.chargeTimer -= dt;
         c.rig.root.position.copy(c.pos);
         c.rig.root.rotation.y = c.yaw;
-        animatePalRig(c.rig, 0, true, false, elapsed + cIdx * 0.7, { expression: 'angry' });
+        animatePalRig(c.rig, 0, true, false, elapsed + cIdx * 0.7, {
+          expression: 'charging',
+          isChargingSkill: true,
+          activeSkillName: c.pendingSkill.skillName,
+          level: c.level,
+        });
         if (c.pendingSkill.chargeTimer <= 0) {
           this.resolvePalPendingSkill(c, c.pendingSkill.targetPos, true, playerPos, playerYaw, callbacks);
         }
@@ -3519,10 +3810,31 @@ export class PalAIManager {
         c.moodTimer = 5 + Math.random() * 6;
       }
       if ((c.eatingTimer ?? 0) > 0) c.eatingTimer = Math.max(0, c.eatingTimer! - dt);
-      animatePalRig(c.rig, moveSpeed, c.attackCooldown > 1.1 && !isCompHelping, isCompHelping, elapsed + cIdx * 0.7, {
-        isCritical: c.hp / Math.max(1, c.maxHp) <= 0.34,
+      const compCrit = c.hp / Math.max(1, c.maxHp) <= 0.34;
+      const compAttack = c.attackCooldown > 1.1 && !isCompHelping;
+      const compExpr: PalExpression =
+        (c.hurtTimer ?? 0) > 0
+          ? 'hurt'
+          : (c.eatingTimer ?? 0) > 0
+          ? 'eating'
+          : c.hunger < 28
+          ? 'hungry'
+          : compCrit || c.stamina < c.maxStamina * 0.25
+          ? 'tired'
+          : compAttack || c.mood === 'fierce'
+          ? 'angry'
+          : c.mood === 'proud'
+          ? 'proud'
+          : isCompHelping || c.mood === 'playful'
+          ? 'happy'
+          : 'idle';
+      animatePalRig(c.rig, moveSpeed, compAttack, isCompHelping, elapsed + cIdx * 0.7, {
+        isCritical: compCrit,
         isEating: (c.eatingTimer ?? 0) > 0,
+        activeSkillName: (c.activeSkillVfxTimer ?? 0) > 0 ? c.activeSkillVfxName : undefined,
+        level: c.level,
         mood: c.mood ?? 'playful',
+        expression: compExpr,
       });
     }
 
@@ -3566,11 +3878,20 @@ export class PalAIManager {
 
     this.workers.forEach((w, wIdx) => {
       const spec = PAL_SPECIES[w.speciesId];
+      if ((w.hurtTimer ?? 0) > 0) w.hurtTimer = Math.max(0, w.hurtTimer! - dt);
+      if ((w.activeSkillVfxTimer ?? 0) > 0) w.activeSkillVfxTimer = Math.max(0, w.activeSkillVfxTimer! - dt);
+      if ((w.eatingTimer ?? 0) > 0) w.eatingTimer = Math.max(0, w.eatingTimer! - dt);
+
       if (w.pendingSkill) {
         w.pendingSkill.chargeTimer -= dt;
         w.rig.root.position.copy(w.pos);
         w.rig.root.rotation.y = w.yaw;
-        animatePalRig(w.rig, 0, true, false, elapsed, { expression: 'angry' });
+        animatePalRig(w.rig, 0, true, false, elapsed, {
+          expression: 'charging',
+          isChargingSkill: true,
+          activeSkillName: w.pendingSkill.skillName,
+          level: w.level,
+        });
         if (w.pendingSkill.chargeTimer <= 0) {
           this.resolvePalPendingSkill(w, w.pendingSkill.targetPos, true, playerPos, playerYaw, callbacks);
         }
@@ -3695,6 +4016,7 @@ export class PalAIManager {
             w.yaw = Math.atan2(dx, dz);
             inventory.berries -= 1;
             w.hunger = 100;
+            w.eatingTimer = 1.6;
             this.addDamagePopup(w.pos, 'Ate Fruit!', '#facc15', 0.9);
           }
         } else {
@@ -3943,7 +4265,25 @@ export class PalAIManager {
       w.pos.y = Math.max(0.2, gy);
       w.rig.root.position.copy(w.pos);
       w.rig.root.rotation.y = w.yaw;
-      animatePalRig(w.rig, moveSpeed, false, isWorking, elapsed + w.homePos.x, { isSleeping });
+      const workerExpr: PalExpression =
+        (w.eatingTimer ?? 0) > 0
+          ? 'eating'
+          : isSleeping
+          ? 'sleeping'
+          : w.hunger < 38
+          ? 'hungry'
+          : isWorking
+          ? 'happy'
+          : w.carryingKind
+          ? 'proud'
+          : 'idle';
+      animatePalRig(w.rig, moveSpeed, false, isWorking, elapsed + w.homePos.x, {
+        isSleeping,
+        isEating: (w.eatingTimer ?? 0) > 0,
+        activeSkillName: (w.activeSkillVfxTimer ?? 0) > 0 ? w.activeSkillVfxName : undefined,
+        level: w.level,
+        expression: workerExpr,
+      });
     });
 
     // 4. Projectiles (Gravity, Homing, AoE, Shock, Shield Block & Combat Scaling)
@@ -4054,6 +4394,7 @@ export class PalAIManager {
             elementMult: elMult,
           });
           hitComp.hp = Math.max(0, hitComp.hp - compDmg);
+          hitComp.hurtTimer = 0.55;
           const pushScale = SIZE_TIER_STATS[atkTier].knockbackDist * 0.35;
           if (pushScale > 0.2) {
             _tmpVec.set(pr.vel.x, 0, pr.vel.z);
@@ -4134,7 +4475,37 @@ export class PalAIManager {
       if (pt.timer <= 0) {
         const style = pt.style ?? 'holy_pillar';
         this.spawnShockwaveRing(pt.pos, pt.colorHex, 1.0, 0.48, 12);
-        if (style === 'rock_lance') {
+        if (style === 'geyser_pillar') {
+          // 5 Towering pressurized multi-tier Water Geysers + foaming crowns + surge rings!
+          const gOffsets: [number, number, number][] = [
+            [0, 0, 1.15],
+            [-2.4, 1.4, 0.9],
+            [2.4, -1.3, 0.9],
+            [-1.7, -2.3, 0.85],
+            [1.9, 2.2, 0.85],
+          ];
+          gOffsets.forEach(([ox, oz, scale]) => {
+            const gGroup = new THREE.Group();
+            const jetMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.76 });
+            const coreMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.92 });
+            const colH = 12.5 * scale;
+            const col = new THREE.Mesh(new THREE.CylinderGeometry(0.65 * scale, 1.15 * scale, colH, 12), jetMat);
+            col.position.y = colH * 0.5;
+            const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * scale, 0.55 * scale, colH * 1.05, 10), coreMat);
+            inner.position.y = colH * 0.52;
+            const crown = new THREE.Mesh(new THREE.TorusGeometry(1.15 * scale, 0.22 * scale, 8, 16), coreMat);
+            crown.rotation.x = Math.PI / 2;
+            crown.position.y = colH;
+            const baseFoam = new THREE.Mesh(new THREE.ConeGeometry(1.55 * scale, 1.6 * scale, 10), coreMat);
+            baseFoam.position.y = 0.7;
+            gGroup.add(col, inner, crown, baseFoam);
+            gGroup.position.set(pt.pos.x + ox, pt.pos.y, pt.pos.z + oz);
+            this.group.add(gGroup);
+            this.beamVfxs.push({ mesh: gGroup, life: 0.68, maxLife: 0.68 });
+          });
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), '#38bdf8', 22);
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 3.0, 0)), '#e0f2fe', 14);
+        } else if (style === 'rock_lance') {
           // 4 jagged sharp tapering stone lances erupting from ground
           for (let k = 0; k < 4; k++) {
             const ang = (k / 4) * Math.PI * 2 + 0.35;

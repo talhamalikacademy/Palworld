@@ -7,8 +7,10 @@ import {
   Inventory,
   PlacedStructure,
   SHRINE_CONFIGS,
+  getCoreIslandCoords,
 } from '../types/aether';
 import { Archipelago } from './Archipelago';
+import { FROST_LAKE_X, FROST_LAKE_Z } from './worldTerrain';
 import { getStoneRuinTexture, getWoodPlankTexture } from './Textures';
 import { BoxCollider } from './PhysicsWorld';
 
@@ -22,6 +24,8 @@ export class BaseBuilder {
   private previewMesh: THREE.Group | null = null;
   private previewPiece: BuildPieceId | null = null;
   private previewMat: THREE.MeshBasicMaterial;
+  private previewWireMat: THREE.LineBasicMaterial;
+  private previewSnapRing: THREE.Mesh | null = null;
   private territoryRing: THREE.Mesh;
   private territoryUniforms = {
     uColor: { value: new THREE.Color(0x22d3ee) },
@@ -35,10 +39,15 @@ export class BaseBuilder {
 
   constructor(scene: THREE.Scene) {
     this.previewMat = new THREE.MeshBasicMaterial({
-      color: 0x22c55e,
+      color: 0x38bdf8,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.32,
       depthWrite: false,
+    });
+    this.previewWireMat = new THREE.LineBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.92,
     });
 
     const cylGeo = new THREE.CylinderGeometry(35, 35, 16, 64, 1, true);
@@ -79,6 +88,15 @@ export class BaseBuilder {
 
   public update(elapsed: number) {
     this.territoryUniforms.uTime.value = elapsed;
+    if (this.previewMesh && this.previewMesh.visible) {
+      this.previewMat.opacity = this.previewValid
+        ? 0.28 + Math.sin(elapsed * 4.5) * 0.06
+        : 0.34 + Math.sin(elapsed * 8.0) * 0.08;
+      if (this.previewSnapRing) {
+        const s = this.previewValid ? 1 + Math.sin(elapsed * 4.5) * 0.03 : 1;
+        this.previewSnapRing.scale.set(s, s, 1);
+      }
+    }
   }
 
   public syncIncubatorsVisuals(incubatingEggs: Record<string, IncubatorState>, elapsed: number) {
@@ -476,64 +494,165 @@ export class BaseBuilder {
         break;
       }
       case 'wood_foundation': {
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(3, 0.4, 3), matWood);
-        deck.position.y = 0.2;
+        const timberFrame = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0x5c2d0c, roughness: 0.78 });
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.36, 3.0), matWood);
+        deck.position.y = 0.18;
         g.add(deck);
+        [-1.44, 1.44].forEach((offset) => {
+          const beamX = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.12, 0.14), timberFrame);
+          beamX.position.set(0, 0.36, offset);
+          const beamZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 3.04), timberFrame);
+          beamZ.position.set(offset, 0.36, 0);
+          g.add(beamX, beamZ);
+        });
+        [
+          [-1.42, -1.42],
+          [1.42, -1.42],
+          [-1.42, 1.42],
+          [1.42, 1.42],
+        ].forEach(([cx, cz]) => {
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.22), timberFrame);
+          cap.position.set(cx, 0.22, cz);
+          g.add(cap);
+        });
         break;
       }
       case 'stone_foundation': {
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(3, 0.45, 3), matStone);
-        deck.position.y = 0.225;
+        const curbMat = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.42, 3.0), matStone);
+        deck.position.y = 0.21;
         g.add(deck);
+        [-1.43, 1.43].forEach((offset) => {
+          const curbX = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.12, 0.16), curbMat);
+          curbX.position.set(0, 0.42, offset);
+          const curbZ = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 3.04), curbMat);
+          curbZ.position.set(offset, 0.42, 0);
+          g.add(curbX, curbZ);
+        });
         break;
       }
       case 'wall': {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(3.22, 2.8, 0.32), matWood);
+        const timberTrim = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0x5c2d0c, roughness: 0.76 });
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(3.16, 2.76, 0.28), matWood);
         wall.position.y = 1.4;
         g.add(wall);
+        [-1.5, 0, 1.5].forEach((px) => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.8, 0.35), timberTrim);
+          post.position.set(px, 1.4, 0);
+          g.add(post);
+        });
+        [0.1, 1.05, 2.72].forEach((py) => {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.14, 0.35), timberTrim);
+          rail.position.set(0, py, 0);
+          g.add(rail);
+        });
         break;
       }
       case 'doorway': {
-        const left = new THREE.Mesh(new THREE.BoxGeometry(0.97, 2.8, 0.32), matWood);
-        left.position.set(-1.135, 1.4, 0);
-        const right = new THREE.Mesh(new THREE.BoxGeometry(0.97, 2.8, 0.32), matWood);
-        right.position.set(1.135, 1.4, 0);
-        const top = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.7, 0.32), matWood);
-        top.position.set(0, 2.45, 0);
+        const timberTrim = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0x5c2d0c, roughness: 0.76 });
+        const lanternGlow = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({
+              color: 0xfef3c7,
+              emissive: 0xf59e0b,
+              emissiveIntensity: 0.9,
+              roughness: 0.3,
+            });
+        const left = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.8, 0.3), matWood);
+        left.position.set(-1.14, 1.4, 0);
+        const right = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.8, 0.3), matWood);
+        right.position.set(1.14, 1.4, 0);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.68, 0.3), matWood);
+        top.position.set(0, 2.46, 0);
+
+        [-1.52, -0.68, 0.68, 1.52].forEach((px) => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.8, 0.36), timberTrim);
+          post.position.set(px, 1.4, 0);
+          g.add(post);
+        });
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.16, 0.38), timberTrim);
+        lintel.position.set(0, 2.12, 0);
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.1, 0.38), timberTrim);
+        sill.position.set(0, 0.05, 0);
+        const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, 0.14), lanternGlow);
+        sconce.position.set(0.95, 1.9, 0.22);
 
         const doorPivot = new THREE.Group();
         doorPivot.name = 'doorPivot';
         doorPivot.position.set(-0.63, 0, 0);
         const leaf = new THREE.Mesh(
-          new THREE.BoxGeometry(1.24, 2.08, 0.12),
+          new THREE.BoxGeometry(1.24, 2.04, 0.12),
           isPreview ? this.previewMat : new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
         );
         leaf.position.set(0.62, 1.04, 0);
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.12, 0.15), timberTrim);
+        brace.position.set(0.62, 1.4, 0);
         const handle = new THREE.Mesh(
           new THREE.SphereGeometry(0.06, 8, 6),
           isPreview ? this.previewMat : new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.7, roughness: 0.3 })
         );
-        handle.position.set(1.08, 1.0, 0.08);
-        doorPivot.add(leaf, handle);
+        handle.position.set(1.08, 1.0, 0.09);
+        doorPivot.add(leaf, brace, handle);
         doorPivot.rotation.y = doorOpen ? -Math.PI * 0.48 : 0;
 
-        g.add(left, right, top, doorPivot);
+        g.add(left, right, top, lintel, sill, sconce, doorPivot);
         break;
       }
       case 'window_wall': {
-        const bot = new THREE.Mesh(new THREE.BoxGeometry(3.22, 1.0, 0.32), matWood);
+        const timberTrim = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0x5c2d0c, roughness: 0.76 });
+        const glassMat = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({
+              color: 0xbae6fd,
+              transparent: true,
+              opacity: 0.36,
+              roughness: 0.08,
+              metalness: 0.18,
+              depthWrite: false,
+            });
+        const bot = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.0, 0.3), matWood);
         bot.position.y = 0.5;
-        const top = new THREE.Mesh(new THREE.BoxGeometry(3.22, 0.7, 0.32), matWood);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.7, 0.3), matWood);
         top.position.y = 2.45;
-        const l = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.1, 0.32), matWood);
+        const l = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.1, 0.3), matWood);
         l.position.set(-1.18, 1.55, 0);
-        const r = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.1, 0.32), matWood);
+        const r = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.1, 0.3), matWood);
         r.position.set(1.18, 1.55, 0);
-        g.add(bot, top, l, r);
+
+        [-1.52, 1.52].forEach((px) => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.8, 0.36), timberTrim);
+          post.position.set(px, 1.4, 0);
+          g.add(post);
+        });
+        const sillLedge = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.12, 0.42), timberTrim);
+        sillLedge.position.set(0, 1.02, 0);
+        const topHeader = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.12, 0.38), timberTrim);
+        topHeader.position.set(0, 2.12, 0);
+        const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.06, 0.16), timberTrim);
+        mullionV.position.set(0, 1.56, 0);
+        const mullionH = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.16), timberTrim);
+        mullionH.position.set(0, 1.56, 0);
+        const glassPane = new THREE.Mesh(new THREE.BoxGeometry(1.48, 1.04, 0.05), glassMat);
+        glassPane.position.set(0, 1.56, 0);
+
+        g.add(bot, top, l, r, sillLedge, topHeader, mullionV, mullionH, glassPane);
         break;
       }
       case 'roof': {
-        // Directional sloped wedge roof: tall ridge at local -Z (1.55m), low eave at local +Z (0.22m)
+        // Directional sloped wedge roof: tall ridge at local -Z (1.55m), low eave at local +Z (0.22m) + rafters & overhang trim
+        const timberTrim = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0x5c2d0c, roughness: 0.78 });
         const slopeShape = new THREE.Shape();
         slopeShape.moveTo(-1.56, 0);
         slopeShape.lineTo(1.56, 0);
@@ -552,10 +671,16 @@ export class BaseBuilder {
         const wedge = new THREE.Mesh(wedgeGeo, matRoof);
         const ceiling = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.1, 3.12), matWood);
         ceiling.position.y = 0.05;
-        const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.14, 0.16), matWood);
-        ridgeBeam.position.set(0, 1.52, -1.52);
-        const eaveTrim = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.12, 0.14), matWood);
-        eaveTrim.position.set(0, 0.14, 1.54);
+        const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 0.2), timberTrim);
+        ridgeBeam.position.set(0, 1.56, -1.52);
+        const eaveTrim = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 0.18), timberTrim);
+        eaveTrim.position.set(0, 0.16, 1.54);
+        [-1.48, 0, 1.48].forEach((rx) => {
+          const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 3.4), timberTrim);
+          rafter.position.set(rx, 0.88, 0);
+          rafter.rotation.x = 0.405;
+          g.add(rafter);
+        });
         g.add(ceiling, wedge, ridgeBeam, eaveTrim);
         break;
       }
@@ -1176,6 +1301,37 @@ export class BaseBuilder {
           c.receiveShadow = true;
         }
       });
+    } else {
+      // Holographic blueprint wireframe edge lines + ground snap indicator + facing arrow
+      const meshesToOutline: THREE.Mesh[] = [];
+      g.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          meshesToOutline.push(c as THREE.Mesh);
+        }
+      });
+      meshesToOutline.forEach((m) => {
+        const edges = new THREE.EdgesGeometry(m.geometry, 26);
+        const line = new THREE.LineSegments(edges, this.previewWireMat);
+        m.add(line);
+      });
+
+      const snapPad = new THREE.Mesh(
+        new THREE.RingGeometry(1.15, 1.32, 32),
+        this.previewMat
+      );
+      snapPad.rotation.x = -Math.PI / 2;
+      snapPad.position.y = 0.04;
+      this.previewSnapRing = snapPad;
+      g.add(snapPad);
+
+      const arrowGeo = new THREE.ConeGeometry(0.22, 0.48, 3);
+      arrowGeo.rotateX(Math.PI / 2);
+      const arrow = new THREE.Mesh(
+        arrowGeo,
+        new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.88 })
+      );
+      arrow.position.set(0, 0.12, 1.65);
+      g.add(arrow);
     }
 
     return g;
@@ -1566,16 +1722,22 @@ export class BaseBuilder {
         }
       }
       if (bossSafeOk) {
+        const zep = getCoreIslandCoords('zephyr_coast', -8600, -5200);
+        const sky = getCoreIslandCoords('sky_spires', -7200, -7600);
+        const ver = getCoreIslandCoords('verdant_brook', 980, 1280);
+        const cin = getCoreIslandCoords('cinderpeak', -8400, 7400);
+        const des = getCoreIslandCoords('sunspire_desert', 9200, -8600);
+        const fro = getCoreIslandCoords('frostcrown', 600, -10400);
         const bossCoords: [number, number][] = [
           [106, -68],
           [-134, -116],
-          [145, 195],
-          [-252, -348],
-          [-245, -155],
-          [206, 258],
-          [115, -655],
-          [-688, 372],
-          [602, -582],
+          [ver.x + 115, ver.z + 125],
+          [sky.x - 110, sky.z - 125],
+          [zep.x - 140, zep.z + 90],
+          [FROST_LAKE_X + 42, FROST_LAKE_Z],
+          [cin.x - 110, cin.z - 95],
+          [des.x - 120, des.z + 105],
+          [fro.x - 95, fro.z + 90],
         ];
         for (const [bx, bz] of bossCoords) {
           if (Math.hypot(snapX - bx, snapZ - bz) < 28) {
@@ -1617,7 +1779,8 @@ export class BaseBuilder {
       slopeOk &&
       clearanceOk &&
       bossSafeOk;
-    this.previewMat.color.setHex(this.previewValid ? 0x22c55e : 0xef4444);
+    this.previewMat.color.setHex(this.previewValid ? 0x22d3ee : 0xf43f5e);
+    this.previewWireMat.color.setHex(this.previewValid ? 0x67e8f9 : 0xfda4af);
   }
 
   public canAfford(cost: Partial<Inventory>, inv: Inventory): boolean {

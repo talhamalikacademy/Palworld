@@ -34,7 +34,7 @@ import {
 } from './services/SaveSystem';
 import { SettingsManager } from './services/SettingsManager';
 import { soundFX } from './audio/SoundFX';
-import { GameHudSnapshot, ISLANDS, PlayerAppearance, SHRINE_CONFIGS } from './types/aether';
+import { GameHudSnapshot, ISLANDS, PalSpeciesId, PlayerAppearance, SHRINE_CONFIGS } from './types/aether';
 
 type ActiveModal =
   | null
@@ -124,6 +124,7 @@ const INITIAL_HUD: GameHudSnapshot = {
     cookedFood: 1,
     leather: 0,
     wool: 0,
+    aquaticFluids: 0,
     fiber: 8,
     coal: 2,
     sulfur: 1,
@@ -182,6 +183,7 @@ export default function App() {
   const [hud, setHud] = useState<GameHudSnapshot>(INITIAL_HUD);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [mapCanFastTravel, setMapCanFastTravel] = useState(false);
+  const [mapInitialSpeciesId, setMapInitialSpeciesId] = useState<PalSpeciesId | null>(null);
   const [selectedIncubatorId, setSelectedIncubatorId] = useState<string | null>(null);
   const [showCharacterCreator, setShowCharacterCreator] = useState(false);
   const [commandWheelOpen, setCommandWheelOpen] = useState(false);
@@ -277,6 +279,7 @@ export default function App() {
           closeModal();
         } else {
           setMapCanFastTravel(false);
+          setMapInitialSpeciesId(null);
           openModal('map');
         }
       } else if (SettingsManager.isActionCode('openBag', e.code)) {
@@ -429,7 +432,10 @@ export default function App() {
             setCommandWheelOpen(false);
           }}
           onOpenModal={(m) => {
-            if (m === 'map') setMapCanFastTravel(false);
+            if (m === 'map') {
+              setMapCanFastTravel(false);
+              setMapInitialSpeciesId(null);
+            }
             openModal(m);
           }}
           onOpenVoice={() => openModal('voice')}
@@ -661,6 +667,7 @@ export default function App() {
         <WorldMapModal
           hud={hud}
           canFastTravel={mapCanFastTravel}
+          initialSpeciesId={mapInitialSpeciesId}
           onFastTravel={handleFastTravel}
           onClose={closeModal}
         />
@@ -707,9 +714,17 @@ export default function App() {
         />
       )}
 
-      {/* 109-Species Compendium [P] */}
+      {/* Compendium [P] */}
       {activeModal === 'compendium' && (
-        <CompendiumModal hud={hud} onClose={closeModal} />
+        <CompendiumModal
+          hud={hud}
+          onOpenWorldMap={(speciesId) => {
+            setMapCanFastTravel(false);
+            setMapInitialSpeciesId(speciesId);
+            openModal('map');
+          }}
+          onClose={closeModal}
+        />
       )}
 
       {/* Settings, Keybinds & Portal Bonus Drawer [ESC / O] */}

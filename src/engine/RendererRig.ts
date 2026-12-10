@@ -74,7 +74,7 @@ export class RendererRig {
 
     this.scene = new THREE.Scene();
     const horizonHex = 0xaad8f5;
-    this.fog = new THREE.FogExp2(horizonHex, 0.00082);
+    this.fog = new THREE.FogExp2(horizonHex, 0.00024);
     this.scene.fog = this.fog;
 
     // Mandatory studio environment map for crisp metallic/crystal reflections
@@ -87,7 +87,7 @@ export class RendererRig {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 3800);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 12000);
 
     // Warm/cool balanced real-world daylight with earthy ground bounce
     this.hemiLight = new THREE.HemisphereLight(0xdbf0ff, 0x344a2d, 0.96);
@@ -126,7 +126,7 @@ export class RendererRig {
       uCloudTint: { value: new THREE.Color(0xffffff) },
     };
 
-    const skyGeo = new THREE.SphereGeometry(2200, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(8500, 32, 20);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -302,32 +302,32 @@ export class RendererRig {
     // Biome Day Palette across 110 countries
     let dayZenith = 0x2b78cc;
     let dayHorizon = 0xb5dcf4;
-    let targetFogDensity = 0.0005;
+    let targetFogDensity = 0.0002;
 
     if (biomeOrId === 'cinder' || biomeOrId === 'cinderpeak') {
       dayZenith = 0x4b5563;
       dayHorizon = 0xf0a67c;
-      targetFogDensity = 0.00085;
+      targetFogDensity = 0.00032;
     } else if (biomeOrId === 'frost' || biomeOrId === 'frostcrown') {
       dayZenith = 0x4b83b8;
       dayHorizon = 0xdbeafe;
-      targetFogDensity = 0.00068;
+      targetFogDensity = 0.00026;
     } else if (biomeOrId === 'zephyr' || biomeOrId === 'zephyr_coast' || biomeOrId === 'sky_spires') {
       dayZenith = 0x1d68c2;
       dayHorizon = 0xc5e6fb;
-      targetFogDensity = 0.00052;
+      targetFogDensity = 0.00021;
     } else if (biomeOrId === 'desert' || biomeOrId === 'sunspire_desert') {
       dayZenith = 0x1e88e5;
       dayHorizon = 0xfde68a;
-      targetFogDensity = 0.00062;
+      targetFogDensity = 0.00024;
     } else if (biomeOrId === 'jade' || biomeOrId === 'jade_bamboo') {
       dayZenith = 0x0f766e;
       dayHorizon = 0xa7f3d0;
-      targetFogDensity = 0.00065;
+      targetFogDensity = 0.00025;
     } else if (biomeOrId === 'twilight' || biomeOrId === 'twilight_marsh') {
       dayZenith = 0x4c1d95;
       dayHorizon = 0xd8b4fe;
-      targetFogDensity = 0.00072;
+      targetFogDensity = 0.00028;
     }
 
     this._dayZenithCol.setHex(dayZenith);

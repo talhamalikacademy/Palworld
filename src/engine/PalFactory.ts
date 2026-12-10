@@ -18,6 +18,12 @@ export interface PalVisualRig {
   leftWing?: THREE.Object3D;
   rightWing?: THREE.Object3D;
   tailPivot?: THREE.Object3D;
+  billLowerPivot?: THREE.Object3D;
+  cryTears?: THREE.Object3D[];
+  blushCheeks?: THREE.Object3D[];
+  skillFormGroup?: THREE.Group;
+  skillTierBadges?: { tier: number; group: THREE.Group }[];
+  skillFormAura?: THREE.Mesh;
   legs: THREE.Object3D[];
   serpentSegments?: THREE.Object3D[];
   auraRing?: THREE.Mesh;
@@ -30,8 +36,9 @@ export interface PalVisualRig {
   };
   currentExpr?: PalExpression;
   speciesId: PalSpeciesId;
-  rigKind?: 'slime' | 'eye' | 'sword' | 'fox' | 'monkey_rifle' | 'lamball' | 'fenglope' | 'penguin' | 'hedgehog' | 'sibelyx';
+  rigKind?: 'slime' | 'eye' | 'sword' | 'fox' | 'monkey_rifle' | 'lamball' | 'fenglope' | 'penguin' | 'hedgehog' | 'sibelyx' | 'fuack';
   baseScale: number;
+  level?: number;
   isAlpha: boolean;
 }
 
@@ -97,9 +104,30 @@ export function setPalRigExpression(rig: PalVisualRig, expr: PalExpression) {
     rig.eyeMat.needsUpdate = true;
   }
   if (rig.mouthStates) {
-    rig.mouthStates.idle.visible = expr === 'idle' || expr === 'angry';
-    rig.mouthStates.happy.visible = expr === 'happy';
-    rig.mouthStates.dizzy.visible = expr === 'dizzy' || expr === 'ko';
+    rig.mouthStates.idle.visible =
+      expr === 'idle' || expr === 'angry' || expr === 'tired' || expr === 'sad' || expr === 'hungry' || expr === 'sleeping';
+    rig.mouthStates.happy.visible = expr === 'happy' || expr === 'eating' || expr === 'proud' || expr === 'charging';
+    rig.mouthStates.dizzy.visible = expr === 'dizzy' || expr === 'ko' || expr === 'hurt';
+  }
+  if (rig.cryTears) {
+    const showTears = expr === 'sad' || expr === 'hungry' || expr === 'hurt';
+    rig.cryTears.forEach((t) => {
+      t.visible = showTears;
+    });
+  }
+  if (rig.blushCheeks) {
+    const showBlush = expr === 'happy' || expr === 'eating' || expr === 'proud';
+    rig.blushCheeks.forEach((b) => {
+      b.visible = showBlush;
+    });
+  }
+  if (rig.billLowerPivot) {
+    rig.billLowerPivot.rotation.x =
+      expr === 'happy' || expr === 'eating' || expr === 'charging'
+        ? 0.38
+        : expr === 'angry' || expr === 'hurt'
+        ? 0.22
+        : 0.04;
   }
 }
 
@@ -1936,10 +1964,313 @@ function buildLapure(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: bo
   return { leftArm, rightArm, legs: [], eyeMat, rigKind: 'sibelyx', currentExpr: 'idle' };
 }
 
+function buildFuackFamily(
+  bodyPivot: THREE.Group,
+  headPivot: THREE.Group,
+  speciesId: PalSpeciesId,
+  isAlpha: boolean
+): Partial<PalVisualRig> {
+  const isIgnis = speciesId === 'fuack_ignis';
+  const matCyan = makeToon(isIgnis ? '#ec4899' : '#2ea8e6', isIgnis ? '#f43f5e' : '#0ea5e9', 0.06);
+  const matLightBlue = makeToon(isIgnis ? '#f472b6' : '#52bdf2');
+  const matWhite = makeToon('#f8fafc');
+  const matBill = makeToon('#f5b82e', '#fbbf24', 0.08);
+  const matBillInner = makeToon('#d97706');
+  const matTail = makeToon(isIgnis ? '#4c1d2e' : '#1b3540');
+
+  // Chubby pear-shaped torso
+  const body = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.32, 18, 16), matCyan);
+  body.position.set(0, 0.44, 0);
+  body.scale.set(0.92, 1.08, 0.88);
+
+  // Large clean oval white belly
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.24, 16, 14), matWhite);
+  belly.position.set(0, 0.41, 0.14);
+  belly.scale.set(0.86, 1.02, 0.68);
+
+  // 6-puff snowy white cloud neck collar
+  const collarCount = 6;
+  for (let i = 0; i < collarCount; i++) {
+    const ang = (i / collarCount) * Math.PI * 2 + Math.PI / 6;
+    const puff = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.115, 12, 10), matWhite);
+    puff.position.set(Math.sin(ang) * 0.23, 0.72, Math.cos(ang) * 0.21);
+    puff.scale.set(1.05, 0.92, 0.95);
+  }
+
+  // Flipper arms (angled slightly outward, can tuck onto chest when crying/sad)
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.27, 0.62, 0.04);
+  const leftFlipper = addWithOutline(leftArmPivot, new THREE.CapsuleGeometry(0.068, 0.24, 6, 10), matCyan);
+  leftFlipper.position.set(-0.08, -0.14, 0.02);
+  leftFlipper.rotation.z = -0.42;
+  bodyPivot.add(leftArmPivot);
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.27, 0.62, 0.04);
+  const rightFlipper = addWithOutline(rightArmPivot, new THREE.CapsuleGeometry(0.068, 0.24, 6, 10), matCyan);
+  rightFlipper.position.set(0.08, -0.14, 0.02);
+  rightFlipper.rotation.z = 0.42;
+  bodyPivot.add(rightArmPivot);
+
+  // Orange webbed 3-toe duck feet
+  const legs = [-0.14, 0.14].map((lx) => {
+    const leg = new THREE.Group();
+    leg.position.set(lx, 0.13, 0.04);
+    const pad = addWithOutline(leg, new THREE.SphereGeometry(0.095, 10, 8), matBill);
+    pad.position.set(0, -0.07, 0.07);
+    pad.scale.set(1.12, 0.34, 1.45);
+    [-0.06, 0, 0.06].forEach((tx, tIdx) => {
+      const toe = addWithOutline(leg, new THREE.ConeGeometry(0.032, 0.09, 6), matBill);
+      toe.position.set(tx, -0.08, 0.19 - Math.abs(tIdx - 1) * 0.015);
+      toe.rotation.x = Math.PI * 0.5;
+    });
+    bodyPivot.add(leg);
+    return leg;
+  });
+
+  // Flat dark slate-teal platypus paddle tail extending backward
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.24, -0.22);
+  const tailPaddle = addWithOutline(tailPivot, new THREE.SphereGeometry(0.24, 16, 12), matTail);
+  tailPaddle.position.set(0, -0.02, -0.34);
+  tailPaddle.scale.set(0.95, 0.24, 1.75);
+  tailPivot.rotation.x = -0.14;
+  bodyPivot.add(tailPivot);
+
+  // Oversized round chibi head
+  headPivot.position.set(0, 1.03, 0.03);
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.34, 20, 18), matCyan);
+  head.scale.set(1.04, 0.98, 1.0);
+
+  // 3-spike top head crest (center tall spike + 2 angled side spikes)
+  const centerCrest = addWithOutline(headPivot, new THREE.ConeGeometry(0.078, 0.24, 8), matLightBlue);
+  centerCrest.position.set(0, 0.41, -0.01);
+  centerCrest.rotation.x = -0.14;
+  [-1, 1].forEach((side) => {
+    const sideCrest = addWithOutline(headPivot, new THREE.ConeGeometry(0.056, 0.17, 7), matLightBlue);
+    sideCrest.position.set(side * 0.08, 0.36, -0.04);
+    sideCrest.rotation.z = side * -0.42;
+    sideCrest.rotation.x = -0.18;
+  });
+
+  // Lateral cheek spikes
+  [-1, 1].forEach((side) => {
+    const cheekSpike = addWithOutline(headPivot, new THREE.ConeGeometry(0.046, 0.18, 7), matLightBlue);
+    cheekSpike.position.set(side * 0.38, -0.07, 0.0);
+    cheekSpike.rotation.z = side * -1.42;
+  });
+
+  // White-tipped feathered wing-ears
+  [-1, 1].forEach((side) => {
+    const earGroup = new THREE.Group();
+    earGroup.position.set(side * 0.27, 0.23, -0.02);
+    earGroup.rotation.z = side * -0.62;
+    earGroup.rotation.y = side * -0.18;
+
+    const earBase = addWithOutline(earGroup, new THREE.SphereGeometry(0.11, 12, 10), matCyan);
+    earBase.position.set(0, 0.12, 0);
+    earBase.scale.set(0.88, 1.45, 0.48);
+
+    const earNotch = addWithOutline(earGroup, new THREE.ConeGeometry(0.068, 0.16, 7), matCyan);
+    earNotch.position.set(side * 0.075, 0.06, 0);
+    earNotch.rotation.z = side * -0.85;
+
+    const earTip = addWithOutline(earGroup, new THREE.ConeGeometry(0.095, 0.16, 10), matWhite);
+    earTip.position.set(0, 0.25, 0);
+    earTip.scale.set(0.95, 1.0, 0.54);
+
+    headPivot.add(earGroup);
+  });
+
+  // Articulated broad golden duck bill (Upper bill + hinged Lower jaw)
+  const upperBill = addWithOutline(headPivot, new THREE.SphereGeometry(0.19, 16, 12), matBill);
+  upperBill.position.set(0, -0.06, 0.34);
+  upperBill.scale.set(1.06, 0.4, 1.28);
+
+  const billLowerPivot = new THREE.Group();
+  billLowerPivot.position.set(0, -0.1, 0.24);
+  const lowerBill = addWithOutline(billLowerPivot, new THREE.SphereGeometry(0.155, 14, 10), matBillInner);
+  lowerBill.position.set(0, -0.02, 0.1);
+  lowerBill.scale.set(0.94, 0.34, 1.08);
+  headPivot.add(billLowerPivot);
+
+  // Expressive anime eyes positioned above upper bill
+  const eyeMat = attachAnimeEyes(headPivot, speciesId, isAlpha, 0.32, 0.145, 0.08, 0.295, 0.128);
+
+  // 3D Crystalline teardrops (shown on sad / hungry / hurt)
+  const tearMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff', transparent: true, opacity: 0.94 });
+  const cryTears = [-1, 1].map((side) => {
+    const tear = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 8), tearMat);
+    tear.position.set(side * 0.19, -0.01, 0.31);
+    tear.scale.set(0.85, 1.28, 0.55);
+    tear.visible = false;
+    headPivot.add(tear);
+    return tear;
+  });
+
+  // 3D Rosy cheek blush ovals (shown on happy / eating / proud)
+  const blushMat = new THREE.MeshBasicMaterial({ color: '#fb7185', transparent: true, opacity: 0.65 });
+  const blushCheeks = [-1, 1].map((side) => {
+    const blush = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 6), blushMat);
+    blush.position.set(side * 0.23, -0.04, 0.27);
+    blush.scale.set(1.25, 0.65, 0.45);
+    blush.visible = false;
+    headPivot.add(blush);
+    return blush;
+  });
+
+  return {
+    leftArm: leftArmPivot,
+    rightArm: rightArmPivot,
+    tailPivot,
+    billLowerPivot,
+    cryTears,
+    blushCheeks,
+    legs,
+    eyeMat,
+    rigKind: 'fuack',
+    currentExpr: 'idle',
+  };
+}
+
+function attachSkillEvolutionForm(
+  bodyPivot: THREE.Group,
+  headPivot: THREE.Group,
+  root: THREE.Group,
+  speciesId: PalSpeciesId
+): {
+  skillFormGroup: THREE.Group;
+  skillTierBadges: { tier: number; group: THREE.Group }[];
+  skillFormAura: THREE.Mesh;
+} {
+  const spec = PAL_SPECIES[speciesId];
+  const elCol =
+    spec.element === 'Water'
+      ? '#38bdf8'
+      : spec.element === 'Fire'
+      ? '#f97316'
+      : spec.element === 'Ice'
+      ? '#67e8f9'
+      : spec.element === 'Electric'
+      ? '#facc15'
+      : spec.element === 'Grass'
+      ? '#4ade80'
+      : '#c084fc';
+
+  const skillFormGroup = new THREE.Group();
+  bodyPivot.add(skillFormGroup);
+
+  const skillTierBadges: { tier: number; group: THREE.Group }[] = [];
+
+  // Tier 1 (Lv.7+ Power Shot unlocked): Floating focused Star-Crest Halo behind head
+  const t1 = new THREE.Group();
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: '#fef08a',
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+  });
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.025, 8, 24), haloMat);
+  halo.position.set(0, 0.14, -0.22);
+  t1.add(halo);
+  headPivot.add(t1);
+  t1.visible = false;
+  skillTierBadges.push({ tier: 1, group: t1 });
+
+  // Tier 2 (Lv.15+ Hydro Jet unlocked): Twin Hydro Stream Wing-Fins on flanks
+  const t2 = new THREE.Group();
+  const finMat = new THREE.MeshBasicMaterial({
+    color: elCol,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+  });
+  [-1, 1].forEach((side) => {
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.56, 6), finMat);
+    fin.position.set(side * 0.44, 0.62, -0.18);
+    fin.rotation.x = -Math.PI * 0.35;
+    fin.rotation.z = side * -0.52;
+    t2.add(fin);
+  });
+  skillFormGroup.add(t2);
+  t2.visible = false;
+  skillTierBadges.push({ tier: 2, group: t2 });
+
+  // Tier 3 (Lv.22+ Ice Missile unlocked): 3 Orbiting Ice Lances above shoulders
+  const t3 = new THREE.Group();
+  const lanceMat = new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.9 });
+  [-1, 0, 1].forEach((slot) => {
+    const lance = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), lanceMat);
+    lance.scale.set(0.65, 2.2, 0.65);
+    lance.position.set(slot * 0.36, 1.38 + (slot === 0 ? 0.16 : 0), -0.24);
+    lance.rotation.x = 0.48;
+    t3.add(lance);
+  });
+  skillFormGroup.add(t3);
+  t3.visible = false;
+  skillTierBadges.push({ tier: 3, group: t3 });
+
+  // Tier 4 (Lv.30+ Bubble Blast unlocked): 4 Floating Prism Aqua Orbs around waist
+  const t4 = new THREE.Group();
+  const orbMat = new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.78 });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), orbMat);
+    orb.position.set(Math.cos(a) * 0.62, 0.65, Math.sin(a) * 0.62);
+    t4.add(orb);
+  }
+  skillFormGroup.add(t4);
+  t4.visible = false;
+  skillTierBadges.push({ tier: 4, group: t4 });
+
+  // Tier 5 (Lv.40+ Aqua Burst unlocked): Tidal Surging Crown Ring
+  const t5 = new THREE.Group();
+  const tidalRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.72, 0.036, 8, 28),
+    new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.75 })
+  );
+  tidalRing.rotation.x = Math.PI / 2;
+  tidalRing.position.set(0, 0.25, 0);
+  t5.add(tidalRing);
+  skillFormGroup.add(t5);
+  t5.visible = false;
+  skillTierBadges.push({ tier: 5, group: t5 });
+
+  // Tier 6 (Lv.50+/70+ Hydro Laser / Geyser Gush unlocked): Ascended Radiance Crown & Twin Back Ribbons
+  const t6 = new THREE.Group();
+  const crownGem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.11, 0),
+    new THREE.MeshBasicMaterial({ color: '#fde047' })
+  );
+  crownGem.position.set(0, 0.55, 0.02);
+  t6.add(crownGem);
+  headPivot.add(t6);
+  t6.visible = false;
+  skillTierBadges.push({ tier: 6, group: t6 });
+
+  const skillFormAura = new THREE.Mesh(
+    new THREE.RingGeometry(0.58, 0.96, 28),
+    new THREE.MeshBasicMaterial({
+      color: elCol,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  skillFormAura.rotation.x = -Math.PI / 2;
+  skillFormAura.position.y = 0.08;
+  root.add(skillFormAura);
+
+  return { skillFormGroup, skillTierBadges, skillFormAura };
+}
+
 export function createPalVisualRig(
   speciesId: PalSpeciesId,
   isAlpha = false,
-  stars = 1
+  stars = 1,
+  level = 1
 ): PalVisualRig {
   const spec = PAL_SPECIES[speciesId];
   const root = new THREE.Group();
@@ -1979,6 +2310,10 @@ export function createPalVisualRig(
       break;
     case 'lamball':
       built = buildLamball(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'fuack':
+    case 'fuack_ignis':
+      built = buildFuackFamily(bodyPivot, headPivot, speciesId, isAlpha);
       break;
     case 'foxparks':
     case 'rooby':
@@ -2079,6 +2414,7 @@ export function createPalVisualRig(
     headPivot.add(crown);
   }
 
+  const evo = attachSkillEvolutionForm(bodyPivot, headPivot, root, speciesId);
   const starBoost = 1 + (stars - 1) * 0.09;
   const baseScale = spec.scale * (isAlpha ? 1.65 : 1.0) * starBoost;
   root.scale.setScalar(baseScale);
@@ -2092,6 +2428,12 @@ export function createPalVisualRig(
     leftWing: built.leftWing,
     rightWing: built.rightWing,
     tailPivot: built.tailPivot,
+    billLowerPivot: built.billLowerPivot,
+    cryTears: built.cryTears,
+    blushCheeks: built.blushCheeks,
+    skillFormGroup: evo.skillFormGroup,
+    skillTierBadges: evo.skillTierBadges,
+    skillFormAura: evo.skillFormAura,
     legs: built.legs || [],
     serpentSegments: built.serpentSegments,
     auraRing,
@@ -2102,6 +2444,7 @@ export function createPalVisualRig(
     speciesId,
     rigKind: built.rigKind,
     baseScale,
+    level,
     isAlpha,
   };
 }
@@ -2123,10 +2466,62 @@ export function animatePalRig(
     isCritical?: boolean;
     isSleeping?: boolean;
     isEating?: boolean;
+    isChargingSkill?: boolean;
+    activeSkillName?: string;
+    level?: number;
     mood?: 'calm' | 'fierce' | 'playful' | 'proud' | 'sleepy';
     expression?: PalExpression;
   }
 ) {
+  // Update level-gated skill tier visual form + active skill power flare
+  const effectiveLv = options?.level ?? rig.level ?? 1;
+  const unlockedTier =
+    effectiveLv >= 50 ? 6 : effectiveLv >= 40 ? 5 : effectiveLv >= 30 ? 4 : effectiveLv >= 22 ? 3 : effectiveLv >= 15 ? 2 : effectiveLv >= 7 ? 1 : 0;
+  const lowerActiveSk = (options?.activeSkillName ?? '').toLowerCase();
+  const activeCastTier =
+    lowerActiveSk.includes('geyser') || lowerActiveSk.includes('laser')
+      ? 6
+      : lowerActiveSk.includes('aqua burst')
+      ? 5
+      : lowerActiveSk.includes('bubble')
+      ? 4
+      : lowerActiveSk.includes('ice missile')
+      ? 3
+      : lowerActiveSk.includes('hydro jet')
+      ? 2
+      : lowerActiveSk.includes('power shot')
+      ? 1
+      : 0;
+  const visibleTier = Math.max(unlockedTier, activeCastTier);
+  const isPowerFormActive = Boolean(options?.isChargingSkill || activeCastTier > 0);
+
+  if (rig.skillTierBadges) {
+    rig.skillTierBadges.forEach(({ tier, group }) => {
+      group.visible = tier <= visibleTier;
+      if (group.visible) {
+        if (tier === 4 || tier === 5) {
+          group.rotation.y = time * (isPowerFormActive ? 4.8 : 1.6);
+        } else if (tier === 1 || tier === 6) {
+          group.rotation.z = Math.sin(time * 2.5) * 0.25;
+        }
+      }
+    });
+  }
+  if (rig.skillFormAura) {
+    const auraMat = rig.skillFormAura.material as THREE.MeshBasicMaterial;
+    if (isPowerFormActive || visibleTier >= 1) {
+      rig.skillFormAura.visible = true;
+      rig.skillFormAura.rotation.z = -time * (isPowerFormActive ? 4.4 : 1.4);
+      auraMat.opacity = isPowerFormActive ? 0.72 + Math.sin(time * 12) * 0.16 : 0.18 + visibleTier * 0.04;
+      const pulse = isPowerFormActive ? 1.18 + Math.sin(time * 10) * 0.08 : 1 + visibleTier * 0.03;
+      rig.skillFormAura.scale.setScalar(pulse);
+    } else {
+      rig.skillFormAura.visible = false;
+    }
+  }
+  const targetScale = rig.baseScale * (isPowerFormActive ? 1.12 : 1 + visibleTier * 0.02);
+  rig.root.scale.setScalar(THREE.MathUtils.lerp(rig.root.scale.x, targetScale, 0.18));
+
   if (options?.isDead) {
     setPalRigExpression(rig, 'ko');
     rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0, 0.25);
@@ -2155,7 +2550,7 @@ export function animatePalRig(
   }
 
   if (options?.isFleeing) {
-    setPalRigExpression(rig, 'dizzy');
+    setPalRigExpression(rig, options.expression ?? 'sad');
     rig.bodyPivot.rotation.x = 0.18;
     rig.bodyPivot.rotation.z = Math.sin(time * 18) * 0.12;
     rig.bodyPivot.position.y = Math.abs(Math.sin(time * 16)) * 0.14;
@@ -2189,17 +2584,15 @@ export function animatePalRig(
   }
 
   if (options?.isSleeping) {
-    setPalRigExpression(rig, 'happy');
+    setPalRigExpression(rig, options.expression ?? 'sleeping');
     const sleepStyle = options.mood ?? 'sleepy';
     if (sleepStyle === 'playful') {
-      // Dreaming twitch sleep
       rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0, 0.2);
       rig.bodyPivot.rotation.z = Math.sin(time * 2.2) * 0.08 + 0.15;
       rig.bodyPivot.position.y = -0.15 + Math.sin(time * 2.0) * 0.03;
       rig.headPivot.rotation.x = 0.28 + Math.sin(time * 4.5) * 0.06;
       rig.headPivot.rotation.y = Math.sin(time * 3.1) * 0.14;
     } else if (sleepStyle === 'proud' && (rig.rigKind === 'sibelyx' || rig.rigKind === 'eye' || rig.rigKind === 'sword')) {
-      // Levitating calm meditation nap
       rig.bodyPivot.rotation.x = 0;
       rig.bodyPivot.rotation.z = 0;
       rig.bodyPivot.position.y = 0.16 + Math.sin(time * 1.1) * 0.05;
@@ -2221,7 +2614,7 @@ export function animatePalRig(
   }
 
   if (options?.isEating) {
-    setPalRigExpression(rig, 'happy');
+    setPalRigExpression(rig, 'eating');
     const eatMood = options.mood ?? 'calm';
     const eatRate = eatMood === 'playful' ? 11 : eatMood === 'fierce' ? 14 : 6.5;
     rig.bodyPivot.rotation.x = 0.18 + Math.sin(time * eatRate) * 0.08;
@@ -2255,7 +2648,15 @@ export function animatePalRig(
 
   const targetExpr: PalExpression =
     options?.expression ??
-    (isAttacking ? 'angry' : isWorking ? 'happy' : 'idle');
+    (options?.isChargingSkill
+      ? 'charging'
+      : isAttacking
+      ? 'angry'
+      : isWorking
+      ? 'happy'
+      : options?.mood === 'proud'
+      ? 'proud'
+      : 'idle');
   setPalRigExpression(rig, targetExpr);
 
   const isMoving = movingSpeed > 0.35;
@@ -2310,9 +2711,10 @@ export function animatePalRig(
 
   const mood = options?.mood ?? 'calm';
   const moodHop = mood === 'playful' && !isMoving ? Math.abs(Math.sin(time * 4.5)) * 0.08 : 0;
+  const hoverBoost = isPowerFormActive ? 0.16 + Math.sin(time * 7) * 0.05 : 0;
   const bob = isMoving
-    ? Math.abs(Math.sin(time * pace)) * 0.1
-    : Math.sin(time * pace) * (options?.isCritical ? 0.065 : 0.035) + moodHop;
+    ? Math.abs(Math.sin(time * pace)) * 0.1 + hoverBoost
+    : Math.sin(time * pace) * (options?.isCritical ? 0.065 : 0.035) + moodHop + hoverBoost;
   rig.bodyPivot.position.y = bob;
 
   rig.headPivot.rotation.y =
@@ -2321,18 +2723,26 @@ export function animatePalRig(
       : mood === 'proud'
       ? Math.sin(time * 0.9) * 0.06
       : Math.sin(time * 1.4) * 0.09;
-  rig.headPivot.rotation.z = mood === 'playful' ? Math.sin(time * 2.1) * 0.12 : 0;
-  rig.headPivot.rotation.x = isAttacking
-    ? rig.speciesId === 'eikthyrdeer' || rig.speciesId === 'fenglope'
-      ? 0.52
-      : mood === 'fierce'
-      ? -0.35
-      : -0.22
-    : options?.isCritical
-    ? 0.14
-    : mood === 'proud'
-    ? -0.08
-    : Math.sin(time * 2.5) * 0.04;
+  rig.headPivot.rotation.z =
+    targetExpr === 'sad' || targetExpr === 'hungry'
+      ? 0.09
+      : mood === 'playful'
+      ? Math.sin(time * 2.1) * 0.12
+      : 0;
+  rig.headPivot.rotation.x =
+    targetExpr === 'sad' || targetExpr === 'hungry'
+      ? -0.16
+      : isAttacking || options?.isChargingSkill
+      ? rig.speciesId === 'eikthyrdeer' || rig.speciesId === 'fenglope'
+        ? 0.52
+        : mood === 'fierce'
+        ? -0.35
+        : -0.22
+      : options?.isCritical
+      ? 0.14
+      : mood === 'proud'
+      ? -0.08
+      : Math.sin(time * 2.5) * 0.04;
 
   if (rig.leftWing && rig.rightWing) {
     const flap = Math.sin(time * (isMoving ? 14 : 6)) * 0.55;
@@ -2348,9 +2758,21 @@ export function animatePalRig(
   }
 
   if (rig.leftArm && rig.rightArm) {
-    if (isWorking) {
+    if (rig.rigKind === 'fuack' && (targetExpr === 'sad' || targetExpr === 'hungry' || targetExpr === 'hurt')) {
+      // Crying belly-tuck flippers matching Screenshot 2
+      rig.leftArm.rotation.x = -0.82;
+      rig.rightArm.rotation.x = -0.82;
+      rig.leftArm.rotation.y = 0.62;
+      rig.rightArm.rotation.y = -0.62;
+    } else if (rig.rigKind === 'fuack' && (targetExpr === 'happy' || targetExpr === 'eating' || isPowerFormActive)) {
+      // Cheerful or Power Form spread flippers
+      const bounce = Math.sin(time * 9) * 0.18;
+      rig.leftArm.rotation.x = -1.15 + bounce;
+      rig.rightArm.rotation.x = -1.15 - bounce;
+      rig.leftArm.rotation.y = -0.25;
+      rig.rightArm.rotation.y = 0.25;
+    } else if (isWorking) {
       if (rig.speciesId === 'gorirat') {
-        // Double overhead hammer / fist smash rhythm when working or breaking rocks/trees
         const smash = -1.1 + Math.sin(time * 12) * 0.72;
         rig.leftArm.rotation.x = smash;
         rig.rightArm.rotation.x = -1.1 - Math.sin(time * 12) * 0.72;
@@ -2360,12 +2782,10 @@ export function animatePalRig(
       }
     } else if (isAttacking) {
       if (rig.speciesId === 'gorirat') {
-        // Alternating chest-beat & ground-pound double slam
         const slam = -1.35 + Math.abs(Math.sin(time * 14)) * 1.15;
         rig.leftArm.rotation.x = slam;
         rig.rightArm.rotation.x = slam;
       } else if (rig.rigKind === 'monkey_rifle') {
-        // Aim AK-47 forward with rapid recoil kick
         const recoil = Math.sin(time * 28) * 0.14;
         rig.leftArm.rotation.x = -0.95 + recoil;
         rig.rightArm.rotation.x = -1.05 + recoil;
@@ -2374,6 +2794,8 @@ export function animatePalRig(
         rig.rightArm.rotation.x = -0.8;
       }
     } else {
+      rig.leftArm.rotation.y = 0;
+      rig.rightArm.rotation.y = 0;
       rig.leftArm.rotation.x = Math.sin(time * pace) * (isMoving ? 0.35 : 0.06);
       rig.rightArm.rotation.x = -Math.sin(time * pace) * (isMoving ? 0.35 : 0.06);
     }

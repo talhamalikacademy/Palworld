@@ -62,7 +62,7 @@ interface GameHudProps {
 }
 
 const MINI_DIAMETER = 140;
-const MINI_ZOOM = 1.85;
+const MINI_ZOOM = 4.2;
 const SPHERE_CYCLE: SphereTier[] = ['standard', 'mega', 'giga', 'ultra'];
 
 const CARDINAL_POINTS: { deg: number; label: string; major: boolean }[] = [
@@ -812,7 +812,7 @@ export function GameHud({
                   ? 'Hot Climate'
                   : 'Mild Climate'
               }
-              className="w-6 h-10 rounded-full bg-slate-950/65 border border-white/25 flex flex-col items-center justify-center gap-0.5 shadow-lg"
+              className="px-2 h-10 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/25 flex flex-col items-center justify-center gap-0.5 shadow-lg"
             >
               <Thermometer
                 className={`w-3.5 h-3.5 ${
@@ -820,18 +820,20 @@ export function GameHud({
                     ? 'text-cyan-300'
                     : hud.playerTemp > 0
                     ? 'text-orange-400'
-                    : 'text-white'
+                    : 'text-emerald-300'
                 }`}
               />
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
+                className={`text-[8px] font-mono-num font-bold leading-none ${
                   hud.playerTemp < 0
-                    ? 'bg-cyan-400'
+                    ? 'text-cyan-300'
                     : hud.playerTemp > 0
-                    ? 'bg-orange-400'
-                    : 'bg-emerald-400'
+                    ? 'text-orange-300'
+                    : 'text-emerald-300'
                 }`}
-              />
+              >
+                {hud.playerTemp < 0 ? 'COLD' : hud.playerTemp > 0 ? 'HOT' : 'MILD'}
+              </span>
             </div>
 
             <div
@@ -1387,10 +1389,10 @@ export function GameHud({
           </div>
         )}
 
-      {/* Bottom-Center Build Dock (Shown ONLY in Active Build Mode [B]) */}
+      {/* Bottom-Center Blueprint Build Dock (Shown ONLY in Active Build Mode [B]) */}
       {hud.buildMode && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-auto max-w-[min(780px,calc(100vw-430px))] min-w-[320px] bg-slate-950/95 border border-emerald-400/40 rounded-xl p-2.5 shadow-2xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2 text-xs">
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-auto max-w-[min(820px,calc(100vw-410px))] min-w-[340px] bg-slate-950/92 backdrop-blur-md border border-cyan-400/40 rounded-xl p-3 shadow-2xl space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/10 text-xs">
             <div className="flex items-center gap-1.5 flex-wrap">
               {(
                 [
@@ -1405,9 +1407,9 @@ export function GameHud({
                   key={tab.id}
                   type="button"
                   onClick={() => setBuildCat(tab.id)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     buildCat === tab.id
-                      ? 'bg-emerald-500 text-slate-950'
+                      ? 'bg-cyan-400 text-slate-950'
                       : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
@@ -1415,21 +1417,23 @@ export function GameHud({
                 </button>
               ))}
               <span
-                className={`text-[11px] font-semibold ml-1 whitespace-nowrap ${
-                  hud.buildValid ? 'text-emerald-300' : 'text-rose-300'
+                className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                  hud.buildValid
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
                 }`}
               >
-                · {hud.buildValid ? 'Place (LMB)' : hud.buildInvalidReason || 'Blocked / Need Items'}
+                {hud.buildValid ? 'Ready to Place [LMB]' : hud.buildInvalidReason || 'Blocked / Need Items'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-white/10 font-mono-num text-[10px] text-cyan-200">
+              <span className="px-2 py-1 rounded-md bg-slate-900 border border-cyan-400/25 font-mono-num text-[11px] font-bold text-cyan-200 whitespace-nowrap shrink-0">
                 {hud.buildRotDeg ?? 0}°
               </span>
               <button
                 type="button"
                 onClick={onRotateBuild}
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 whitespace-nowrap cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <RotateCw className="w-3 h-3" /> Turn [{kLabel('rotateOrDemolish')}]
               </button>
@@ -1437,20 +1441,20 @@ export function GameHud({
                 type="button"
                 onClick={onFlipBuild}
                 title="Flip 180° [G]"
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-200 whitespace-nowrap cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
-                ⇄ Flip [G]
+                Flip [G]
               </button>
               <button
                 type="button"
                 onClick={onToggleBuildMode}
-                className="px-2.5 py-1 rounded bg-rose-500/80 hover:bg-rose-500 text-white whitespace-nowrap cursor-pointer"
+                className="px-2.5 py-1 rounded-md bg-rose-500/85 hover:bg-rose-500 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 Close [{kLabel('toggleBuild')}]
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {BUILD_PIECES.filter((bp) => {
               if (buildCat === 'all') return true;
               if (buildCat === 'Station') return bp.category === 'Station' || bp.category === 'Core' || bp.category === 'Defense';
@@ -1463,16 +1467,16 @@ export function GameHud({
                   type="button"
                   onClick={() => onSelectBuildPiece(bp.id)}
                   title={bp.description}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left shrink-0 cursor-pointer ${
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left shrink-0 cursor-pointer transition-colors ${
                     selected
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-300 font-semibold'
-                      : 'bg-slate-900 text-slate-200 border-white/10 hover:border-white/30'
+                      ? 'bg-cyan-400 text-slate-950 border-cyan-200 font-semibold shadow-md'
+                      : 'bg-slate-900/90 text-slate-200 border-white/10 hover:border-cyan-400/40 hover:bg-slate-800'
                   }`}
                 >
                   <ItemIcon kind={`build:${bp.id}`} size={24} className="shrink-0" />
                   <div>
-                    <div className="text-xs whitespace-nowrap">{bp.name}</div>
-                    <div className={`text-[10px] font-mono-num ${selected ? 'text-slate-900' : 'text-slate-400'}`}>
+                    <div className="text-xs whitespace-nowrap leading-tight">{bp.name}</div>
+                    <div className={`text-[10px] font-mono-num ${selected ? 'text-slate-900 font-semibold' : 'text-slate-400'}`}>
                       {Object.entries(bp.cost)
                         .map(([k, v]) => `${v} ${k === 'aetherShard' ? 'Shd' : k.slice(0, 3)}`)
                         .join(' · ')}

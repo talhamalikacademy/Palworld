@@ -1,9 +1,11 @@
 import { BodyArchetype, ELEMENT_COLORS, PAL_SPECIES, PalSpeciesId } from '../types/aether';
+import type { PalExpression } from '../engine/Textures';
 
 interface PortraitProps {
   speciesId: PalSpeciesId;
   size?: number;
   className?: string;
+  expression?: PalExpression;
 }
 
 const BESPOKE_SPECIES = new Set<string>([
@@ -14,6 +16,8 @@ const BESPOKE_SPECIES = new Set<string>([
   'gorirat',
   'lamball',
   'foxparks',
+  'fuack',
+  'fuack_ignis',
   'tanzee',
   'tanzee_ignis',
   'demon_eye',
@@ -186,10 +190,102 @@ function GenericCreatureArtwork({ speciesId }: { speciesId: PalSpeciesId }) {
   );
 }
 
-export function CreaturePortrait({ speciesId, size = 48, className = '' }: PortraitProps) {
+function ExpressionStatusOverlay({ expression }: { expression: PalExpression }) {
+  if (expression === 'idle') return null;
+  return (
+    <g>
+      {expression === 'happy' && (
+        <g>
+          <path d="M21 25 Q25 20 29 25" stroke="#0f172a" strokeWidth="2" fill="none" strokeLinecap="round" />
+          <path d="M35 25 Q39 20 43 25" stroke="#0f172a" strokeWidth="2" fill="none" strokeLinecap="round" />
+          <ellipse cx="19" cy="30" rx="2.6" ry="1.4" fill="#fb7185" opacity="0.65" />
+          <ellipse cx="45" cy="30" rx="2.6" ry="1.4" fill="#fb7185" opacity="0.65" />
+        </g>
+      )}
+      {expression === 'angry' && (
+        <g>
+          <line x1="21" y1="22" x2="29" y2="25.5" stroke="#0f172a" strokeWidth="2.1" strokeLinecap="round" />
+          <line x1="43" y1="22" x2="35" y2="25.5" stroke="#0f172a" strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M51 12 L55 14 M53 10 L51 16" stroke="#ef4444" strokeWidth="1.6" strokeLinecap="round" />
+        </g>
+      )}
+      {expression === 'sad' && (
+        <g>
+          <line x1="21" y1="25" x2="28.5" y2="22" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="43" y1="25" x2="35.5" y2="22" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" />
+          <ellipse cx="23" cy="32" rx="1.8" ry="2.8" fill="#e0f2fe" />
+          <ellipse cx="41" cy="32" rx="1.8" ry="2.8" fill="#e0f2fe" />
+        </g>
+      )}
+      {expression === 'hungry' && (
+        <g>
+          <ellipse cx="25" cy="27" rx="2.4" ry="2.4" fill="none" stroke="#94a3b8" strokeWidth="1.2" />
+          <ellipse cx="39" cy="27" rx="2.4" ry="2.4" fill="none" stroke="#94a3b8" strokeWidth="1.2" />
+          <path d="M48 16 Q52 13 50 20" stroke="#94a3b8" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+        </g>
+      )}
+      {expression === 'eating' && (
+        <g>
+          <circle cx="51" cy="18" r="2.2" fill="#facc15" />
+          <ellipse cx="19" cy="30" rx="2.8" ry="1.6" fill="#fb7185" opacity="0.7" />
+          <ellipse cx="45" cy="30" rx="2.8" ry="1.6" fill="#fb7185" opacity="0.7" />
+        </g>
+      )}
+      {expression === 'sleeping' && (
+        <g fill="#bae6fd" fontSize="8" fontWeight="bold" fontFamily="sans-serif">
+          <text x="46" y="16">Z</text>
+          <text x="51" y="11" fontSize="6">z</text>
+        </g>
+      )}
+      {expression === 'tired' && (
+        <g>
+          <path d="M21 24 L29 24" stroke="#334155" strokeWidth="2" strokeLinecap="round" />
+          <path d="M35 24 L43 24" stroke="#334155" strokeWidth="2" strokeLinecap="round" />
+          <path d="M48 14 C46 18 50 20 48 22 C46 20 46 16 48 14 Z" fill="#38bdf8" />
+        </g>
+      )}
+      {expression === 'dizzy' && (
+        <g>
+          <path d="M22 27 C23 24 27 24 27 27 C27 29 24 29 24 27" stroke="#facc15" strokeWidth="1.5" fill="none" />
+          <path d="M37 27 C38 24 42 24 42 27 C42 29 39 29 39 27" stroke="#facc15" strokeWidth="1.5" fill="none" />
+          <ellipse cx="32" cy="11" rx="11" ry="2.8" fill="none" stroke="#facc15" strokeWidth="1.3" strokeDasharray="3 2" />
+        </g>
+      )}
+      {expression === 'ko' && (
+        <g>
+          <path d="M22 25 L27 30 M27 25 L22 30" stroke="#f8fafc" strokeWidth="2" strokeLinecap="round" />
+          <path d="M37 25 L42 30 M42 25 L37 30" stroke="#f8fafc" strokeWidth="2" strokeLinecap="round" />
+        </g>
+      )}
+      {expression === 'charging' && (
+        <g>
+          <circle cx="25.5" cy="27" r="2.2" fill="#22d3ee" opacity="0.85" />
+          <circle cx="38.5" cy="27" r="2.2" fill="#22d3ee" opacity="0.85" />
+          <circle cx="32" cy="32" r="25" fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.7" />
+        </g>
+      )}
+      {expression === 'hurt' && (
+        <g>
+          <path d="M22 25 L28 27.5 L22 30" stroke="#f8fafc" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          <path d="M42 25 L36 27.5 L42 30" stroke="#f8fafc" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+        </g>
+      )}
+      {expression === 'proud' && (
+        <g>
+          <polygon points="50,10 51.5,14 55.5,14.5 52.5,17 53.5,21 50,19 46.5,21 47.5,17 44.5,14.5 48.5,14" fill="#facc15" />
+          <ellipse cx="19" cy="30" rx="2.3" ry="1.3" fill="#fb7185" opacity="0.55" />
+          <ellipse cx="45" cy="30" rx="2.3" ry="1.3" fill="#fb7185" opacity="0.55" />
+        </g>
+      )}
+    </g>
+  );
+}
+
+export function CreaturePortrait({ speciesId, size = 48, className = '', expression = 'idle' }: PortraitProps) {
   const isBespoke = BESPOKE_SPECIES.has(speciesId);
   const spec = PAL_SPECIES[speciesId];
   const rimTint = spec ? ELEMENT_COLORS[spec.element] : '#475569';
+  const showGenericOverlay = speciesId !== 'fuack' && speciesId !== 'fuack_ignis' && expression !== 'idle';
 
   return (
     <svg
@@ -520,6 +616,165 @@ export function CreaturePortrait({ speciesId, size = 48, className = '' }: Portr
         </g>
       )}
 
+      {(speciesId === 'fuack' || speciesId === 'fuack_ignis') && (
+        <g>
+          {(() => {
+            const isIgnis = speciesId === 'fuack_ignis';
+            const bodyCol = isIgnis ? '#f97316' : '#2ea8e6';
+            const darkCol = isIgnis ? '#c2410c' : '#1479b8';
+            const wingTip = isIgnis ? '#fef3c7' : '#f8fafc';
+            const billCol = isIgnis ? '#facc15' : '#f5b82e';
+            const billShade = isIgnis ? '#ca8a04' : '#d98a16';
+            const tailCol = isIgnis ? '#431407' : '#1e353d';
+            const eyeArc = expression === 'happy' || expression === 'eating';
+            const isSleeping = expression === 'sleeping';
+            const isSad = expression === 'sad';
+            const isAngry = expression === 'angry' || expression === 'charging';
+            const isKo = expression === 'ko';
+            const isDizzy = expression === 'dizzy';
+            const isHurt = expression === 'hurt';
+            const isTired = expression === 'tired' || expression === 'hungry';
+            const billOpen = expression === 'happy' || expression === 'eating' || expression === 'sad' || expression === 'hurt';
+
+            return (
+              <g>
+                {/* Flat Platypus Tail peeking behind left-bottom */}
+                <ellipse cx="17" cy="49" rx="9.5" ry="4" transform="rotate(-14 17 49)" fill={tailCol} stroke="#0f172a" strokeWidth="0.9" />
+
+                {/* White-tipped Wing Ears */}
+                <path d="M19 25 L8 10 L13 8 L23 19 Z" fill={bodyCol} stroke={darkCol} strokeWidth="0.9" />
+                <polygon points="8,10 13,8 15,13 10.5,14.5" fill={wingTip} />
+                <path d="M13 22 L7 16 L12 16 Z" fill={bodyCol} />
+                <path d="M45 25 L56 10 L51 8 L41 19 Z" fill={bodyCol} stroke={darkCol} strokeWidth="0.9" />
+                <polygon points="56,10 51,8 49,13 53.5,14.5" fill={wingTip} />
+                <path d="M51 22 L57 16 L52 16 Z" fill={bodyCol} />
+
+                {/* 3-Spike Crest on Crown */}
+                <polygon points="32,4 28,15 36,15" fill={bodyCol} stroke={darkCol} strokeWidth="0.8" />
+                <polygon points="27,7 25,16 30,15" fill={bodyCol} />
+                <polygon points="37,7 39,16 34,15" fill={bodyCol} />
+
+                {/* Cheek Spikes */}
+                <polygon points="18,30 11,29 18,33" fill={bodyCol} stroke={darkCol} strokeWidth="0.7" />
+                <polygon points="46,30 53,29 46,33" fill={bodyCol} stroke={darkCol} strokeWidth="0.7" />
+
+                {/* Orange 3-toe Webbed Feet */}
+                <polygon points="21,54 29,54 27,58 23,58 19,57" fill={billCol} stroke="#92400e" strokeWidth="0.7" />
+                <polygon points="35,54 43,54 45,57 41,58 37,58" fill={billCol} stroke="#92400e" strokeWidth="0.7" />
+
+                {/* Pear-shaped Body + Flippers + White Belly */}
+                <ellipse cx="32" cy="46" rx="11.5" ry="10.5" fill={bodyCol} stroke={darkCol} strokeWidth="0.9" />
+                <ellipse cx="19" cy="45" rx="3.2" ry="6" transform="rotate(24 19 45)" fill={bodyCol} stroke={darkCol} strokeWidth="0.8" />
+                <ellipse cx="45" cy="45" rx="3.2" ry="6" transform="rotate(-24 45 45)" fill={bodyCol} stroke={darkCol} strokeWidth="0.8" />
+                <ellipse cx="32" cy="47.5" rx="7.2" ry="7.8" fill="#f8fafc" />
+
+                {/* 6-Puff White Neck Collar */}
+                <circle cx="21" cy="36.5" r="3.4" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="0.6" />
+                <circle cx="25.5" cy="37.8" r="3.7" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="0.6" />
+                <circle cx="30" cy="38.5" r="3.9" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="0.6" />
+                <circle cx="34.5" cy="38.5" r="3.9" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="0.6" />
+                <circle cx="39" cy="37.8" r="3.7" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="0.6" />
+                <circle cx="43" cy="36.5" r="3.4" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="0.6" />
+
+                {/* Large Round Chibi Head */}
+                <ellipse cx="32" cy="25.5" rx="14.2" ry="12.2" fill={bodyCol} stroke={darkCol} strokeWidth="0.9" />
+
+                {/* Eyes per Expression */}
+                {eyeArc ? (
+                  <g>
+                    <path d="M21.5 24.5 Q25 19.5 28.5 24.5" stroke="#0f172a" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+                    <path d="M35.5 24.5 Q39 19.5 42.5 24.5" stroke="#0f172a" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+                    <ellipse cx="19.5" cy="27.5" rx="2.4" ry="1.3" fill="#fb7185" opacity="0.7" />
+                    <ellipse cx="44.5" cy="27.5" rx="2.4" ry="1.3" fill="#fb7185" opacity="0.7" />
+                  </g>
+                ) : isSleeping ? (
+                  <g>
+                    <path d="M21.5 23.5 Q25 27 28.5 23.5" stroke="#0f172a" strokeWidth="2" fill="none" strokeLinecap="round" />
+                    <path d="M35.5 23.5 Q39 27 42.5 23.5" stroke="#0f172a" strokeWidth="2" fill="none" strokeLinecap="round" />
+                    <text x="46" y="15" fill="#bae6fd" fontSize="8" fontWeight="bold">Z</text>
+                  </g>
+                ) : isKo ? (
+                  <g>
+                    <path d="M22.5 21.5 L27.5 26.5 M27.5 21.5 L22.5 26.5" stroke="#0f172a" strokeWidth="2" strokeLinecap="round" />
+                    <path d="M36.5 21.5 L41.5 26.5 M41.5 21.5 L36.5 26.5" stroke="#0f172a" strokeWidth="2" strokeLinecap="round" />
+                  </g>
+                ) : isHurt ? (
+                  <g>
+                    <path d="M22 22 L28 24.5 L22 27" stroke="#0f172a" strokeWidth="2" fill="none" strokeLinecap="round" />
+                    <path d="M42 22 L36 24.5 L42 27" stroke="#0f172a" strokeWidth="2" fill="none" strokeLinecap="round" />
+                  </g>
+                ) : isDizzy ? (
+                  <g>
+                    <circle cx="25" cy="24" r="3.4" fill="#f8fafc" stroke="#0f172a" strokeWidth="1" />
+                    <circle cx="39" cy="24" r="3.4" fill="#f8fafc" stroke="#0f172a" strokeWidth="1" />
+                    <path d="M23.5 24 C24.5 22.5 26.5 22.5 26.5 24 C26.5 25.2 24.5 25.2 24.5 24" stroke="#0f172a" strokeWidth="1.2" fill="none" />
+                    <path d="M37.5 24 C38.5 22.5 40.5 22.5 40.5 24 C40.5 25.2 38.5 25.2 38.5 24" stroke="#0f172a" strokeWidth="1.2" fill="none" />
+                    <ellipse cx="32" cy="8.5" rx="10" ry="2.4" fill="none" stroke="#facc15" strokeWidth="1.2" strokeDasharray="3 2" />
+                  </g>
+                ) : (
+                  <g>
+                    {/* Crisp White Sclera + Deep Cyan/Cobalt Anime Iris */}
+                    <ellipse cx="25.2" cy="23.8" rx="3.1" ry={isTired ? 2.2 : 3.7} fill="#ffffff" stroke="#0f172a" strokeWidth="0.9" />
+                    <ellipse cx="38.8" cy="23.8" rx="3.1" ry={isTired ? 2.2 : 3.7} fill="#ffffff" stroke="#0f172a" strokeWidth="0.9" />
+                    <ellipse cx="25.4" cy="24.2" rx="2.1" ry={isTired ? 1.5 : 2.6} fill={isIgnis ? '#ea580c' : '#0284c7'} />
+                    <ellipse cx="38.6" cy="24.2" rx="2.1" ry={isTired ? 1.5 : 2.6} fill={isIgnis ? '#ea580c' : '#0284c7'} />
+                    <circle cx="25.4" cy="24.3" r="1.2" fill="#0f172a" />
+                    <circle cx="38.6" cy="24.3" r="1.2" fill="#0f172a" />
+                    <circle cx="24.5" cy="22.4" r="1" fill="#ffffff" />
+                    <circle cx="37.7" cy="22.4" r="1" fill="#ffffff" />
+
+                    {/* Expressive Brows */}
+                    {isAngry && (
+                      <>
+                        <line x1="21" y1="19.5" x2="29" y2="22" stroke="#0f172a" strokeWidth="1.9" strokeLinecap="round" />
+                        <line x1="43" y1="19.5" x2="35" y2="22" stroke="#0f172a" strokeWidth="1.9" strokeLinecap="round" />
+                      </>
+                    )}
+                    {isSad && (
+                      <>
+                        <line x1="21" y1="21.5" x2="28.5" y2="19" stroke="#0f172a" strokeWidth="1.6" strokeLinecap="round" />
+                        <line x1="43" y1="21.5" x2="35.5" y2="19" stroke="#0f172a" strokeWidth="1.6" strokeLinecap="round" />
+                        <ellipse cx="22.5" cy="27.2" rx="1.6" ry="2.2" fill="#f0f9ff" />
+                        <ellipse cx="41.5" cy="27.2" rx="1.6" ry="2.2" fill="#f0f9ff" />
+                      </>
+                    )}
+                    {isTired && (
+                      <>
+                        <line x1="21.5" y1="22.2" x2="29" y2="22.2" stroke={bodyCol} strokeWidth="2.2" />
+                        <line x1="35" y1="22.2" x2="42.5" y2="22.2" stroke={bodyCol} strokeWidth="2.2" />
+                      </>
+                    )}
+                    {expression === 'idle' && (
+                      <>
+                        <line x1="21.5" y1="20" x2="28.5" y2="21.6" stroke="#0f172a" strokeWidth="1.4" strokeLinecap="round" />
+                        <line x1="42.5" y1="20" x2="35.5" y2="21.6" stroke="#0f172a" strokeWidth="1.4" strokeLinecap="round" />
+                      </>
+                    )}
+                    {expression === 'proud' && (
+                      <>
+                        <ellipse cx="19.5" cy="27.5" rx="2.2" ry="1.2" fill="#fb7185" opacity="0.6" />
+                        <ellipse cx="44.5" cy="27.5" rx="2.2" ry="1.2" fill="#fb7185" opacity="0.6" />
+                        <polygon points="50,9 51.5,13 55.5,13.5 52.5,16 53.5,19.5 50,17.5 46.5,19.5 47.5,16 44.5,13.5 48.5,13" fill="#facc15" />
+                      </>
+                    )}
+                  </g>
+                )}
+
+                {/* Articulated Upper + Lower Golden Duck Bill */}
+                {billOpen && (
+                  <ellipse cx="32" cy="31.5" rx="6.6" ry="3.2" fill={billShade} stroke="#92400e" strokeWidth="0.8" />
+                )}
+                <ellipse cx="32" cy="29.5" rx="8.6" ry="4.4" fill={billCol} stroke="#b45309" strokeWidth="0.9" />
+                <ellipse cx="32" cy="28.2" rx="5.8" ry="2.2" fill="#fde047" opacity="0.45" />
+                {expression === 'charging' && (
+                  <circle cx="32" cy="32" r="27" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeDasharray="4 3" />
+                )}
+              </g>
+            );
+          })()}
+        </g>
+      )}
+
       {speciesId === 'lapure' && (
         <g>
           <path d="M22 28 C10 22 6 38 14 44" stroke="#38bdf8" strokeWidth="6" fill="none" strokeLinecap="round" />
@@ -530,6 +785,8 @@ export function CreaturePortrait({ speciesId, size = 48, className = '' }: Portr
           <circle cx="37" cy="32" r="2.6" fill="#10b981" />
         </g>
       )}
+
+      {showGenericOverlay && <ExpressionStatusOverlay expression={expression} />}
 
     </svg>
   );

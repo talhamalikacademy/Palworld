@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LocateFixed, Lock, RotateCcw, Shield, Skull, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { LocateFixed, Lock, MapPin, RotateCcw, Shield, Skull, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
+  BiomeKind,
   ELEMENT_COLORS,
   GameHudSnapshot,
   ISLANDS,
   PAL_SPECIES,
+  PAL_SPECIES_LIST,
+  PalSpeciesId,
   SHRINE_CONFIGS,
   STRANGER_CAMPS,
 } from '../types/aether';
 import {
   WORLD_MAP_BOUNDS,
   renderWorldTerrainViewport,
+  sampleContinentGroundHeight,
   worldToNormalizedMap,
 } from '../engine/worldTerrain';
 import { CreaturePortrait } from './CreatureArtwork';
@@ -18,6 +22,7 @@ import { CreaturePortrait } from './CreatureArtwork';
 interface WorldMapModalProps {
   hud: GameHudSnapshot;
   canFastTravel: boolean;
+  initialSpeciesId?: PalSpeciesId | null;
   onFastTravel: (shrineId: string) => void;
   onClose: () => void;
 }
@@ -49,7 +54,13 @@ function worldToPct(x: number, z: number): { leftPct: number; topPct: number } {
   return { leftPct: nx * 100, topPct: ny * 100 };
 }
 
-export function WorldMapModal({ hud, canFastTravel, onFastTravel, onClose }: WorldMapModalProps) {
+export function WorldMapModal({
+  hud,
+  canFastTravel,
+  initialSpeciesId = null,
+  onFastTravel,
+  onClose,
+}: WorldMapModalProps) {
   const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -57,6 +68,13 @@ export function WorldMapModal({ hud, canFastTravel, onFastTravel, onClose }: Wor
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [selectedBossId, setSelectedBossId] = useState<string | null>(null);
+  const [habitatSpeciesId, setHabitatSpeciesId] = useState<PalSpeciesId | ''>(initialSpeciesId ?? '');
+
+  useEffect(() => {
+    if (initialSpeciesId) {
+      setHabitatSpeciesId(initialSpeciesId);
+    }
+  }, [initialSpeciesId]);
 
   const dragStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number; moved: boolean } | null>(
     null
@@ -177,6 +195,60 @@ export function WorldMapModal({ hud, canFastTravel, onFastTravel, onClose }: Wor
     [sortedAlphaBosses, selectedBossId]
   );
 
+  const habitatSpec = habitatSpeciesId ? PAL_SPECIES[habitatSpeciesId] : null;
+
+  const habitatSpawnDots = useMemo(() => {
+    if (!habitatSpec) return [] as { key: string; leftPct: number; topPct: number; color: string; title: string }[];
+    const allowedBiomes = new Set<BiomeKind>();
+    for (const hId of habitatSpec.habitats) {
+      const found = ISLANDS.find((isl) => isl.id === hId);
+      if (found) allowedBiomes.add(found.biomeKind);
+    }
+    const nocturnalOnly = Boolean(
+      habitatSpec.nocturnal || habitatSpec.element === 'Dark' || habitatSpec.secondaryElement === 'Dark'
+    );
+    const matchingIslands = ISLANDS.filter((isl) => {
+      if (habitatSpec.habitats.includes(isl.id)) return true;
+      // Match outer islands of the same elemental biome only (never starter emerald unless in habitats)
+      return allowedBiomes.has(isl.biomeKind);
+    });
+
+    const dots: { key: string; leftPct: number; topPct: number; color: string; title: string }[] = [];
+    for (const isl of matchingIslands) {
+      const rings = isl.radius >= 900 ? [-0.62, -0.31, 0, 0.31, 0.62] : [-0.46, 0, 0.46];
+      let idx = 0;
+      for (const gx of rings) {
+        for (const gz of rings) {
+          if (gx * gx + gz * gz > 0.68) continue;
+          const wx = isl.centerX + gx * isl.radius * 0.85;
+          const wz = isl.centerZ + gz * isl.radius * 0.85;
+          const th = sampleContinentGroundHeight(wx, wz);
+          // Allow shoreline & shallow water edges for Water/Frost creatures, land for others
+          if (th < (habitatSpec.element === 'Water' ? -1.4 : 0.1)) continue;
+          const pt = worldToPct(wx, wz);
+          const schedule = nocturnalOnly
+            ? 'Night'
+            : idx % 7 === 0 && isl.biomeKind === 'frost'
+            ? 'Night'
+            : idx % 9 === 0 && isl.biomeKind === 'zephyr'
+            ? 'Day'
+            : 'Day & Night';
+          const color =
+            schedule === 'Day' ? '#f97316' : schedule === 'Night' ? '#38bdf8' : '#4ade80';
+          dots.push({
+            key: `${isl.id}_${idx}`,
+            leftPct: pt.leftPct,
+            topPct: pt.topPct,
+            color,
+            title: `${habitatSpec.name} · ${isl.name} (${schedule})`,
+          });
+          idx++;
+        }
+      }
+    }
+    return dots;
+  }, [habitatSpec]);
+
   const playerPt = worldToPct(hud.playerX, hud.playerZ);
   const palboxPt = hud.palboxPos ? worldToPct(hud.palboxPos.x, hud.palboxPos.z) : null;
   const invScale = 1 / Math.pow(zoom, 0.72);
@@ -201,9 +273,27 @@ export function WorldMapModal({ hud, canFastTravel, onFastTravel, onClose }: Wor
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1.5 bg-slate-900 border border-white/15 rounded-lg px-2 py-1">
+              <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <select
+                value={habitatSpeciesId}
+                onChange={(e) => setHabitatSpeciesId((e.target.value as PalSpeciesId) || '')}
+                aria-label="Filter Species Habitat"
+                className="bg-transparent text-xs font-medium text-slate-100 focus:outline-none cursor-pointer max-w-[165px]"
+              >
+                <option value="" className="bg-slate-900 text-slate-300">
+                  Habitat Overlay: Off
+                </option>
+                {PAL_SPECIES_LIST.map((sp) => (
+                  <option key={sp.id} value={sp.id} className="bg-slate-900 text-white">
+                    {sp.name} ({sp.element})
+                  </option>
+                ))}
+              </select>
+            </div>
             {!canFastTravel && (
-              <span className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[11px] text-amber-200 whitespace-nowrap shrink-0">
+              <span className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[11px] text-amber-200 whitespace-nowrap shrink-0">
                 <Lock className="w-3 h-3 text-amber-300" />
                 Walk to Station or Home Terminal [F] to Travel
               </span>
@@ -292,6 +382,21 @@ export function WorldMapModal({ hud, canFastTravel, onFastTravel, onClose }: Wor
 
               {/* Overlay Marker Stage (Pointer-Enabled Only on Interactive Badges) */}
               <div className="absolute inset-0">
+                {/* Selected Species Habitat Spawn Distribution Dots */}
+                {habitatSpawnDots.map((dot) => (
+                  <div
+                    key={dot.key}
+                    title={dot.title}
+                    style={{
+                      left: `${dot.leftPct}%`,
+                      top: `${dot.topPct}%`,
+                      backgroundColor: dot.color,
+                      transform: `translate(-50%, -50%) scale(${invScale})`,
+                    }}
+                    className="absolute pointer-events-none w-2 h-2 rounded-full border border-slate-950/90 shadow-[0_0_5px_rgba(0,0,0,0.9)]"
+                  />
+                ))}
+
                 {/* Core Continent / Region Labels (full archipelago visible cleanly) */}
                 {ISLANDS.map((isl) => {
                   const isCore = CORE_COUNTRY_IDS.has(isl.id);
@@ -488,49 +593,89 @@ export function WorldMapModal({ hud, canFastTravel, onFastTravel, onClose }: Wor
             </div>
           </div>
 
-          {/* Floating Selected Heavy Boss Inspector Card */}
-          {selectedBoss && (
-            <div
-              data-map-interactive="true"
-              className="absolute bottom-3 left-3 z-10 bg-slate-950/95 border border-white/20 rounded-xl p-3 shadow-2xl flex items-center gap-3 max-w-xs"
-            >
-              <CreaturePortrait speciesId={selectedBoss.speciesId} size={46} className="shrink-0" />
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-display text-sm font-bold text-white truncate">{selectedBoss.name}</span>
-                  <span
-                    className="text-[10px] font-mono-num font-bold px-1.5 py-0.5 rounded bg-slate-900 border border-white/15 shrink-0"
-                    style={{ color: ELEMENT_COLORS[PAL_SPECIES[selectedBoss.speciesId].element] }}
+          {/* Floating Bottom-Left Cards: Species Habitat Legend & Boss Inspector */}
+          <div className="absolute bottom-3 left-3 z-10 flex flex-col gap-2.5 max-w-xs">
+            {habitatSpec && (
+              <div
+                data-map-interactive="true"
+                className="bg-slate-950/92 backdrop-blur-md border border-white/15 rounded-xl p-3 shadow-2xl space-y-2.5 min-w-[205px]"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CreaturePortrait speciesId={habitatSpec.id} size={30} className="shrink-0" />
+                    <span className="font-display text-sm font-bold text-white truncate">
+                      {habitatSpec.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHabitatSpeciesId('')}
+                    className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                    aria-label="Clear Habitat Filter"
                   >
-                    {PAL_SPECIES[selectedBoss.speciesId].element.toUpperCase()}
-                  </span>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] font-mono-num text-slate-300">
-                  <span className="text-amber-300 font-bold">Lv.{selectedBoss.level}</span>
-                  <span>·</span>
-                  <span>HP {selectedBoss.hp}/{selectedBoss.maxHp}</span>
-                  <span>·</span>
-                  <span>ATK {selectedBoss.attack}</span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] font-mono-num">
-                  <span className="text-rose-300 font-bold flex items-center gap-1">
-                    <Skull className="w-3 h-3" /> Power {selectedBoss.powerScore}
-                  </span>
-                  <span className={selectedBoss.defeated ? 'text-slate-400' : 'text-emerald-300 font-semibold'}>
-                    {selectedBoss.defeated ? 'Defeated' : 'Active Boss'}
-                  </span>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center gap-2 text-slate-200">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#4ade80] shrink-0" />
+                    <span>Day &amp; Night</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-slate-200">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#f97316] shrink-0" />
+                    <span>Day</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-slate-200">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#38bdf8] shrink-0" />
+                    <span>Night</span>
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedBossId(null)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer self-start"
-                aria-label="Close Boss Details"
+            )}
+
+            {selectedBoss && (
+              <div
+                data-map-interactive="true"
+                className="bg-slate-950/95 backdrop-blur-md border border-white/20 rounded-xl p-3 shadow-2xl flex items-center gap-3"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+                <CreaturePortrait speciesId={selectedBoss.speciesId} size={46} className="shrink-0" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-bold text-white truncate">{selectedBoss.name}</span>
+                    <span
+                      className="text-[10px] font-mono-num font-bold px-1.5 py-0.5 rounded bg-slate-900 border border-white/15 shrink-0"
+                      style={{ color: ELEMENT_COLORS[PAL_SPECIES[selectedBoss.speciesId].element] }}
+                    >
+                      {PAL_SPECIES[selectedBoss.speciesId].element.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-mono-num text-slate-300">
+                    <span className="text-amber-300 font-bold">Lv.{selectedBoss.level}</span>
+                    <span>·</span>
+                    <span>HP {selectedBoss.hp}/{selectedBoss.maxHp}</span>
+                    <span>·</span>
+                    <span>ATK {selectedBoss.attack}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-num">
+                    <span className="text-rose-300 font-bold flex items-center gap-1">
+                      <Skull className="w-3 h-3" /> Power {selectedBoss.powerScore}
+                    </span>
+                    <span className={selectedBoss.defeated ? 'text-slate-400' : 'text-emerald-300 font-semibold'}>
+                      {selectedBoss.defeated ? 'Defeated' : 'Active Boss'}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBossId(null)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer self-start"
+                  aria-label="Close Boss Details"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Subtle Bottom-Right Controls Hint */}
           <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-white/10 text-[11px] text-slate-300 pointer-events-none">
