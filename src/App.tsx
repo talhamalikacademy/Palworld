@@ -111,7 +111,12 @@ const INITIAL_HUD: GameHudSnapshot = {
   activePartyIndex: 0,
   activeCompanionUid: null,
   activeCompanionUids: [],
+  maxPartySize: 4,
   maxActiveSquad: 1,
+  torchActive: false,
+  inBossCave: null,
+  pendingBossCavePrompt: null,
+  aimCaptureTarget: null,
   palCommandMode: 'aggressive',
   inventory: {
     wood: 14,
@@ -306,7 +311,9 @@ export default function App() {
         openModal(activeModal === 'settings' ? null : 'settings');
       } else if (e.code === 'Escape') {
         e.preventDefault();
-        if (commandWheelOpen) {
+        if (hud.pendingBossCavePrompt) {
+          engineRef.current?.confirmEnterBossCave(false);
+        } else if (commandWheelOpen) {
           setCommandWheelOpen(false);
         } else if (activeModal) {
           closeModal();
@@ -333,7 +340,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [hud.phase, hud.buildMode, activeModal, commandWheelOpen, openModal, closeModal]);
+  }, [hud.phase, hud.buildMode, hud.pendingBossCavePrompt, activeModal, commandWheelOpen, openModal, closeModal]);
 
   const handleSaveNow = useCallback(() => {
     const savedAt = engineRef.current?.saveNow() ?? null;
@@ -453,6 +460,8 @@ export default function App() {
           onSummonPal={() => engineRef.current?.summonActivePartyPal(false)}
           onFeedPal={(uid) => engineRef.current?.feedOrHealPal(uid)}
           onEatBerry={() => engineRef.current?.eatBerryHeal()}
+          onToggleTorch={() => engineRef.current?.toggleTorch()}
+          onConfirmBossCave={(accept) => engineRef.current?.confirmEnterBossCave(accept)}
           onTouchMove={(nx, ny) => engineRef.current?.setTouchMove(nx, ny)}
           onTouchLook={(dx, dy) => engineRef.current?.setTouchLook(dx, dy)}
           onTouchAction={(action) => {

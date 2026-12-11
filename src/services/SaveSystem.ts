@@ -153,7 +153,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       spheresGiga: 0,
       spheresUltra: 0,
     },
-    ownedWeapons: ['club'],
+    ownedWeapons: ['club', 'torch'],
     ownedGear: [],
     equippedWeapon: 'club',
     pals: [],
@@ -201,6 +201,11 @@ export function parseSavedStateRaw(raw: string | null): SavedGameState | null {
       inventory: { ...base.inventory, ...(parsed.inventory || {}) },
       incubatingEggs: parsed.incubatingEggs && typeof parsed.incubatingEggs === 'object' ? parsed.incubatingEggs : {},
       ownedGear: Array.isArray(parsed.ownedGear) ? parsed.ownedGear : [],
+      ownedWeapons: Array.isArray(parsed.ownedWeapons)
+        ? parsed.ownedWeapons.includes('torch')
+          ? parsed.ownedWeapons
+          : [...parsed.ownedWeapons, 'torch']
+        : base.ownedWeapons,
       openedJails: Array.isArray(parsed.openedJails) ? parsed.openedJails : [],
       openedChests: Array.isArray(parsed.openedChests) ? parsed.openedChests : [],
       collectedEggs: Array.isArray(parsed.collectedEggs) ? parsed.collectedEggs : [],

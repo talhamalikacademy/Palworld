@@ -44,6 +44,12 @@ export class PlayerController {
   private sphereTopMat!: THREE.MeshStandardMaterial;
   private sphereRingMat!: THREE.MeshBasicMaterial;
   private weaponMeshes: Record<WeaponId, THREE.Object3D>;
+  private torchOffhandGroup = new THREE.Group();
+  private torchMainFlame!: THREE.Mesh;
+  private torchOffhandFlame!: THREE.Mesh;
+  private torchLight: THREE.PointLight;
+  public torchActive = false;
+  private equippedWeaponId: WeaponId = 'club';
   private aimingLine: THREE.Line;
   private aimingPoints: THREE.Vector3[] = [];
 
@@ -85,6 +91,7 @@ export class PlayerController {
   constructor(scene: THREE.Scene) {
     this.weaponMeshes = {
       club: new THREE.Group(),
+      torch: new THREE.Group(),
       axe: new THREE.Group(),
       pickaxe: new THREE.Group(),
       spear: new THREE.Group(),
@@ -96,6 +103,10 @@ export class PlayerController {
       handgun: new THREE.Group(),
       assault_rifle: new THREE.Group(),
     };
+
+    this.torchLight = new THREE.PointLight(0xff9436, 0, 38, 1.3);
+    this.torchLight.position.set(0.35, 1.65, 0.55);
+    this.root.add(this.torchLight);
 
     this.buildAvatar();
     this.buildWeapons();
@@ -388,6 +399,34 @@ export class PlayerController {
     club.position.set(0, -0.46, 0.4);
     this.weaponMeshes.club.add(club);
 
+    // Hand-held Torch (Right-Hand Weapon + Off-hand Toggleable Torch)
+    const charMat = this.toonMat('#27272a');
+    const flameOuterMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.92 });
+    const flameInnerMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const buildTorchVisual = (target: THREE.Group, isOffhand: boolean) => {
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.032, 0.78, 8), woodMat);
+      handle.rotation.x = Math.PI / 2;
+      handle.position.set(0, -0.46, 0.34);
+      const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.18, 8), charMat);
+      wrap.rotation.x = Math.PI / 2;
+      wrap.position.set(0, -0.46, 0.7);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 7), flameOuterMat);
+      flame.position.set(0, -0.34, 0.78);
+      const core = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 6), flameInnerMat);
+      core.position.set(0, -0.02, 0);
+      flame.add(core);
+      target.add(handle, wrap, flame);
+      if (isOffhand) {
+        this.torchOffhandFlame = flame;
+      } else {
+        this.torchMainFlame = flame;
+      }
+    };
+    buildTorchVisual(this.weaponMeshes.torch as THREE.Group, false);
+    buildTorchVisual(this.torchOffhandGroup, true);
+    this.torchOffhandGroup.visible = false;
+    this.leftArm.add(this.torchOffhandGroup);
+
     // Stone Axe
     const axeHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.95, 8), woodMat);
     axeHandle.rotation.x = Math.PI / 2;
@@ -491,9 +530,14 @@ export class PlayerController {
   }
 
   public setEquippedWeapon(id: WeaponId) {
+    this.equippedWeaponId = id;
     (Object.keys(this.weaponMeshes) as WeaponId[]).forEach((k) => {
       this.weaponMeshes[k].visible = k === id;
     });
+  }
+
+  public setTorchActive(active: boolean) {
+    this.torchActive = active;
   }
 
   public triggerAttackAnim(comboStep = 1, isHeavySlam = false) {
@@ -788,8 +832,24 @@ export class PlayerController {
       this.leftArm.rotation.x = -0.75;
       this.rightArm.rotation.x = -0.75;
     } else {
-      this.leftArm.rotation.x = this.hasHeldSpheres ? -0.32 - stride * 0.3 : -stride * 0.55;
+      this.leftArm.rotation.x = this.torchActive || this.hasHeldSpheres ? -0.38 - stride * 0.25 : -stride * 0.55;
       this.rightArm.rotation.x = stride * 0.55;
+    }
+
+    const torchLit = this.torchActive || this.equippedWeaponId === 'torch';
+    this.torchOffhandGroup.visible = this.torchActive && this.equippedWeaponId !== 'torch' && !this.isHoldingSphereReady;
+    if (torchLit) {
+      const flicker = 0.88 + Math.sin(elapsed * 19.3) * 0.08 + Math.cos(elapsed * 31.7) * 0.06;
+      this.torchLight.intensity = 9.2 * flicker;
+      this.torchLight.distance = 38;
+      if (this.torchMainFlame) {
+        this.torchMainFlame.scale.set(1, flicker * 1.12, 1);
+      }
+      if (this.torchOffhandFlame) {
+        this.torchOffhandFlame.scale.set(1, flicker * 1.12, 1);
+      }
+    } else {
+      this.torchLight.intensity = 0;
     }
 
     this.bodyPivot.rotation.x =

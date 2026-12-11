@@ -1,4 +1,4 @@
-const SETTINGS_KEY = 'aetherpals_keybinds_settings_v3';
+const SETTINGS_KEY = 'aetherpals_keybinds_settings_v4';
 
 export type KeyActionId =
   | 'moveForward'
@@ -10,6 +10,7 @@ export type KeyActionId =
   | 'dodgeRoll'
   | 'aimThrowSphere'
   | 'eatBerry'
+  | 'toggleTorch'
   | 'summonRecall'
   | 'partyPrev'
   | 'partyNext'
@@ -40,21 +41,22 @@ export const DEFAULT_KEYBINDS: KeybindEntry[] = [
   { action: 'jumpGlide', label: 'Jump', category: 'Move & Dodge', code: 'Space' },
   { action: 'dodgeRoll', label: 'Dodge Roll / Crouch', category: 'Move & Dodge', code: 'ControlLeft' },
 
-  { action: 'aimThrowSphere', label: 'Throw Pal Ball', category: 'Fight & Catch', code: 'KeyQ' },
-  { action: 'eatBerry', label: 'Eat Food / Heal (+35 Health)', category: 'Fight & Catch', code: 'KeyH' },
+  { action: 'aimThrowSphere', label: 'Throw Pal Sphere', category: 'Fight & Catch', code: 'KeyQ' },
+  { action: 'eatBerry', label: 'Eat Food / Heal', category: 'Fight & Catch', code: 'KeyH' },
+  { action: 'toggleTorch', label: 'Toggle Hand-held Torch', category: 'Fight & Catch', code: 'KeyT' },
 
-  { action: 'summonRecall', label: 'Call / Return Active Pokemon', category: 'Pet Orders', code: 'KeyE' },
-  { action: 'partyPrev', label: 'Previous Party Slot', category: 'Pet Orders', code: 'KeyZ' },
-  { action: 'partyNext', label: 'Next Party Slot', category: 'Pet Orders', code: 'KeyX' },
-  { action: 'commandWheel', label: 'Hold for Pet Orders Menu', category: 'Pet Orders', code: 'KeyT' },
+  { action: 'summonRecall', label: 'Summon / Recall Pal', category: 'Pet Orders', code: 'KeyE' },
+  { action: 'partyPrev', label: 'Previous Party Slot', category: 'Pet Orders', code: 'Digit1' },
+  { action: 'partyNext', label: 'Next Party Slot', category: 'Pet Orders', code: 'Digit3' },
+  { action: 'commandWheel', label: 'Command Pal Menu', category: 'Pet Orders', code: 'Digit4' },
 
-  { action: 'interact', label: 'Use / Open Jail / Fast-Travel Statue', category: 'Home, Map & Menus', code: 'KeyF' },
+  { action: 'interact', label: 'Interact / Enter Cave / Statue', category: 'Home, Map & Menus', code: 'KeyF' },
   { action: 'toggleBuild', label: 'Build Home Mode', category: 'Home, Map & Menus', code: 'KeyB' },
   { action: 'openCraft', label: 'Open Crafting Bench', category: 'Home, Map & Menus', code: 'KeyC' },
   { action: 'openBag', label: 'Open Bag (All Items)', category: 'Home, Map & Menus', code: 'KeyI' },
   { action: 'openStats', label: 'Open Character Stats', category: 'Home, Map & Menus', code: 'KeyU' },
   { action: 'rotateOrDemolish', label: 'Rotate (Build) / Remove Piece', category: 'Home, Map & Menus', code: 'KeyR' },
-  { action: 'worldMap', label: 'View World Map (110 Countries)', category: 'Home, Map & Menus', code: 'KeyM' },
+  { action: 'worldMap', label: 'View World Map', category: 'Home, Map & Menus', code: 'KeyM' },
   { action: 'inventoryTab', label: 'Open Technology Tree', category: 'Home, Map & Menus', code: 'Tab' },
   { action: 'toggleKeyGuide', label: 'Switch HUD View (Clean / Compact / Minimal)', category: 'Home, Map & Menus', code: 'KeyK' },
 ];
@@ -63,7 +65,8 @@ export const STATIC_MOUSE_BINDS = [
   { label: 'Swing Weapon / Break Wood & Stone', binding: 'Left-Click' },
   { label: 'Heavy Overhead Slam', binding: 'Hold Left-Click' },
   { label: 'Block / Bow Zoom Aim', binding: 'Hold Right-Click' },
-  { label: 'Switch Weapon or Tool', binding: 'Mouse Wheel or 1–8' },
+  { label: 'Switch Weapon or Tool', binding: 'Mouse Wheel or 2, 5–9' },
+  { label: 'Previous / Next Pal Slot', binding: '1 / 3 or Z / X' },
   { label: 'Switch Capture Ball Tier', binding: 'V' },
   { label: 'Open Settings & All Keys (A–Z)', binding: 'ESC or O' },
 ];

@@ -273,6 +273,8 @@ export interface BiomeWeights {
   twilight: number;
 }
 
+export type BiomeKind = keyof BiomeWeights;
+
 export function getBiomeWeights(x: number, z: number): BiomeWeights {
   const w: BiomeWeights = {
     emerald: 0,
@@ -299,12 +301,15 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   }
 
   if (sum <= 1e-5) {
-    if (z < -6200 && x < 5500 && x > -5200) w.frost = 1;
-    else if (z < -4200 && x >= 5500) w.desert = 1;
-    else if (x < -4200 && z > 3200) w.cinder = 1;
-    else if (x < -6400 && z <= 3200 && z >= -2600) w.twilight = 1;
-    else if (x > 5200) w.jade = 1;
-    else if (x < -4200) w.zephyr = 1;
+    const heat = fbm2D(x * 0.00032 + 51.4, z * 0.00032 - 18.7);
+    const moisture = fbm2D(x * 0.00036 - 27.1, z * 0.00036 + 43.2);
+    const arcana = fbm2D(x * 0.00041 + 9.6, z * 0.00041 + 61.8);
+    if (arcana > 0.67) w.twilight = 1;
+    else if (heat > 0.68 && moisture < 0.42) w.cinder = 1;
+    else if (heat > 0.59 && moisture < 0.54) w.desert = 1;
+    else if (heat < 0.36) w.frost = 1;
+    else if (moisture > 0.62) w.jade = 1;
+    else if (moisture > 0.48) w.zephyr = 1;
     else w.emerald = 1;
     return w;
   }
@@ -318,6 +323,16 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   w.twilight /= sum;
   return w;
 }
+
+const ENDLESS_BIOME_LABELS: Record<BiomeKind, { name: string; sub: string; mapColor: string; accentColor: string }> = {
+  emerald: { name: 'Endless Verdant Frontier', sub: 'Meadow Highlands & Villages', mapColor: '#4ade80', accentColor: '#34d399' },
+  zephyr: { name: 'Endless Maple Ridge', sub: 'Breeze Peaks & Timber Trails', mapColor: '#38bdf8', accentColor: '#7dd3fc' },
+  jade: { name: 'Endless Bamboo Wilds', sub: 'Jade Groves & Ancient Shrines', mapColor: '#10b981', accentColor: '#6ee7b7' },
+  desert: { name: 'Endless Sunspire Canyon', sub: 'Golden Dunes & Ruins', mapColor: '#f59e0b', accentColor: '#fde047' },
+  twilight: { name: 'Endless Crystal Veil', sub: 'Sakura & Twilight Hollows', mapColor: '#a855f7', accentColor: '#d8b4fe' },
+  cinder: { name: 'Endless Obsidian Expanse', sub: 'Volcanic Crags & Ashlands', mapColor: '#f87171', accentColor: '#fb7185' },
+  frost: { name: 'Endless Astral Tundra', sub: 'Frostbound Mountains', mapColor: '#e2e8f0', accentColor: '#6ee7b7' },
+};
 
 export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
   const candidates = getCandidateIslands(x, z);
@@ -358,6 +373,39 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
   }
 
   if (bestDistSq < 1100 * 1100) return best;
+
+  const h = sampleContinentGroundHeight(x, z);
+  if (h >= 0.4) {
+    const bw = getBiomeWeights(x, z);
+    let domBiome: BiomeKind = 'emerald';
+    let maxW = -1;
+    (Object.keys(bw) as BiomeKind[]).forEach((k) => {
+      if (bw[k] > maxW) {
+        maxW = bw[k];
+        domBiome = k;
+      }
+    });
+    const meta = ENDLESS_BIOME_LABELS[domBiome];
+    const dist = Math.hypot(x, z);
+    const minLv = Math.min(62, Math.max(8, Math.round(dist / 360) + 6));
+    return {
+      id: `frontier_${domBiome}`,
+      name: meta.name,
+      subtitle: meta.sub,
+      biomeKind: domBiome,
+      col: Math.floor(x / 600),
+      row: Math.floor(z / 600),
+      clusterId: -1,
+      clusterSize: 0,
+      centerX: Math.round(x),
+      centerZ: Math.round(z),
+      radius: 480,
+      baseElevation: 2,
+      levelRange: [minLv, Math.min(72, minLv + 10)],
+      mapColor: meta.mapColor,
+      accentColor: meta.accentColor,
+    };
+  }
 
   return {
     id: 'open_sea',
@@ -408,6 +456,16 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     const bayNoise = fbm2D(x * (isNearStarter ? 0.0062 : 0.0021) + 41, z * (isNearStarter ? 0.0062 : 0.0021) + 19);
     const edgeFade = THREE.MathUtils.smoothstep(minNorm, 0.78, 1.08);
     landMask = THREE.MathUtils.clamp(1 - edgeFade - Math.max(0, bayNoise - 0.8) * 0.72, 0, 1);
+  }
+
+  // Endless procedural multi-biome continents beyond the starter cove so exploration never ends
+  const distFromStarterCove = Math.hypot(x, z - 85);
+  if (distFromStarterCove > 290) {
+    const outerFade = THREE.MathUtils.smoothstep(distFromStarterCove, 290, 640);
+    const macroCont = fbm2D(warpedX * 0.00062 + 13.7, warpedZ * 0.00062 - 7.3);
+    const bridgeNoise = fbm2D(warpedX * 0.0014 - 4.1, warpedZ * 0.0014 + 19.4);
+    const procLand = THREE.MathUtils.smoothstep(macroCont * 0.72 + bridgeNoise * 0.28, 0.35, 0.61);
+    landMask = Math.max(landMask, procLand * outerFade);
   }
 
   if (landMask <= 0.001) {

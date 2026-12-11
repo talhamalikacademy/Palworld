@@ -37,15 +37,16 @@ export class RendererRig {
   private fog: THREE.FogExp2;
   private quality: QualityLevel = 'high';
   public isNight = false;
+  public inBossCave = false;
   public timeOfDayLabel = 'Day';
 
   private readonly _sunDir = new THREE.Vector3();
-  private readonly _cNightSun = new THREE.Color(0x93c5fd);
+  private readonly _cNightSun = new THREE.Color(0x476996);
   private readonly _cDaySun = new THREE.Color(0xfff4de);
-  private readonly _cNightHemi = new THREE.Color(0x64748b);
+  private readonly _cNightHemi = new THREE.Color(0x182236);
   private readonly _cDayHemi = new THREE.Color(0xbbe6ff);
-  private readonly _nightZenith = new THREE.Color(0x0f172a);
-  private readonly _nightHorizon = new THREE.Color(0x1e293b);
+  private readonly _nightZenith = new THREE.Color(0x02040a);
+  private readonly _nightHorizon = new THREE.Color(0x050814);
   private readonly _duskHorizon = new THREE.Color(0xfb923c);
   private readonly _dayZenithCol = new THREE.Color();
   private readonly _dayHorizonCol = new THREE.Color();
@@ -292,42 +293,56 @@ export class RendererRig {
       playerPos.y + 48,
       playerPos.z - this._sunDir.z * 110
     );
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.65, dayFactor);
+    if (this.inBossCave) {
+      this.skyMesh.visible = false;
+      this.sunLight.intensity = 0.015;
+      this.hemiLight.intensity = 0.02;
+      this.rimLight.intensity = 0.015;
+      this.scene.environmentIntensity = 0.025;
+      this.skyUniforms.uZenithColor.value.setHex(0x010205);
+      this.skyUniforms.uHorizonColor.value.setHex(0x020307);
+      this.fog.color.setHex(0x020307);
+      this.fog.density = 0.028;
+      return;
+    }
+    this.skyMesh.visible = true;
 
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.72, 2.15, dayFactor);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.05, 0.65, dayFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(0.06, 2.15, dayFactor);
     this.sunLight.color.lerpColors(this._cNightSun, this._cDaySun, dayFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.52, 0.98, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.08, 0.98, dayFactor);
     this.hemiLight.color.lerpColors(this._cNightHemi, this._cDayHemi, dayFactor);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.08, 0.95, dayFactor);
 
     // Biome Day Palette across 110 countries
     let dayZenith = 0x2b78cc;
     let dayHorizon = 0xb5dcf4;
-    let targetFogDensity = 0.0002;
+    let targetFogDensity = this.isNight ? 0.0022 : 0.0002;
 
     if (biomeOrId === 'cinder' || biomeOrId === 'cinderpeak') {
       dayZenith = 0x4b5563;
       dayHorizon = 0xf0a67c;
-      targetFogDensity = 0.00032;
+      targetFogDensity = this.isNight ? 0.0026 : 0.00032;
     } else if (biomeOrId === 'frost' || biomeOrId === 'frostcrown') {
       dayZenith = 0x4b83b8;
       dayHorizon = 0xdbeafe;
-      targetFogDensity = 0.00026;
+      targetFogDensity = this.isNight ? 0.0024 : 0.00026;
     } else if (biomeOrId === 'zephyr' || biomeOrId === 'zephyr_coast' || biomeOrId === 'sky_spires') {
       dayZenith = 0x1d68c2;
       dayHorizon = 0xc5e6fb;
-      targetFogDensity = 0.00021;
+      targetFogDensity = this.isNight ? 0.0021 : 0.00021;
     } else if (biomeOrId === 'desert' || biomeOrId === 'sunspire_desert') {
       dayZenith = 0x1e88e5;
       dayHorizon = 0xfde68a;
-      targetFogDensity = 0.00024;
+      targetFogDensity = this.isNight ? 0.0022 : 0.00024;
     } else if (biomeOrId === 'jade' || biomeOrId === 'jade_bamboo') {
       dayZenith = 0x0f766e;
       dayHorizon = 0xa7f3d0;
-      targetFogDensity = 0.00025;
+      targetFogDensity = this.isNight ? 0.0024 : 0.00025;
     } else if (biomeOrId === 'twilight' || biomeOrId === 'twilight_marsh') {
       dayZenith = 0x4c1d95;
       dayHorizon = 0xd8b4fe;
-      targetFogDensity = 0.00028;
+      targetFogDensity = this.isNight ? 0.0026 : 0.00028;
     }
 
     this._dayZenithCol.setHex(dayZenith);

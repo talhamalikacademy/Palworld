@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BossCaveConfig,
   ELEMENT_COLORS,
   ElementType,
   FloatingDamage,
@@ -33,6 +34,8 @@ import {
   JADE_POND_Z,
   VOLCANO_X,
   VOLCANO_Z,
+  getBiomeWeights,
+  getIslandAtWorldPos,
 } from './worldTerrain';
 import { BaseBuilder } from './BaseBuilder';
 import { DynamicEntityCollider, PhysicsWorld } from './PhysicsWorld';
@@ -51,6 +54,8 @@ export interface ActiveWorldPal {
   isRaider?: boolean;
   isStranger?: boolean;
   isIntroPal?: boolean;
+  isDynamicStream?: boolean;
+  isBossCaveGuardian?: boolean;
   introLocked?: boolean;
   campId?: string;
   role: 'wild' | 'companion' | 'worker';
@@ -538,6 +543,7 @@ export class PalAIManager {
   private nextId = 1;
   private lastPlayerTargetNodeId: string | null = null;
   private lastPlayerTargetNodeTimer = 0;
+  private streamCheckTick = 0;
 
   public commandMode: PalCommandMode = 'aggressive';
   public focusedTargetUid: string | null = null;
@@ -579,6 +585,201 @@ export class PalAIManager {
     this.commandMode = 'aggressive';
 
     this.spawnInitialArchipelagoPals(world);
+  }
+
+  public clearBossCaveEncounter() {
+    for (let i = this.worldPals.length - 1; i >= 0; i--) {
+      if (this.worldPals[i].isBossCaveGuardian) {
+        this.group.remove(this.worldPals[i].rig.root);
+        this.worldPals.splice(i, 1);
+      }
+    }
+  }
+
+  public spawnBossCaveEncounter(cfg: BossCaveConfig) {
+    this.clearBossCaveEncounter();
+    const boss = this.spawnWildPal(
+      cfg.speciesId,
+      cfg.level,
+      cfg.arenaX,
+      cfg.arenaY + 0.2,
+      cfg.arenaZ - 14,
+      true
+    );
+    boss.isBossCaveGuardian = true;
+    boss.aiState = 'aggro';
+
+    const minionPool: Partial<Record<PalSpeciesId, PalSpeciesId>> = {
+      anubis: 'mau',
+      mammorest: 'eikthyrdeer',
+      penking: 'pengullet',
+      grizzbolt: 'celaray_lux',
+      eye_of_cthulhu: 'demon_eye',
+      sibelyx_primo: 'jolthog_cryst',
+      fuack_ignis: 'red_slime',
+    };
+    const minionSp = minionPool[cfg.speciesId] ?? 'hoocrates';
+    const guardLv = Math.max(4, cfg.level - 6);
+    [-9, 9].forEach((ox) => {
+      const g = this.spawnWildPal(
+        minionSp,
+        guardLv,
+        cfg.arenaX + ox,
+        cfg.arenaY + 0.2,
+        cfg.arenaZ - 9,
+        false
+      );
+      g.isBossCaveGuardian = true;
+      g.aiState = 'aggro';
+    });
+  }
+
+  private ensureNearbyBiomePals(playerPos: THREE.Vector3, world: Archipelago) {
+    if (Math.abs(playerPos.z - 48000) < 350) return;
+
+    // 1. Prune distant dynamic-streamed Pals cleanly
+    for (let i = this.worldPals.length - 1; i >= 0; i--) {
+      const p = this.worldPals[i];
+      if (!p.isDynamicStream || p.aiState === 'aggro' || p.hiddenForCapture) continue;
+      if (p.pos.distanceToSquared(playerPos) > 165 * 165) {
+        this.group.remove(p.rig.root);
+        this.worldPals.splice(i, 1);
+      }
+    }
+
+    // 2. Check nearby density within 95m
+    let nearbyCount = 0;
+    let hasNearbyBoss = false;
+    for (let i = 0; i < this.worldPals.length; i++) {
+      const p = this.worldPals[i];
+      if (p.isDead || p.hiddenForCapture) continue;
+      const dSq = p.pos.distanceToSquared(playerPos);
+      if (dSq < 95 * 95) nearbyCount++;
+      if (p.isAlpha && dSq < 155 * 155) hasNearbyBoss = true;
+    }
+
+    const desiredNearby = 10;
+    if (nearbyCount >= desiredNearby) return;
+
+    const biomeTiers: Record<
+      string,
+      { small: PalSpeciesId[]; medium: PalSpeciesId[]; boss: PalSpeciesId[] }
+    > = {
+      emerald: {
+        small: ['lamball', 'chikipi', 'cattiva', 'cremis', 'vixy', 'green_slime'],
+        medium: ['melpaca', 'eikthyrdeer', 'lifmunk', 'foxparks'],
+        boss: ['mammorest', 'eikthyrdeer', 'kingpaca'],
+      },
+      zephyr: {
+        small: ['fuack', 'pengullet', 'teafant', 'celaray', 'blue_slime'],
+        medium: ['croajiro', 'celaray_lux', 'fenglope'],
+        boss: ['penking', 'penking_lux', 'fenglope'],
+      },
+      jade: {
+        small: ['tanzee', 'lifmunk', 'gumoss', 'herbil', 'clovee'],
+        medium: ['gorirat', 'eikthyrdeer', 'croajiro'],
+        boss: ['gorirat', 'mammorest'],
+      },
+      desert: {
+        small: ['pupperai', 'mau', 'rushoar'],
+        medium: ['fenglope', 'anubis'],
+        boss: ['anubis', 'kingpaca'],
+      },
+      twilight: {
+        small: ['depresso', 'daedream', 'hoocrates', 'purple_slime', 'illuminant_slime', 'cave_bat'],
+        medium: ['nox', 'croajiro_noct', 'illuminant_bat', 'demon_eye', 'enchanted_sword'],
+        boss: ['eye_of_cthulhu', 'anubis'],
+      },
+      cinder: {
+        small: ['foxparks', 'rooby', 'flambelle', 'red_slime'],
+        medium: ['fuack_ignis', 'tanzee_ignis', 'enchanted_sword'],
+        boss: ['fuack_ignis', 'tanzee_ignis'],
+      },
+      frost: {
+        small: ['pengullet', 'jolthog_cryst', 'mau_cryst', 'lapure'],
+        medium: ['pengullet_lux', 'sibelyx', 'fuack'],
+        boss: ['sibelyx_primo', 'kingpaca_cryst'],
+      },
+    };
+
+    const needed = Math.min(3, desiredNearby - nearbyCount);
+    for (let k = 0; k < needed; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 28 + Math.random() * 54;
+      const sx = playerPos.x + Math.cos(ang) * dist;
+      const sz = playerPos.z + Math.sin(ang) * dist;
+      const gy = world.getGroundHeight(sx, sz);
+      if (gy < 1.35 || gy > 42) continue;
+      if (Math.hypot(sx, sz - 42) < 16) continue;
+
+      const bw = getBiomeWeights(sx, sz);
+      let dominantBiome = 'emerald';
+      let bestW = bw.emerald;
+      (Object.keys(bw) as (keyof typeof bw)[]).forEach((bk) => {
+        if (bw[bk] > bestW) {
+          bestW = bw[bk];
+          dominantBiome = bk;
+        }
+      });
+
+      const tiers = biomeTiers[dominantBiome] ?? biomeTiers.emerald;
+      const isl = getIslandAtWorldPos(sx, sz);
+      const nearStarter = Math.hypot(sx, sz - 34) < 120;
+
+      const roll = Math.random();
+      const spawnBoss = !hasNearbyBoss && !nearStarter && roll < 0.08;
+      const pool = spawnBoss
+        ? tiers.boss
+        : roll < 0.76 || nearStarter
+        ? tiers.small
+        : tiers.medium;
+      const sp = pool[Math.floor(Math.random() * pool.length)];
+      const minLv = nearStarter ? 1 : isl.levelRange[0];
+      const maxLv = nearStarter ? 4 : isl.levelRange[1];
+      const lvl = spawnBoss
+        ? maxLv + 4 + Math.floor(Math.random() * 5)
+        : minLv + Math.floor(Math.random() * Math.max(1, maxLv - minLv + 1));
+
+      const spawned = this.spawnWildPal(sp, lvl, sx, gy, sz, spawnBoss);
+      spawned.isDynamicStream = true;
+      spawned.zonePool = [...tiers.small, ...tiers.medium];
+      spawned.levelRange = [minLv, maxLv];
+      if (spawnBoss) hasNearbyBoss = true;
+    }
+  }
+
+  private getSkillCombatBand(caster: ActiveWorldPal): {
+    desiredDist: number;
+    minDist: number;
+    maxCastDist: number;
+  } {
+    const spec = PAL_SPECIES[caster.speciesId];
+    const skills = spec.activeSkills && spec.activeSkills.length > 0 ? spec.activeSkills : [];
+    const sk = skills[0];
+    if (!sk) {
+      return { desiredDist: 10.5, minDist: 6.2, maxCastDist: 20 };
+    }
+    const lower = sk.name.toLowerCase();
+    const isDash =
+      lower.includes('roly poly') ||
+      lower.includes('charge') ||
+      lower.includes('rush') ||
+      lower.includes('uppercut') ||
+      lower.includes('flurry') ||
+      lower.includes('slam') ||
+      lower.includes('slide') ||
+      lower.includes('tempest');
+    if (isDash) {
+      return { desiredDist: 6.5, minDist: 3.4, maxCastDist: 15 };
+    }
+    const rawMax = Math.max(900, sk.rangeMax || 1500) / 100;
+    const maxCastDist = THREE.MathUtils.clamp(rawMax, 13, 24);
+    const desiredDist = THREE.MathUtils.clamp(maxCastDist * 0.68, 8.5, 16.5);
+    return {
+      desiredDist,
+      minDist: desiredDist * 0.62,
+      maxCastDist,
+    };
   }
 
   private findDryGroundPos(
@@ -1343,7 +1544,7 @@ export class PalAIManager {
         x: p.pos.x,
         y: p.pos.y,
         z: p.pos.z,
-        radius: p.isAlpha ? 1.45 : 0.65,
+        radius: p.isAlpha ? 1.85 : 0.92,
       });
     }
     return list;
@@ -2879,6 +3080,47 @@ export class PalAIManager {
     };
   }
 
+  public getAimCaptureDetails(
+    camera: THREE.PerspectiveCamera,
+    playerPos: THREE.Vector3,
+    sphereTier: SphereTier
+  ): {
+    speciesId: PalSpeciesId;
+    name: string;
+    level: number;
+    catchPct: number;
+    isBackThrow: boolean;
+    isStunned: boolean;
+  } | null {
+    let best: ActiveWorldPal | null = null;
+    let bestScore = Infinity;
+    camera.getWorldDirection(_camDir);
+
+    for (const p of this.worldPals) {
+      if (p.hiddenForCapture || !p.rig.root.visible || p.isDead || p.hp <= 0 || p.isStranger) continue;
+      const dist = p.pos.distanceTo(playerPos);
+      if (dist > 34) continue;
+      _projVec.set(p.pos.x, p.pos.y + 1.0, p.pos.z).sub(camera.position).normalize();
+      const angle = Math.acos(THREE.MathUtils.clamp(_camDir.dot(_projVec), -1, 1));
+      if (angle < 0.45 && dist * (1 + angle * 3) < bestScore) {
+        bestScore = dist * (1 + angle * 3);
+        best = p;
+      }
+    }
+
+    if (!best) return null;
+    const spec = PAL_SPECIES[best.speciesId];
+    const details = this.computeCaptureDetails(best, sphereTier, playerPos);
+    return {
+      speciesId: best.speciesId,
+      name: best.isAlpha ? `Alpha ${spec.name}` : spec.name,
+      level: best.level,
+      catchPct: Math.round(details.chance * 100),
+      isBackThrow: details.isBackThrow,
+      isStunned: details.isStunned,
+    };
+  }
+
   public getTargetedHarvestNode(
     camera: THREE.PerspectiveCamera,
     playerPos: THREE.Vector3,
@@ -2929,13 +3171,14 @@ export class PalAIManager {
   }
 
   public getActiveBossBanner(playerPos: THREE.Vector3): BossBannerUi | null {
+    const inCave = Math.abs(playerPos.z - 48000) < 350;
     let closest: ActiveWorldPal | null = null;
-    let bestDist = 35;
+    let bestDist = inCave ? 56 : 36;
     for (const p of this.worldPals) {
       if (p.isDead || p.hp <= 0 || !p.isAlpha || p.hiddenForCapture) continue;
       const d = p.pos.distanceTo(playerPos);
-      const isFighting = p.aiState === 'aggro' || p.hp < p.maxHp;
-      if (d <= 35 && (isFighting || d <= 22) && d < bestDist) {
+      const isFighting = p.aiState === 'aggro' || p.hp < p.maxHp || Boolean(p.isBossCaveGuardian);
+      if (d <= bestDist && (isFighting || d <= 22)) {
         bestDist = d;
         closest = p;
       }
@@ -3083,6 +3326,11 @@ export class PalAIManager {
     precomputedDynamics?: DynamicEntityCollider[]
   ): { floatingDamages: FloatingDamage[]; captureWobbles: CaptureWobbleUi[] } {
     this.aiTick = (this.aiTick + 1) % 3;
+    this.streamCheckTick++;
+    if (this.streamCheckTick >= 28) {
+      this.streamCheckTick = 0;
+      this.ensureNearbyBiomePals(playerPos, world);
+    }
     if (this.lastPlayerTargetNodeTimer > 0) {
       this.lastPlayerTargetNodeTimer = Math.max(0, this.lastPlayerTargetNodeTimer - dt);
     }
@@ -3101,7 +3349,7 @@ export class PalAIManager {
           if (p.deathFadeTimer <= 0) {
             p.rig.root.visible = false;
             callbacks.onPalDefeated(p);
-            if (p.isRaider || p.isStranger) {
+            if (p.isRaider || p.isStranger || p.isDynamicStream || p.isBossCaveGuardian) {
               this.group.remove(p.rig.root);
               this.worldPals.splice(idx, 1);
               continue;
@@ -3154,7 +3402,12 @@ export class PalAIManager {
       if (p.hiddenForCapture) continue;
 
       const distSq = p.pos.distanceToSquared(playerPos);
-      if (distSq > 115 * 115) {
+      const isBossInCave = Boolean(p.isBossCaveGuardian);
+      if (!isBossInCave && distSq > 115 * 115) {
+        p.rig.root.visible = false;
+        continue;
+      }
+      if (isBossInCave && Math.abs(playerPos.z - 48000) >= 350) {
         p.rig.root.visible = false;
         continue;
       }
@@ -3323,8 +3576,10 @@ export class PalAIManager {
 
       const spec = PAL_SPECIES[p.speciesId];
 
-      // Calm Spawn Grace (first 15s) & 35m Base Safe Zone keep non-raiders passive
-      if (isCalmGrace && !p.isRaider) {
+      // Calm Spawn Grace (first 15s) & 35m Base Safe Zone keep overworld non-raiders passive
+      if (p.isBossCaveGuardian) {
+        if (distToPlayer < 44) p.aiState = 'aggro';
+      } else if (isCalmGrace && !p.isRaider) {
         if (p.aiState === 'aggro') p.aiState = 'wander';
       } else if (playerInBaseSafeZone && !p.isRaider) {
         if (p.aiState === 'aggro') p.aiState = 'wander';
@@ -3332,12 +3587,12 @@ export class PalAIManager {
         if (p.isStranger) {
           if (distToPlayer < 24) p.aiState = 'aggro';
           else if (p.aiState === 'aggro' && distToPlayer > 40) p.aiState = 'wander';
-        } else if (p.isAlpha && distToPlayer < 17) {
+        } else if (p.isAlpha && distToPlayer < 19) {
           if (!this.hasActiveWildAggro(p.uid)) {
             p.aiState = 'aggro';
           }
         }
-        if (!p.isRaider && !p.isStranger && p.aiState === 'aggro' && distToPlayer > 36) {
+        if (!p.isRaider && !p.isStranger && p.aiState === 'aggro' && distToPlayer > 38) {
           p.aiState = 'wander';
         }
       }
@@ -3392,15 +3647,32 @@ export class PalAIManager {
         const dist = Math.hypot(dx, dz) || 1;
         p.yaw = Math.atan2(dx, dz);
 
-        if (dist > 6.5) {
-          moveSpeed = spec.speed * (p.isRaider ? 0.85 : 0.72);
-          nextX += (dx / dist) * moveSpeed * dt;
-          nextZ += (dz / dist) * moveSpeed * dt;
+        const band = this.getSkillCombatBand(p);
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        const strafeSign = (idx % 2 === 0 ? 1 : -1) * Math.sin(elapsed * 0.8 + idx);
+        const strafeX = -dirZ * strafeSign;
+        const strafeZ = dirX * strafeSign;
+
+        if (dist > band.desiredDist) {
+          moveSpeed = spec.speed * (p.isRaider || p.isBossCaveGuardian ? 0.92 : 0.78);
+          nextX += (dirX + strafeX * 0.28) * moveSpeed * dt;
+          nextZ += (dirZ + strafeZ * 0.28) * moveSpeed * dt;
+        } else if (dist < band.minDist) {
+          // Ranged standoff backpedal + lateral circle so fighters do NOT clump body-to-body
+          moveSpeed = spec.speed * 0.65;
+          nextX += (-dirX * 0.82 + strafeX * 0.55) * moveSpeed * dt;
+          nextZ += (-dirZ * 0.82 + strafeZ * 0.55) * moveSpeed * dt;
+        } else {
+          // Comfortable skill firing orbit
+          moveSpeed = spec.speed * 0.42;
+          nextX += strafeX * moveSpeed * dt;
+          nextZ += strafeZ * moveSpeed * dt;
         }
 
         p.attackCooldown -= dt;
-        if (p.attackCooldown <= 0 && dist < 24) {
-          p.attackCooldown = p.isAlpha ? 1.8 : 2.35;
+        if (p.attackCooldown <= 0 && dist < band.maxCastDist) {
+          p.attackCooldown = p.isAlpha ? 1.65 : 2.15;
           if ((spec.activeSkills?.length ?? 0) > 0) {
             this.startPalSkill(p, target, false);
           } else {
@@ -3688,20 +3960,38 @@ export class PalAIManager {
         nextCX = playerPos.x + followOffsetX;
         nextCZ = playerPos.z + followOffsetZ;
         c.pos.set(nextCX, playerPos.y, nextCZ);
-      } else if (targetEnemy && distToPlayer < 26) {
+      } else if (targetEnemy && distToPlayer < 30) {
         const dx = targetEnemy.pos.x - c.pos.x;
         const dz = targetEnemy.pos.z - c.pos.z;
         const d = Math.hypot(dx, dz) || 1;
         c.yaw = Math.atan2(dx, dz);
         const starveSpeedMult = c.hunger <= 0 ? 0.5 : 1.0;
-        if (d > 5.5) {
+
+        const band = this.getSkillCombatBand(c);
+        const dirX = dx / d;
+        const dirZ = dz / d;
+        const strafeSign = (cIdx % 2 === 0 ? 1 : -1) * Math.cos(elapsed * 0.9 + cIdx * 1.3);
+        const strafeX = -dirZ * strafeSign;
+        const strafeZ = dirX * strafeSign;
+
+        if (d > band.desiredDist) {
           moveSpeed = spec.speed * 0.95 * starveSpeedMult;
-          nextCX += (dx / d) * moveSpeed * dt;
-          nextCZ += (dz / d) * moveSpeed * dt;
+          nextCX += (dirX + strafeX * 0.28) * moveSpeed * dt;
+          nextCZ += (dirZ + strafeZ * 0.28) * moveSpeed * dt;
+        } else if (d < band.minDist) {
+          // Maintain ranged combat standoff so squad Pals spread around and fire ranged skills
+          moveSpeed = spec.speed * 0.72 * starveSpeedMult;
+          nextCX += (-dirX * 0.8 + strafeX * 0.6) * moveSpeed * dt;
+          nextCZ += (-dirZ * 0.8 + strafeZ * 0.6) * moveSpeed * dt;
+        } else {
+          moveSpeed = spec.speed * 0.45 * starveSpeedMult;
+          nextCX += strafeX * moveSpeed * dt;
+          nextCZ += strafeZ * moveSpeed * dt;
         }
+
         c.attackCooldown -= dt;
-        if (c.attackCooldown <= 0 && d < 22) {
-          c.attackCooldown = spec.isMultiPower ? 1.1 : 1.45;
+        if (c.attackCooldown <= 0 && d < band.maxCastDist) {
+          c.attackCooldown = spec.isMultiPower ? 1.1 : 1.4;
           if ((spec.activeSkills?.length ?? 0) > 0) {
             this.startPalSkill(c, targetEnemy.pos, true);
           } else {
@@ -3915,11 +4205,19 @@ export class PalAIManager {
         const dz = nearbyRaider.pos.z - w.pos.z;
         const d = Math.hypot(dx, dz) || 1;
         w.yaw = Math.atan2(dx, dz);
+        const band = this.getSkillCombatBand(w);
+        const dirX = dx / d;
+        const dirZ = dz / d;
+        const strafeSign = wIdx % 2 === 0 ? 1 : -1;
         let spd = 0;
-        if (d > 6) {
-          spd = spec.speed * 0.8;
-          nextWX += (dx / d) * spd * dt;
-          nextWZ += (dz / d) * spd * dt;
+        if (d > band.desiredDist) {
+          spd = spec.speed * 0.85;
+          nextWX += dirX * spd * dt;
+          nextWZ += dirZ * spd * dt;
+        } else if (d < band.minDist) {
+          spd = spec.speed * 0.62;
+          nextWX += (-dirX * 0.78 - dirZ * strafeSign * 0.5) * spd * dt;
+          nextWZ += (-dirZ * 0.78 + dirX * strafeSign * 0.5) * spd * dt;
         }
         if (w.skillCooldowns) {
           for (const k of Object.keys(w.skillCooldowns)) {
@@ -3927,8 +4225,8 @@ export class PalAIManager {
           }
         }
         w.attackCooldown -= dt;
-        if (w.attackCooldown <= 0 && d < 20) {
-          w.attackCooldown = 1.6;
+        if (w.attackCooldown <= 0 && d < band.maxCastDist) {
+          w.attackCooldown = 1.55;
           if ((spec.activeSkills?.length ?? 0) > 0) {
             this.startPalSkill(w, nearbyRaider.pos, true);
           } else {

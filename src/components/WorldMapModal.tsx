@@ -598,7 +598,7 @@ export function WorldMapModal({
             {habitatSpec && (
               <div
                 data-map-interactive="true"
-                className="bg-slate-950/92 backdrop-blur-md border border-white/15 rounded-xl p-3 shadow-2xl space-y-2.5 min-w-[205px]"
+                className="bg-slate-950/95 border border-white/15 rounded-xl p-3 shadow-2xl space-y-2.5 min-w-[205px]"
               >
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
                   <div className="flex items-center gap-2 min-w-0">
@@ -636,7 +636,7 @@ export function WorldMapModal({
             {selectedBoss && (
               <div
                 data-map-interactive="true"
-                className="bg-slate-950/95 backdrop-blur-md border border-white/20 rounded-xl p-3 shadow-2xl flex items-center gap-3"
+                className="bg-slate-950/95 border border-white/20 rounded-xl p-3 shadow-2xl flex items-center gap-3"
               >
                 <CreaturePortrait speciesId={selectedBoss.speciesId} size={46} className="shrink-0" />
                 <div className="min-w-0 flex-1 space-y-1">

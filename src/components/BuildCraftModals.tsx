@@ -451,7 +451,7 @@ export function BuildCraftModals({
     tab === 'workbench'
       ? { title: 'Crafting Bench', sub: hud.nearWorkbench ? 'Bench Active · All Recipes Available' : 'Field Craft · Stand Near Bench [F] for Advanced Gear', Icon: Wrench, accent: 'text-amber-300' }
       : tab === 'palbox'
-      ? { title: 'Home Terminal & Pet Box', sub: `Party ${partyPals.length}/5 · Camp ${basePals.length}/10 · Box ${boxPals.length}`, Icon: Users, accent: 'text-cyan-300' }
+      ? { title: 'Home Terminal & Pet Box', sub: `Party ${partyPals.length}/${hud.maxPartySize} · Camp ${basePals.length}/10 · Box ${boxPals.length}`, Icon: Users, accent: 'text-cyan-300' }
       : tab === 'incubator'
       ? { title: 'Egg Incubator Machine', sub: '5:00 Hatch Dome · Campfire Nearby Grants +50% Speed', Icon: Sparkles, accent: 'text-pink-300' }
       : tab === 'tech'
@@ -832,9 +832,12 @@ export function BuildCraftModals({
             <div className="space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/75 border border-white/10 rounded-xl p-3">
                 <div className="text-xs text-slate-300 font-mono-num">
-                  Party: <strong className="text-white">{partyPals.length}/5</strong> · Camp Helpers:{' '}
+                  Party: <strong className="text-white">{partyPals.length}/{hud.maxPartySize}</strong> · Camp Helpers:{' '}
                   <strong className="text-white">{basePals.length}/10</strong> · Box:{' '}
                   <strong className="text-white">{boxPals.length}</strong>
+                  <span className="text-sky-300 ml-2 font-sans">
+                    (Squad {hud.maxActiveSquad} Out · Unlocks 5 Party Lv.4, 6 Lv.8)
+                  </span>
                   {!hud.hasPalbox && (
                     <span className="text-amber-300 ml-2 font-sans">
                       Place a Home Terminal [B] to unlock Camp Helpers!
@@ -873,10 +876,12 @@ export function BuildCraftModals({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                {/* Left Column: 5-Slot Party Cards (Image 2 diagonal empty slot motif + live portrait cards) */}
+                {/* Left Column: Dynamic 4-6 Slot Party Cards */}
                 <div className="lg:col-span-3 bg-slate-950/85 border border-white/15 rounded-xl p-3 space-y-2">
-                  <div className="text-xs font-semibold text-sky-300">Party</div>
-                  {[0, 1, 2, 3, 4].map((slotIdx) => {
+                  <div className="text-xs font-semibold text-sky-300">
+                    Party ({partyPals.length}/{hud.maxPartySize})
+                  </div>
+                  {Array.from({ length: hud.maxPartySize }, (_, slotIdx) => slotIdx).map((slotIdx) => {
                     const p = partyPals[slotIdx];
                     if (!p) {
                       return (
@@ -913,9 +918,13 @@ export function BuildCraftModals({
                           <div className="flex items-center gap-1.5 text-xs">
                             <span className="font-mono-num text-[10px] text-slate-300 shrink-0">Lv.{p.level}</span>
                             <span className="font-semibold text-white truncate">{p.nickname}</span>
-                            {isKo && (
+                            {isKo ? (
                               <span className="text-[9px] font-mono-num text-rose-300 font-bold shrink-0">KO</span>
-                            )}
+                            ) : (p.healTimerSec ?? 0) > 0 ? (
+                              <span className="text-[9px] font-mono-num text-emerald-300 font-bold shrink-0">
+                                +{Math.ceil(p.healTimerSec!)}s
+                              </span>
+                            ) : null}
                           </div>
                           <div className="w-full h-1.5 bg-slate-800 rounded-sm overflow-hidden">
                             <div
@@ -1186,15 +1195,17 @@ export function BuildCraftModals({
                             onRevivePal && (
                               <button
                                 type="button"
-                                disabled={totalFood <= 0}
+                                disabled={totalFood <= 0 || (selectedPal.healTimerSec ?? 0) > 0}
                                 onClick={() => onRevivePal(selectedPal.uid)}
                                 className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                               >
-                                {totalFood <= 0
+                                {(selectedPal.healTimerSec ?? 0) > 0
+                                  ? `Healing ${selectedPal.nickname}... (${Math.ceil(selectedPal.healTimerSec!)}s)`
+                                  : totalFood <= 0
                                   ? 'Need Food (Berries / Apples / Mutton / Skewers)'
                                   : selectedPal.hp <= 0
-                                  ? `Revive ${selectedPal.nickname} to Full Life (1 Food)`
-                                  : `Heal & Feed ${selectedPal.nickname} (1 Food)`}
+                                  ? `Revive ${selectedPal.nickname} (1 Food · 12s)`
+                                  : `Heal & Feed ${selectedPal.nickname} (1 Food · 8s)`}
                               </button>
                             )}
 

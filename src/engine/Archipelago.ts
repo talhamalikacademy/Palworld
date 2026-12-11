@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {
+  BOSS_CAVES,
+  BossCaveConfig,
   CLUSTER_HUBS,
   EGG_SPECS,
   EggKind,
@@ -149,6 +151,30 @@ export interface WalkableDeck {
   endY: number;
 }
 
+export interface BossCavePortal {
+  cfg: BossCaveConfig;
+  x: number;
+  y: number;
+  z: number;
+  exitX: number;
+  exitY: number;
+  exitZ: number;
+  entranceGroup: THREE.Group;
+  arenaGroup: THREE.Group;
+  portalRing: THREE.Mesh;
+  exitRing: THREE.Mesh;
+}
+
+interface StreamedTerrainChunk {
+  key: string;
+  cx: number;
+  cz: number;
+  mesh: THREE.Mesh;
+  heights: Float32Array;
+  propGroup: THREE.Group;
+  colliders: CylinderCollider[];
+}
+
 export class Archipelago {
   public readonly group = new THREE.Group();
   public readonly updrafts: UpdraftZone[] = [];
@@ -160,6 +186,7 @@ export class Archipelago {
   public readonly staticColliders: CylinderCollider[] = [];
   public readonly caveRoofVolumes: CaveRoofVolume[] = [];
   public readonly walkableDecks: WalkableDeck[] = [];
+  public readonly bossCavePortals: BossCavePortal[] = [];
   private colliderGrid = new Map<string, CylinderCollider[]>();
   private harvestColliderMap = new Map<string, CylinderCollider>();
   private turbineRotors: THREE.Object3D[] = [];
@@ -177,14 +204,45 @@ export class Archipelago {
   private worldTreeParticles: THREE.Points | null = null;
   private updateTick = 0;
   private oceanMesh: THREE.Mesh | null = null;
+  private terrainMat!: THREE.MeshStandardMaterial;
   private terrainChunks: { cx: number; cz: number; mesh: THREE.Mesh }[] = [];
   private terrainGridHeights: Float32Array | null = null;
+  private streamedChunks = new Map<string, StreamedTerrainChunk>();
+  private lastStreamCenterKey = '';
+  private readonly streamChunkSize = 220;
+  private readonly streamChunkSegs = 44;
   private readonly starterChunkW = 560;
   private readonly starterChunkD = 560;
   private readonly starterChunkCX = 0;
   private readonly starterChunkCZ = -40;
   private readonly terrainSegX = 140;
   private readonly terrainSegZ = 140;
+  private sharedStreamWoodMat = new THREE.MeshStandardMaterial({
+    map: getBarkTexture(),
+    bumpMap: getBarkBumpTexture(),
+    bumpScale: 0.25,
+    roughness: 0.92,
+  });
+  private sharedStreamStoneMat = new THREE.MeshStandardMaterial({
+    map: getRockAlbedoTexture(),
+    bumpMap: getRockBumpTexture(),
+    bumpScale: 0.36,
+    roughness: 0.92,
+  });
+  private sharedStreamRuinMat = new THREE.MeshStandardMaterial({
+    map: getStoneRuinTexture(),
+    color: 0x8b949e,
+    roughness: 0.89,
+  });
+  private sharedCottageWallMat = new THREE.MeshStandardMaterial({ color: 0xe7dec8, roughness: 0.86 });
+  private sharedCottageRoofMat = new THREE.MeshStandardMaterial({ color: 0x7c3e26, roughness: 0.84 });
+  private sharedCottageTimberMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.9 });
+  private sharedWindowGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.85,
+    roughness: 0.3,
+  });
 
   // Shared Shrine materials so 110 statues render with minimal WebGL state changes
   private shrineCrystalLockedMat = new THREE.MeshStandardMaterial({
@@ -244,12 +302,14 @@ export class Archipelago {
 
     this.buildOcean();
     this.buildAllIslands();
+    this.updateStreamedChunks(0, 20);
     this.buildEmeraldRuinsLandmarks();
     this.buildZephyrWindTurbines();
     this.buildCinderpeakVolcanoDetails();
     this.buildFrostcrownWorldTree();
     this.buildNewCountryLandmarks();
     this.buildCaves();
+    this.buildBossCaves();
     this.buildShrines();
     this.buildStrangerJails();
     this.buildWorldChests();
@@ -262,25 +322,34 @@ export class Archipelago {
     scene.add(this.group);
   }
 
+  private insertColliderToGrid(c: CylinderCollider) {
+    const cell = 16;
+    const r = c.radius + 0.5;
+    const minGx = Math.floor((c.x - r) / cell);
+    const maxGx = Math.floor((c.x + r) / cell);
+    const minGz = Math.floor((c.z - r) / cell);
+    const maxGz = Math.floor((c.z + r) / cell);
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const key = `${gx},${gz}`;
+        let arr = this.colliderGrid.get(key);
+        if (!arr) {
+          arr = [];
+          this.colliderGrid.set(key, arr);
+        }
+        arr.push(c);
+      }
+    }
+  }
+
   private rebuildColliderGrid() {
     this.colliderGrid.clear();
-    const cell = 16;
     for (const c of this.staticColliders) {
-      const r = c.radius + 0.5;
-      const minGx = Math.floor((c.x - r) / cell);
-      const maxGx = Math.floor((c.x + r) / cell);
-      const minGz = Math.floor((c.z - r) / cell);
-      const maxGz = Math.floor((c.z + r) / cell);
-      for (let gx = minGx; gx <= maxGx; gx++) {
-        for (let gz = minGz; gz <= maxGz; gz++) {
-          const key = `${gx},${gz}`;
-          let arr = this.colliderGrid.get(key);
-          if (!arr) {
-            arr = [];
-            this.colliderGrid.set(key, arr);
-          }
-          arr.push(c);
-        }
+      this.insertColliderToGrid(c);
+    }
+    for (const chunk of this.streamedChunks.values()) {
+      for (const c of chunk.colliders) {
+        this.insertColliderToGrid(c);
       }
     }
   }
@@ -313,31 +382,78 @@ export class Archipelago {
     return getIslandAtWorldPos(x, z);
   }
 
+  private sampleBilinearGrid(
+    h: Float32Array,
+    cx: number,
+    cz: number,
+    width: number,
+    depth: number,
+    segX: number,
+    segZ: number,
+    x: number,
+    z: number
+  ): number | null {
+    const localX = x - cx + width * 0.5;
+    const localZ = z - cz + depth * 0.5;
+    if (localX < 0 || localX > width || localZ < 0 || localZ > depth) return null;
+    const cols = segX + 1;
+    const fx = (localX / width) * segX;
+    const fz = (localZ / depth) * segZ;
+    const ix = Math.min(segX - 1, Math.max(0, Math.floor(fx)));
+    const iz = Math.min(segZ - 1, Math.max(0, Math.floor(fz)));
+    const u = fx - ix;
+    const v = fz - iz;
+    const h00 = h[iz * cols + ix];
+    const h10 = h[iz * cols + ix + 1];
+    const h01 = h[(iz + 1) * cols + ix];
+    const h11 = h[(iz + 1) * cols + ix + 1];
+    if (u + v <= 1) {
+      return h00 + u * (h10 - h00) + v * (h01 - h00);
+    }
+    return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+  }
+
   public getGroundHeight(x: number, z: number): number {
-    if (this.terrainGridHeights) {
-      const width = this.starterChunkW;
-      const depth = this.starterChunkD;
-      const localX = x - this.starterChunkCX + width * 0.5;
-      const localZ = z - this.starterChunkCZ + depth * 0.5;
-      if (localX >= 0 && localX <= width && localZ >= 0 && localZ <= depth) {
-        const segX = this.terrainSegX;
-        const segZ = this.terrainSegZ;
-        const cols = segX + 1;
-        const fx = (localX / width) * segX;
-        const fz = (localZ / depth) * segZ;
-        const ix = Math.min(segX - 1, Math.max(0, Math.floor(fx)));
-        const iz = Math.min(segZ - 1, Math.max(0, Math.floor(fz)));
-        const u = fx - ix;
-        const v = fz - iz;
-        const h = this.terrainGridHeights;
-        const h00 = h[iz * cols + ix];
-        const h10 = h[iz * cols + ix + 1];
-        const h01 = h[(iz + 1) * cols + ix];
-        const h11 = h[(iz + 1) * cols + ix + 1];
-        if (u + v <= 1) {
-          return h00 + u * (h10 - h00) + v * (h01 - h00);
+    if (Math.abs(z - 48000) < 350) {
+      for (let i = 0; i < this.bossCavePortals.length; i++) {
+        const p = this.bossCavePortals[i];
+        if (Math.hypot(x - p.cfg.arenaX, z - p.cfg.arenaZ) < 64) {
+          return p.cfg.arenaY;
         }
-        return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+      }
+    }
+    if (this.terrainGridHeights) {
+      const starterY = this.sampleBilinearGrid(
+        this.terrainGridHeights,
+        this.starterChunkCX,
+        this.starterChunkCZ,
+        this.starterChunkW,
+        this.starterChunkD,
+        this.terrainSegX,
+        this.terrainSegZ,
+        x,
+        z
+      );
+      if (starterY !== null) return starterY;
+    }
+    if (this.streamedChunks.size > 0) {
+      const scSize = this.streamChunkSize;
+      const scx = Math.round(x / scSize);
+      const scz = Math.round(z / scSize);
+      const sChunk = this.streamedChunks.get(`${scx},${scz}`);
+      if (sChunk) {
+        const streamedY = this.sampleBilinearGrid(
+          sChunk.heights,
+          scx * scSize,
+          scz * scSize,
+          scSize,
+          scSize,
+          this.streamChunkSegs,
+          this.streamChunkSegs,
+          x,
+          z
+        );
+        if (streamedY !== null) return streamedY;
       }
     }
     return sampleContinentGroundHeight(x, z);
@@ -387,7 +503,7 @@ export class Archipelago {
 
           float fresnel = pow(1.0 - max(dot(viewDir, waterNorm), 0.0), 4.0);
 
-          float dayWeight = clamp(dot(uHorizonColor, vec3(0.3, 0.59, 0.11)) * 1.35, 0.34, 1.0);
+          float dayWeight = clamp(dot(uHorizonColor, vec3(0.3, 0.59, 0.11)) * 1.35, 0.05, 1.0);
           vec3 deepWater = vec3(0.03, 0.19, 0.34) * dayWeight;
           vec3 coastalWater = vec3(0.07, 0.45, 0.54) * dayWeight;
           vec3 skyReflect = mix(coastalWater, uHorizonColor * 0.98, 0.72);
@@ -429,7 +545,8 @@ export class Archipelago {
     segZ: number,
     mat: THREE.MeshStandardMaterial,
     recordGrid: boolean,
-    suppressStarterOverlap = false
+    visualDropOffset = 0,
+    outHeights?: Float32Array
   ): THREE.Mesh {
     const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
     geo.rotateX(-Math.PI / 2);
@@ -462,7 +579,7 @@ export class Archipelago {
 
     const tmpCol = new THREE.Color();
     const biomeCol = new THREE.Color();
-    const slopeStep = recordGrid ? 3.0 : 8.0;
+    const slopeStep = recordGrid ? 3.0 : outHeights ? 4.5 : 8.0;
 
     for (let i = 0; i < pos.count; i++) {
       const wx = pos.getX(i) + cx;
@@ -471,12 +588,16 @@ export class Archipelago {
       if (recordGrid) {
         this.terrainGridHeights![i] = wy;
       }
-      if (
-        suppressStarterOverlap &&
-        Math.abs(wx - this.starterChunkCX) < this.starterChunkW * 0.48 &&
-        Math.abs(wz - this.starterChunkCZ) < this.starterChunkD * 0.48
-      ) {
-        wy -= 1.25;
+      if (outHeights) {
+        outHeights[i] = wy;
+        if (
+          Math.abs(wx - this.starterChunkCX) < this.starterChunkW * 0.495 &&
+          Math.abs(wz - this.starterChunkCZ) < this.starterChunkD * 0.495
+        ) {
+          wy -= 0.48;
+        }
+      } else if (visualDropOffset !== 0) {
+        wy += visualDropOffset;
       }
       pos.setY(i, wy);
 
@@ -580,6 +701,7 @@ export class Archipelago {
       roughness: 0.92,
       metalness: 0.02,
     });
+    this.terrainMat = mat;
 
     // 1. High-resolution 4m Starter Basin Mesh (Plateau of Beginnings, Gorge Stairs, Emerald Valley)
     const starterMesh = this.buildTerrainChunkMesh(
@@ -591,18 +713,17 @@ export class Archipelago {
       this.terrainSegZ,
       mat,
       true,
-      false
+      0
     );
     this.terrainChunks.push({ cx: this.starterChunkCX, cz: this.starterChunkCZ, mesh: starterMesh });
 
-    // 2. Regional Continent Chunks covering all 17 Hubs + 3 Outer Sanctuary Atolls
-    const regionCenters: { cx: number; cz: number; size: number; segs: number; suppressStarter?: boolean }[] =
+    // 2. Regional Horizon Chunks dropped -0.75m so active 5x5 streamedChunks handle local footsteps cleanly without z-fighting
+    const regionCenters: { cx: number; cz: number; size: number; segs: number }[] =
       CLUSTER_HUBS.map((hub) => ({
         cx: hub.centerX,
         cz: hub.centerZ,
         size: hub.clusterId <= 2 ? 1400 : 2800,
         segs: hub.clusterId <= 2 ? 72 : 84,
-        suppressStarter: hub.clusterId === 0,
       }));
     regionCenters.push(
       { cx: -11600, cz: -6600, size: 1100, segs: 40 },
@@ -620,9 +741,290 @@ export class Archipelago {
         rc.segs,
         mat,
         false,
-        Boolean(rc.suppressStarter)
+        -0.75
       );
       this.terrainChunks.push({ cx: rc.cx, cz: rc.cz, mesh });
+    }
+  }
+
+  private buildStreamedChunkProps(
+    cx: number,
+    cz: number,
+    heights: Float32Array
+  ): { propGroup: THREE.Group; colliders: CylinderCollider[] } {
+    const propGroup = new THREE.Group();
+    const colliders: CylinderCollider[] = [];
+    const scSize = this.streamChunkSize;
+    const worldCx = cx * scSize;
+    const worldCz = cz * scSize;
+
+    // Keep handcrafted Starter Basin crisp without extra procedural clutter
+    if (Math.hypot(worldCx - 0, worldCz + 40) < 290) {
+      return { propGroup, colliders };
+    }
+
+    const isBlocked = (wx: number, wz: number): boolean => {
+      if (SHRINE_CONFIGS.some((s) => Math.hypot(wx - s.x, wz - s.z) < 9.5)) return true;
+      if (STRANGER_CAMPS.some((c) => Math.hypot(wx - c.x, wz - c.z) < 12.0)) return true;
+      if (BOSS_CAVES.some((bc) => Math.hypot(wx - bc.overworldX, wz - bc.overworldZ) < 16.0)) return true;
+      if (getTrailMask(wx, wz) > 0.18) return true;
+      return false;
+    };
+
+    const sampleLocalH = (wx: number, wz: number) =>
+      this.sampleBilinearGrid(
+        heights,
+        worldCx,
+        worldCz,
+        scSize,
+        scSize,
+        this.streamChunkSegs,
+        this.streamChunkSegs,
+        wx,
+        wz
+      ) ?? sampleContinentGroundHeight(wx, wz);
+
+    // 1. Villages / Ruined Outposts on dry flat clearings
+    const villageSeed = hash2D(cx * 17.3 + 4.1, cz * 31.7 - 2.9);
+    if (villageSeed > 0.34) {
+      const vx = worldCx + (hash2D(cx * 5.1, cz * 9.3) - 0.5) * 120;
+      const vz = worldCz + (hash2D(cz * 7.7, cx * 3.9) - 0.5) * 120;
+      const vy = sampleLocalH(vx, vz);
+      const slope = Math.hypot(sampleLocalH(vx + 5, vz) - vy, sampleLocalH(vx, vz + 5) - vy) / 5;
+      if (vy > 2.0 && vy < 32 && slope < 0.32 && !isBlocked(vx, vz)) {
+        const bw = getBiomeWeights(vx, vz);
+        const isDesertOrCinder = bw.desert > 0.45 || bw.cinder > 0.45;
+        const houseCount = villageSeed > 0.72 ? 2 : 1;
+
+        for (let h = 0; h < houseCount; h++) {
+          const hx = vx + (h === 0 ? 0 : 12.5);
+          const hz = vz + (h === 0 ? 0 : -8.5);
+          const hy = sampleLocalH(hx, hz);
+          if (hy < 1.8) continue;
+
+          if (isDesertOrCinder && h === 1) {
+            // Ruined stone archway landmark
+            const arch = new THREE.Group();
+            arch.position.set(hx, hy, hz);
+            arch.rotation.y = villageSeed * Math.PI;
+            const pGeo = new THREE.BoxGeometry(1.4, 5.2, 1.4);
+            [-2.4, 2.4].forEach((ox, idx) => {
+              const col = new THREE.Mesh(pGeo, this.sharedStreamRuinMat);
+              col.position.set(ox, 2.5, 0);
+              col.castShadow = true;
+              col.receiveShadow = true;
+              arch.add(col);
+              const worldCol = new THREE.Vector3(ox, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), arch.rotation.y);
+              colliders.push({
+                id: `chunk_${cx}_${cz}_arch_${h}_${idx}`,
+                x: hx + worldCol.x,
+                y: hy,
+                z: hz + worldCol.z,
+                radius: 1.0,
+                height: 5.5,
+              });
+            });
+            const lintel = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.1, 1.7), this.sharedStreamRuinMat);
+            lintel.position.y = 5.3;
+            lintel.castShadow = true;
+            arch.add(lintel);
+            propGroup.add(arch);
+          } else {
+            // Timber-framed Village Cottage
+            const house = new THREE.Group();
+            house.position.set(hx, hy, hz);
+            house.rotation.y = hash2D(hx, hz) * Math.PI * 2;
+            const body = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.8, 4.8), this.sharedCottageWallMat);
+            body.position.y = 1.9;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            house.add(body);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 2.6, 4), this.sharedCottageRoofMat);
+            roof.position.y = 5.05;
+            roof.rotation.y = Math.PI / 4;
+            roof.castShadow = true;
+            house.add(roof);
+            const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.4, 0.95), this.sharedStreamRuinMat);
+            chimney.position.set(1.6, 5.2, -1.0);
+            house.add(chimney);
+            const door = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.2, 0.16), this.sharedCottageTimberMat);
+            door.position.set(0, 1.1, 2.44);
+            house.add(door);
+            [-1.7, 1.7].forEach((wx) => {
+              const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.15), this.sharedWindowGlowMat);
+              win.position.set(wx, 2.15, 2.43);
+              house.add(win);
+            });
+            propGroup.add(house);
+            colliders.push({
+              id: `chunk_${cx}_${cz}_house_${h}`,
+              x: hx,
+              y: hy,
+              z: hz,
+              radius: 3.4,
+              height: 5.8,
+            });
+          }
+        }
+      }
+    }
+
+    // 2. Biome Trees, Crystal Spires & Solid Boulders
+    const treeCount = 14;
+    for (let i = 0; i < treeCount; i++) {
+      const rx = worldCx + (hash2D(cx * 11.7 + i * 2.3, cz * 5.9 + i) - 0.5) * (scSize - 14);
+      const rz = worldCz + (hash2D(cz * 13.1 + i * 3.1, cx * 7.3 + i) - 0.5) * (scSize - 14);
+      const ry = sampleLocalH(rx, rz);
+      if (ry < 1.55 || ry > 36 || isBlocked(rx, rz)) continue;
+      const bw = getBiomeWeights(rx, rz);
+
+      const isBoulder = i >= 9;
+      if (isBoulder) {
+        const sc = 1.4 + hash2D(rx, rz) * 2.1;
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 1), this.sharedStreamStoneMat);
+        rock.position.set(rx, ry + sc * 0.35, rz);
+        rock.scale.set(sc * 1.15, sc * 0.78, sc);
+        rock.rotation.set(i * 0.4, i * 1.2, 0.15);
+        rock.castShadow = true;
+        rock.receiveShadow = true;
+        propGroup.add(rock);
+        colliders.push({
+          id: `chunk_${cx}_${cz}_rock_${i}`,
+          x: rx,
+          y: ry,
+          z: rz,
+          radius: sc * 0.92,
+          height: sc * 1.35,
+        });
+      } else if (bw.cinder > 0.45) {
+        // Volcanic Obsidian Spire
+        const hScale = 5.5 + hash2D(rx, rz) * 4.5;
+        const spire = new THREE.Mesh(
+          new THREE.ConeGeometry(1.6, hScale, 6),
+          new THREE.MeshStandardMaterial({ color: 0x1e1b2e, roughness: 0.42, metalness: 0.35 })
+        );
+        spire.position.set(rx, ry + hScale * 0.42, rz);
+        spire.rotation.z = Math.sin(i) * 0.14;
+        spire.castShadow = true;
+        propGroup.add(spire);
+        colliders.push({
+          id: `chunk_${cx}_${cz}_spire_${i}`,
+          x: rx,
+          y: ry,
+          z: rz,
+          radius: 1.35,
+          height: hScale,
+        });
+      } else {
+        // Biome-Matched Tree (Oak / Maple / Sakura / Pine / Palm)
+        const treeG = new THREE.Group();
+        treeG.position.set(rx, ry, rz);
+        const s = 1.0 + hash2D(rz, rx) * 0.55;
+        treeG.scale.setScalar(s);
+
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 4.8, 7), this.sharedStreamWoodMat);
+        trunk.position.y = 2.4;
+        trunk.castShadow = true;
+        treeG.add(trunk);
+
+        let canopyHex = 0x2f682b;
+        if (bw.frost > 0.42) canopyHex = 0x99c9df;
+        else if (bw.twilight > 0.4) canopyHex = 0x9333ea;
+        else if (isSakuraZone(rx, rz) > 0.25) canopyHex = 0xf472b6;
+        else if (bw.desert > 0.45) canopyHex = 0x4d7c0f;
+        else if (bw.jade > 0.42) canopyHex = 0x15803d;
+        else if (i % 4 === 0) canopyHex = 0xd97706; // warm autumn maple foliage
+
+        const leafMat = new THREE.MeshStandardMaterial({ color: canopyHex, roughness: 0.86 });
+        if (bw.frost > 0.42 || bw.zephyr > 0.45) {
+          const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.3, 3.0, 7), leafMat);
+          c1.position.y = 4.3;
+          c1.castShadow = true;
+          const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.6, 2.4, 7), leafMat);
+          c2.position.y = 5.9;
+          c2.castShadow = true;
+          treeG.add(c1, c2);
+        } else {
+          const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1, 1), leafMat);
+          crown.position.y = 5.2;
+          crown.scale.set(1.2, 0.86, 1.15);
+          crown.castShadow = true;
+          treeG.add(crown);
+        }
+        propGroup.add(treeG);
+        colliders.push({
+          id: `chunk_${cx}_${cz}_tree_${i}`,
+          x: rx,
+          y: ry,
+          z: rz,
+          radius: 0.65 * s,
+          height: 5.5 * s,
+        });
+      }
+    }
+
+    return { propGroup, colliders };
+  }
+
+  public updateStreamedChunks(px: number, pz: number) {
+    // Skip dynamic terrain chunk churn while inside an underground Boss Cave Arena
+    if (Math.abs(pz - 48000) < 350) return;
+
+    const scSize = this.streamChunkSize;
+    const centerCx = Math.round(px / scSize);
+    const centerCz = Math.round(pz / scSize);
+    const centerKey = `${centerCx},${centerCz}`;
+    if (centerKey === this.lastStreamCenterKey && this.streamedChunks.size > 0) return;
+    this.lastStreamCenterKey = centerKey;
+
+    const keepKeys = new Set<string>();
+    const radiusChunks = 2; // 5x5 grid = 1100m x 1100m exact terrain + landmarks
+    let changed = false;
+
+    for (let dz = -radiusChunks; dz <= radiusChunks; dz++) {
+      for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
+        const cx = centerCx + dx;
+        const cz = centerCz + dz;
+        const key = `${cx},${cz}`;
+        keepKeys.add(key);
+        if (this.streamedChunks.has(key)) continue;
+
+        const heights = new Float32Array((this.streamChunkSegs + 1) * (this.streamChunkSegs + 1));
+        const mesh = this.buildTerrainChunkMesh(
+          cx * scSize,
+          cz * scSize,
+          scSize,
+          scSize,
+          this.streamChunkSegs,
+          this.streamChunkSegs,
+          this.terrainMat,
+          false,
+          0,
+          heights
+        );
+        const { propGroup, colliders } = this.buildStreamedChunkProps(cx, cz, heights);
+        this.group.add(propGroup);
+        this.streamedChunks.set(key, { key, cx, cz, mesh, heights, propGroup, colliders });
+        changed = true;
+      }
+    }
+
+    for (const [key, chunk] of this.streamedChunks.entries()) {
+      if (keepKeys.has(key)) continue;
+      this.group.remove(chunk.mesh);
+      chunk.mesh.geometry.dispose();
+      this.group.remove(chunk.propGroup);
+      chunk.propGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+      });
+      this.streamedChunks.delete(key);
+      changed = true;
+    }
+
+    if (changed) {
+      this.rebuildColliderGrid();
     }
   }
 
@@ -902,6 +1304,14 @@ export class Archipelago {
       dummy.scale.set(sx, sy, sx * 0.85);
       dummy.updateMatrix();
       cragInst.setMatrixAt(idx, dummy.matrix);
+      this.staticColliders.push({
+        id: `crag_${idx}`,
+        x: cx,
+        y: cy,
+        z: cz,
+        radius: sx * 0.78,
+        height: Math.max(3.5, sy * 1.45),
+      });
     });
     cragInst.castShadow = true;
     cragInst.receiveShadow = true;
@@ -1172,11 +1582,19 @@ export class Archipelago {
     const toriiY = Math.max(1.5, this.getGroundHeight(toriiX, toriiZ));
     const torii = new THREE.Group();
     torii.position.set(toriiX, toriiY, toriiZ);
-    [-2.4, 2.4].forEach((px) => {
+    [-2.4, 2.4].forEach((px, idx) => {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 7.2, 10), toriiMat);
       post.position.set(px, 3.6, 0);
       post.castShadow = true;
       torii.add(post);
+      this.staticColliders.push({
+        id: `torii_post_${idx}`,
+        x: toriiX + px,
+        y: toriiY,
+        z: toriiZ,
+        radius: 0.5,
+        height: 7.4,
+      });
     });
     const topBeam = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.55, 0.72), toriiMat);
     topBeam.position.y = 7.1;
@@ -1374,6 +1792,176 @@ export class Archipelago {
       });
 
       this.group.add(cave);
+    });
+  }
+
+  private buildBossCaves() {
+    const caveStoneMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.5,
+      color: 0x3b3f4a,
+      roughness: 0.94,
+    });
+    const darkAbyssMat = new THREE.MeshBasicMaterial({ color: 0x05050a });
+    const hallFloorMat = new THREE.MeshStandardMaterial({
+      map: getStoneRuinTexture(),
+      color: 0x262933,
+      roughness: 0.92,
+      metalness: 0.08,
+    });
+    const hallWallMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      color: 0x1f222b,
+      roughness: 0.95,
+    });
+
+    BOSS_CAVES.forEach((cfg) => {
+      // 1. Overworld Rugged Rock Cavern Archway
+      const gy = Math.max(1.5, this.getGroundHeight(cfg.overworldX, cfg.overworldZ));
+      const entGroup = new THREE.Group();
+      entGroup.position.set(cfg.overworldX, gy, cfg.overworldZ);
+
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(3.8, 1.45, 9, 18, Math.PI), caveStoneMat);
+      arch.position.set(0, 2.1, 0);
+      arch.castShadow = true;
+      arch.receiveShadow = true;
+      entGroup.add(arch);
+
+      const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(4.4, 1), caveStoneMat);
+      mound.scale.set(1.25, 0.92, 0.85);
+      mound.position.set(0, 2.5, -2.1);
+      mound.castShadow = true;
+      mound.receiveShadow = true;
+      entGroup.add(mound);
+
+      const darkVoid = new THREE.Mesh(new THREE.CircleGeometry(3.1, 18, 0, Math.PI), darkAbyssMat);
+      darkVoid.position.set(0, 1.8, -0.35);
+      entGroup.add(darkVoid);
+
+      const portalRingMat = new THREE.MeshBasicMaterial({
+        color: 0xa855f7,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+      });
+      const portalRing = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.12, 8, 28), portalRingMat);
+      portalRing.position.set(0, 2.4, 0.55);
+      entGroup.add(portalRing);
+
+      const entGlow = new THREE.PointLight(0xa855f7, 2.4, 14);
+      entGlow.position.set(0, 3.0, 1.8);
+      entGroup.add(entGlow);
+
+      [-3.8, 3.8].forEach((ox, idx) => {
+        this.staticColliders.push({
+          id: `bosscave_${cfg.id}_side_${idx}`,
+          x: cfg.overworldX + ox,
+          y: gy,
+          z: cfg.overworldZ - 0.8,
+          radius: 1.75,
+          height: 6.5,
+        });
+      });
+      this.group.add(entGroup);
+
+      // 2. Pitch-Dark Underground Stone Boss Hall Arena (isolated at y = -240, z = 48000)
+      const arenaGroup = new THREE.Group();
+      arenaGroup.position.set(cfg.arenaX, cfg.arenaY, cfg.arenaZ);
+
+      const floor = new THREE.Mesh(new THREE.CylinderGeometry(44, 46, 1.2, 32), hallFloorMat);
+      floor.position.y = -0.6;
+      floor.receiveShadow = true;
+      arenaGroup.add(floor);
+
+      const ceiling = new THREE.Mesh(
+        new THREE.SphereGeometry(42, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        hallWallMat
+      );
+      ceiling.scale.set(1.04, 0.48, 1.04);
+      ceiling.material = new THREE.MeshStandardMaterial({
+        map: getRockAlbedoTexture(),
+        color: 0x161820,
+        roughness: 0.96,
+        side: THREE.BackSide,
+      });
+      ceiling.position.y = 4.0;
+      arenaGroup.add(ceiling);
+
+      const wallCount = 18;
+      const wallRad = 36;
+      for (let i = 0; i < wallCount; i++) {
+        const ang = (i / wallCount) * Math.PI * 2;
+        const wx = Math.sin(ang) * wallRad;
+        const wz = Math.cos(ang) * wallRad;
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.6, 22, 8), hallWallMat);
+        pillar.position.set(wx, 10.5, wz);
+        pillar.receiveShadow = true;
+        arenaGroup.add(pillar);
+
+        this.staticColliders.push({
+          id: `arena_${cfg.id}_wall_${i}`,
+          x: cfg.arenaX + wx,
+          y: cfg.arenaY,
+          z: cfg.arenaZ + wz,
+          radius: 3.1,
+          height: 22,
+        });
+      }
+
+      // Inner ruined columns for ranged cover & dramatic torch shadows
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2 + 0.45;
+        const px = Math.cos(ang) * 18;
+        const pz = Math.sin(ang) * 18;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 14, 10), caveStoneMat);
+        col.position.set(px, 7, pz);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        arenaGroup.add(col);
+        this.staticColliders.push({
+          id: `arena_${cfg.id}_pillar_${k}`,
+          x: cfg.arenaX + px,
+          y: cfg.arenaY,
+          z: cfg.arenaZ + pz,
+          radius: 1.45,
+          height: 14,
+        });
+      }
+
+      // South Exit Rune Portal back to Overworld
+      const exitX = cfg.arenaX;
+      const exitZ = cfg.arenaZ + 29;
+      const exitRing = new THREE.Mesh(
+        new THREE.TorusGeometry(2.4, 0.16, 10, 28),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 })
+      );
+      exitRing.position.set(0, 2.6, 29);
+      arenaGroup.add(exitRing);
+
+      const exitLight = new THREE.PointLight(0x38bdf8, 2.8, 15);
+      exitLight.position.set(0, 2.8, 28);
+      arenaGroup.add(exitLight);
+
+      // Subtle Boss Altar Ember Glow so boss silhouette is barely visible across the pitch-dark hall
+      const altarLight = new THREE.PointLight(0xc084fc, 2.2, 16);
+      altarLight.position.set(0, 3.2, -10);
+      arenaGroup.add(altarLight);
+
+      this.group.add(arenaGroup);
+      this.bossCavePortals.push({
+        cfg,
+        x: cfg.overworldX,
+        y: gy,
+        z: cfg.overworldZ,
+        exitX,
+        exitY: cfg.arenaY,
+        exitZ,
+        entranceGroup: entGroup,
+        arenaGroup,
+        portalRing,
+        exitRing,
+      });
     });
   }
 
@@ -2312,15 +2900,23 @@ export class Archipelago {
     if (this.oceanMesh) {
       const snap = 250;
       this.oceanMesh.position.set(Math.round(px / snap) * snap, 0, Math.round(pz / snap) * snap);
+      this.oceanMesh.visible = Math.abs(pz - 48000) >= 350;
     }
 
     if ((this.updateTick & 7) === 0 && playerPos) {
+      this.updateStreamedChunks(px, pz);
       for (let i = 0; i < this.terrainChunks.length; i++) {
         const ch = this.terrainChunks[i];
         const dx = ch.cx - px;
         const dz = ch.cz - pz;
         ch.mesh.visible = dx * dx + dz * dz < 8800 * 8800;
       }
+    }
+
+    for (let i = 0; i < this.bossCavePortals.length; i++) {
+      const bc = this.bossCavePortals[i];
+      bc.portalRing.rotation.z = elapsed * 1.15;
+      bc.exitRing.rotation.z = -elapsed * 1.4;
     }
 
     for (const r of this.turbineRotors) {

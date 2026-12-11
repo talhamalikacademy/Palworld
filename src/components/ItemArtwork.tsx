@@ -21,6 +21,14 @@ export function ItemIcon({ kind, size = 40, className = '' }: ItemIconProps) {
           <ellipse cx="24" cy="11" rx="6" ry="7" fill="#b45309" />
         </g>
       )}
+      {kind === 'weapon:torch' && (
+        <g transform="rotate(-35 24 24)">
+          <rect x="21" y="16" width="6" height="27" rx="2.5" fill="#92400e" stroke="#451a03" strokeWidth="1.3" />
+          <rect x="19" y="13" width="10" height="6" rx="1.5" fill="#334155" />
+          <path d="M24 2 C29 7 31 12 24 15 C17 12 19 7 24 2 Z" fill="#f97316" />
+          <path d="M24 6 C26.5 9 27 12.5 24 14.5 C21 12.5 21.5 9 24 6 Z" fill="#fef08a" />
+        </g>
+      )}
       {kind === 'weapon:axe' && (
         <g transform="rotate(-35 24 24)">
           <rect x="21" y="7" width="5" height="35" rx="2" fill="#92400e" stroke="#451a03" strokeWidth="1.2" />

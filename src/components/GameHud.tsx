@@ -15,6 +15,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import {
+  BOSS_CAVES,
   BUILD_PIECES,
   BuildPieceId,
   EGG_SPECS,
@@ -56,6 +57,8 @@ interface GameHudProps {
   onSummonPal: () => void;
   onFeedPal: (uid?: string) => void;
   onEatBerry: () => void;
+  onToggleTorch: () => void;
+  onConfirmBossCave: (accept: boolean) => void;
   onTouchMove: (nx: number, ny: number) => void;
   onTouchLook: (dx: number, dy: number) => void;
   onTouchAction: (action: 'jump' | 'dodge' | 'attack' | 'sphere' | 'interact') => void;
@@ -118,6 +121,8 @@ export function GameHud({
   onSummonPal,
   onFeedPal,
   onEatBerry,
+  onToggleTorch,
+  onConfirmBossCave,
   onTouchMove,
   onTouchLook,
   onTouchAction,
@@ -134,13 +139,18 @@ export function GameHud({
     });
   }, []);
 
-  useEffect(() => {
-    if (miniMapCanvasRef.current && !anyModalOpen) {
-      renderWorldTerrainToCanvas(miniMapCanvasRef.current, MINI_DIAMETER, MINI_DIAMETER, null);
-    }
-  }, [anyModalOpen]);
+  const inCave = Boolean(hud.inBossCave);
+  const exploredCount = hud.exploredCells.length;
 
-  // Memoize 110 minimap shrine dots so React doesn't rebuild them every HUD tick
+  useEffect(() => {
+    if (miniMapCanvasRef.current && !anyModalOpen && !inCave) {
+      const exploredSet = new Set(hud.exploredCells);
+      renderWorldTerrainToCanvas(miniMapCanvasRef.current, MINI_DIAMETER, MINI_DIAMETER, exploredSet);
+    }
+    // Redraw fog-of-war canvas whenever newly explored cells unlock or exiting cave
+  }, [anyModalOpen, exploredCount, inCave]);
+
+  // Memoize minimap shrine & boss cave dots
   const miniShrineDots = useMemo(() => {
     const discoveredSet = new Set(hud.discoveredShrines);
     return SHRINE_CONFIGS.map((s) => {
@@ -160,11 +170,32 @@ export function GameHud({
     });
   }, [hud.discoveredShrines]);
 
-  // Clean sky compass markers: only Home Base & Death Bag (no cluttered skulls/locks!)
+  const miniCaveDots = useMemo(() => {
+    return BOSS_CAVES.map((bc) => {
+      const p = worldToMini(bc.overworldX, bc.overworldZ);
+      return (
+        <circle
+          key={bc.id}
+          cx={p.cx}
+          cy={p.cy}
+          r={2.3 / MINI_ZOOM}
+          fill="#c084fc"
+          stroke="#020617"
+          strokeWidth={0.5 / MINI_ZOOM}
+        />
+      );
+    });
+  }, []);
+
+  // Clean sky compass markers: Home Base, Death Bag, and nearby Boss Cave entrances
   const cleanCompassWaypoints = useMemo(() => {
     return hud.compassMarkers
-      .filter((m) => (m.kind === 'base' || m.kind === 'death_bag') && Math.abs(m.bearingDeg) <= 78)
-      .slice(0, 2);
+      .filter(
+        (m) =>
+          (m.kind === 'base' || m.kind === 'death_bag' || m.kind === 'boss') &&
+          Math.abs(m.bearingDeg) <= 78
+      )
+      .slice(0, 4);
   }, [hud.compassMarkers]);
 
   if (anyModalOpen) {
@@ -307,7 +338,7 @@ export function GameHud({
             );
           })}
 
-          {/* Only Clean Golden Home / Dropped Bag Diamond Pins (No Skulls / No Padlocks) */}
+          {/* Home / Dropped Bag / Nearby Boss Cave Pins */}
           {cleanCompassWaypoints.map((m) => {
             const leftPct = 50 + (m.bearingDeg / 84) * 50;
             return (
@@ -318,7 +349,11 @@ export function GameHud({
               >
                 <div
                   className={`w-3 h-3 rotate-45 border border-slate-950 shadow-md flex items-center justify-center ${
-                    m.kind === 'death_bag' ? 'bg-rose-400' : 'bg-amber-400'
+                    m.kind === 'death_bag'
+                      ? 'bg-rose-400'
+                      : m.kind === 'boss'
+                      ? 'bg-purple-400'
+                      : 'bg-amber-400'
                   }`}
                 >
                   <div className="w-1 h-1 bg-white" />
@@ -332,20 +367,93 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Top-Right Amber Mission Tracker Card */}
-      <button
-        type="button"
-        onClick={() => onOpenModal('map')}
-        className="absolute top-3 right-3 hidden sm:flex flex-col items-stretch text-left pointer-events-auto cursor-pointer group max-w-[270px] shadow-xl"
-      >
-        <div className="bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t tracking-wide">
-          {questTitle}
-        </div>
-        <div className="bg-[#0c1622]/84 border border-white/10 border-t-0 rounded-b px-2.5 py-1.5 flex items-start gap-2 text-[11px] text-white group-hover:bg-slate-900/90 transition-colors">
-          <span className="mt-1 w-2 h-2 rotate-45 bg-amber-400 border border-amber-200 shrink-0 shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
-          <span className="leading-snug drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">{questStep}</span>
-        </div>
-      </button>
+      {/* Top-Right Round Fog-of-War Minimap + Compact Mission/Area Card */}
+      <div className="absolute top-3 right-3 hidden sm:flex flex-col items-end gap-2 pointer-events-auto">
+        <button
+          type="button"
+          onClick={() => onOpenModal('map')}
+          title={
+            hud.inBossCave
+              ? `${hud.inBossCave.bossName} Boss Area · Press [T] for Torch`
+              : `Open World Map [${kLabel('worldMap')}]`
+          }
+          className="relative w-[138px] h-[138px] rounded-full overflow-hidden border-2 border-white/35 bg-[#050811] shadow-2xl cursor-pointer hover:border-amber-300/85 transition-colors"
+        >
+          {hud.inBossCave ? (
+            <div className="w-full h-full bg-[#090d16] relative flex items-center justify-center">
+              <div className="w-[104px] h-[104px] rounded-full border border-purple-400/35 bg-purple-950/20" />
+              <span
+                title="Boss Altar"
+                className="absolute top-6 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-rose-500 border border-white/70"
+              />
+              <span
+                title="Exit Portal"
+                className="absolute bottom-5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white/80"
+              />
+              <div
+                className="w-3 h-3 bg-white border border-slate-950 rotate-45"
+                style={{ transform: `rotate(${hud.playerYawDeg}deg)` }}
+              />
+            </div>
+          ) : (
+            <>
+              <canvas
+                ref={miniMapCanvasRef}
+                width={MINI_DIAMETER}
+                height={MINI_DIAMETER}
+                className="block origin-top-left"
+                style={{
+                  width: MINI_DIAMETER,
+                  height: MINI_DIAMETER,
+                  transform: `translate(${canvasTranslateX}px, ${canvasTranslateY}px) scale(${MINI_ZOOM})`,
+                }}
+              />
+              <svg
+                viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                {hud.palboxPos && (
+                  <rect
+                    x={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cx - 2.6 / MINI_ZOOM}
+                    y={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cy - 2.6 / MINI_ZOOM}
+                    width={5.2 / MINI_ZOOM}
+                    height={5.2 / MINI_ZOOM}
+                    fill="#38bdf8"
+                    stroke="#020617"
+                    strokeWidth={0.9 / MINI_ZOOM}
+                  />
+                )}
+                {miniShrineDots}
+                {miniCaveDots}
+                <g transform={`translate(${miniPlayer.cx}, ${miniPlayer.cy}) scale(${1 / MINI_ZOOM}) rotate(${hud.playerYawDeg})`}>
+                  <polygon points="0,-5 3.8,4 0,2 -3.8,4" fill="#ffffff" stroke="#020617" strokeWidth="1" />
+                </g>
+              </svg>
+            </>
+          )}
+          <span className="absolute top-1 left-1/2 -translate-x-1/2 px-1 rounded bg-slate-950/85 text-[8px] font-mono-num font-bold text-amber-200 leading-tight">
+            N
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenModal('map')}
+          className="flex flex-col items-stretch text-left cursor-pointer group max-w-[235px] shadow-xl"
+        >
+          <div className="bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t tracking-wide truncate">
+            {hud.inBossCave ? `${hud.inBossCave.bossName} Boss Hall` : questTitle}
+          </div>
+          <div className="bg-[#0c1622]/90 border border-white/10 border-t-0 rounded-b px-2.5 py-1.5 flex items-start gap-2 text-[11px] text-white group-hover:bg-slate-900 transition-colors">
+            <span className="mt-1 w-2 h-2 rotate-45 bg-amber-400 border border-amber-200 shrink-0 shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
+            <span className="leading-snug drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+              {hud.inBossCave
+                ? `${hud.inBossCave.title} · Light Torch [${kLabel('toggleTorch')}] or Exit South Portal`
+                : questStep}
+            </span>
+          </div>
+        </button>
+      </div>
 
       {/* Center-Top Golden World-Tree Crest Banner (Main Mission / Completed) */}
       {hud.missionBanner && (
@@ -431,7 +539,7 @@ export function GameHud({
         </div>
       )}
 
-      {/* Top-Left Corner: LV XX + XP Bar + Menu Button + Circular Minimap */}
+      {/* Top-Left Corner: LV XX + XP Bar + Menu Button + 4–6 Party Pal Status Strip */}
       <div className="absolute top-3 left-3 flex flex-col items-start gap-2 pointer-events-auto">
         <div className="flex flex-col gap-1">
           <div className="flex items-end gap-2 leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
@@ -445,7 +553,7 @@ export function GameHud({
               {hud.playerXp}/{hud.playerXpNext}
             </span>
           </div>
-          <div className="w-[152px] h-1.5 bg-slate-950/80 border border-white/15 rounded-sm overflow-hidden shadow">
+          <div className="w-[164px] h-1.5 bg-slate-950/80 border border-white/15 rounded-sm overflow-hidden shadow">
             <div
               className="h-full bg-gradient-to-r from-amber-300 to-cyan-300 transition-all"
               style={{ width: `${xpPct}%` }}
@@ -474,49 +582,78 @@ export function GameHud({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenModal('map')}
-          title={`Open World Map [${kLabel('worldMap')}]`}
-          className="relative w-[136px] h-[136px] rounded-full overflow-hidden border-2 border-white/30 bg-[#061826] shadow-2xl cursor-pointer hover:border-amber-300/80 transition-colors"
-        >
-          <canvas
-            ref={miniMapCanvasRef}
-            width={MINI_DIAMETER}
-            height={MINI_DIAMETER}
-            className="block origin-top-left"
-            style={{
-              width: MINI_DIAMETER,
-              height: MINI_DIAMETER,
-              transform: `translate(${canvasTranslateX}px, ${canvasTranslateY}px) scale(${MINI_ZOOM})`,
-            }}
-          />
-          <svg
-            viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
-            className="absolute inset-0 w-full h-full pointer-events-none"
-          >
-            {hud.palboxPos && (
-              <rect
-                x={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cx - 2.6 / MINI_ZOOM}
-                y={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cy - 2.6 / MINI_ZOOM}
-                width={5.2 / MINI_ZOOM}
-                height={5.2 / MINI_ZOOM}
-                fill="#38bdf8"
-                stroke="#020617"
-                strokeWidth={0.9 / MINI_ZOOM}
-              />
-            )}
-            {miniShrineDots}
-            <g transform={`translate(${miniPlayer.cx}, ${miniPlayer.cy}) scale(${1 / MINI_ZOOM}) rotate(${hud.playerYawDeg})`}>
-              <polygon points="0,-5 3.8,4 0,2 -3.8,4" fill="#ffffff" stroke="#020617" strokeWidth="1" />
-            </g>
-          </svg>
-        </button>
+        {/* Palworld Top-Left Party List (4-6 dynamic slots with portraits, HP & Heal Timers) */}
+        <div className="flex flex-col gap-1 w-[178px]">
+          {Array.from({ length: hud.maxPartySize }, (_, idx) => partyPals[idx] ?? null).map((pal, idx) => {
+            if (!pal) {
+              return (
+                <div
+                  key={`empty_${idx}`}
+                  className="h-7 rounded border border-white/10 bg-slate-950/45 flex items-center px-2 text-[9px] font-mono-num text-slate-500"
+                >
+                  Slot {idx + 1} · Empty
+                </div>
+              );
+            }
+            const isSelected = idx === safePartyIdx;
+            const isOut = hud.activeCompanionUids.includes(pal.uid);
+            const isMounted = hud.mountedPalUid === pal.uid;
+            const isKo = pal.hp <= 0;
+            const palHpPct = Math.max(0, Math.min(100, (pal.hp / Math.max(1, pal.maxHp)) * 100));
+            const healSec = Math.ceil(pal.healTimerSec ?? 0);
+            return (
+              <button
+                key={pal.uid}
+                type="button"
+                onClick={() => onSelectPartySlot(idx)}
+                onDoubleClick={() => onTogglePalOut(pal.uid)}
+                title={`${pal.nickname} Lv.${pal.level} · Click to select, Double-click to toggle summon`}
+                className={`h-8 px-1.5 rounded border flex items-center gap-1.5 text-left transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-slate-900/90 border-amber-300/80 shadow-md'
+                    : isOut
+                    ? 'bg-emerald-950/75 border-emerald-400/55'
+                    : 'bg-slate-950/70 border-white/15 hover:border-white/40'
+                } ${isKo ? 'opacity-65' : ''}`}
+              >
+                <div className="relative shrink-0">
+                  <CreaturePortrait speciesId={pal.speciesId} size={22} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
+                    <span className="font-mono-num text-slate-300 font-bold">Lv.{pal.level}</span>
+                    <span className="truncate text-white font-semibold flex-1">{pal.nickname}</span>
+                    {isMounted ? (
+                      <span className="text-[8px] font-bold text-sky-300">RIDE</span>
+                    ) : isOut ? (
+                      <span className="text-[8px] font-bold text-emerald-300">OUT</span>
+                    ) : isKo ? (
+                      <span className="text-[8px] font-bold text-rose-400">KO</span>
+                    ) : healSec > 0 ? (
+                      <span className="text-[8px] font-mono-num font-bold text-emerald-300">+{healSec}s</span>
+                    ) : null}
+                  </div>
+                  <div className="w-full h-1 bg-slate-900 rounded-sm overflow-hidden mt-1">
+                    <div
+                      className={`h-full transition-all ${
+                        isKo ? 'bg-rose-500' : healSec > 0 ? 'bg-cyan-300' : 'bg-emerald-400'
+                      }`}
+                      style={{ width: `${palHpPct}%` }}
+                    />
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+          <div className="text-[9px] font-mono-num text-cyan-200/90 px-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+            Active Squad: {hud.activeCompanionUids.length}/{hud.maxActiveSquad}
+          </div>
+        </div>
       </div>
 
       {/* Middle-Left Loot Feed + Contextual Key Hint Card */}
       {(hud.recentLoot.length > 0 || hud.tutorialHint) && (
-        <div className="absolute left-3 top-[52%] -translate-y-1/2 hidden sm:flex flex-col items-start gap-2 max-w-[285px]">
+        <div className="hidden sm:flex flex-col items-start gap-2 max-w-[265px] absolute left-3 bottom-52">
           {hud.recentLoot.slice(0, 3).map((item) => (
             <div
               key={item.id}
@@ -532,7 +669,7 @@ export function GameHud({
           ))}
 
           {hud.tutorialHint && (
-            <div className="bg-[#10241d]/84 border border-emerald-400/25 rounded px-3 py-2 shadow-lg text-xs text-white leading-snug">
+            <div className="bg-[#10241d]/88 border border-emerald-400/25 rounded px-3 py-2 shadow-lg text-xs text-white leading-snug">
               {hud.tutorialHint.keys.map((keyCap) => (
                 <kbd
                   key={keyCap}
@@ -547,55 +684,11 @@ export function GameHud({
         </div>
       )}
 
-      {/* 2. Bottom-Left Panel: All Held Party Pokemon + Selected Pal + Player Shield/HP/Hunger + Thermometer & Sun/Moon Dial */}
+      {/* 2. Bottom-Left Panel: [1][E][3] Summon Wheel + Player Shield/HP/Hunger + Thermometer & Sun/Moon Dial */}
       <div className="absolute bottom-3 left-3 flex flex-col items-start gap-1.5 pointer-events-auto max-w-[300px]">
         {partyPals.length > 0 && (
           <div className="flex flex-col gap-1.5 w-full">
-            {/* Compact Full-Party Row showing ALL held party Pokemon & who is currently out */}
-            <div className="flex items-center gap-1 flex-wrap">
-              {partyPals.map((pal, idx) => {
-                const isSelected = idx === safePartyIdx;
-                const isOut = hud.activeCompanionUids.includes(pal.uid);
-                const isMounted = hud.mountedPalUid === pal.uid;
-                const isKo = pal.hp <= 0;
-                return (
-                  <button
-                    key={pal.uid}
-                    type="button"
-                    onClick={() => onSelectPartySlot(idx)}
-                    onDoubleClick={() => onTogglePalOut(pal.uid)}
-                    title={`${pal.nickname} Lv.${pal.level} · ${isOut ? 'Out' : isKo ? 'KO' : 'In Sphere'}`}
-                    className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer border ${
-                      isSelected
-                        ? 'bg-slate-900/90 border-amber-300 ring-2 ring-amber-300/45 scale-105'
-                        : isOut
-                        ? 'bg-emerald-950/80 border-emerald-400/80'
-                        : 'bg-slate-950/75 border-white/20 hover:border-white/45'
-                    } ${isKo ? 'opacity-50 grayscale' : ''}`}
-                  >
-                    <CreaturePortrait speciesId={pal.speciesId} size={23} />
-                    <span className="absolute -top-1 -left-1 w-3.5 h-3.5 rounded-full text-[8px] font-mono-num font-bold flex items-center justify-center bg-slate-950 text-white border border-white/25">
-                      {idx + 1}
-                    </span>
-                    {(isOut || isMounted) && (
-                      <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded-full text-[7px] font-bold uppercase bg-emerald-400 text-slate-950 leading-tight shadow">
-                        {isMounted ? 'RIDE' : 'OUT'}
-                      </span>
-                    )}
-                    {!isOut && isKo && (
-                      <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded-full text-[7px] font-bold bg-rose-500 text-white leading-tight">
-                        KO
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              <span className="text-[10px] font-mono-num text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ml-1">
-                {hud.activeCompanionUids.length}/{hud.maxActiveSquad} Out
-              </span>
-            </div>
-
-            {/* Image-1 Party Carousel: [1] Prev · ([E] Active Hero) · Next [3] */}
+            {/* Palworld Party Carousel: [1] Prev · ([E] Active Hero) · Next [3] */}
             {activePal && activePalSpec && (
               <div className="flex flex-col items-center w-[235px]">
                 <div className="flex items-center justify-center gap-3">
@@ -812,7 +905,7 @@ export function GameHud({
                   ? 'Hot Climate'
                   : 'Mild Climate'
               }
-              className="px-2 h-10 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/25 flex flex-col items-center justify-center gap-0.5 shadow-lg"
+              className="px-2 h-10 rounded-full bg-slate-950/85 border border-white/25 flex flex-col items-center justify-center gap-0.5 shadow-lg"
             >
               <Thermometer
                 className={`w-3.5 h-3.5 ${
@@ -956,6 +1049,25 @@ export function GameHud({
                 </kbd>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={onToggleTorch}
+              title={`Light / Extinguish Hand-held Torch [${kLabel('toggleTorch')}]`}
+              className={`flex items-center gap-2 cursor-pointer transition-colors ${
+                hud.torchActive ? 'text-amber-300' : 'hover:text-amber-200'
+              }`}
+            >
+              <span>
+                Hand-held Torch{' '}
+                <span className="text-[10px] font-mono-num uppercase">
+                  ({hud.torchActive ? 'LIT' : 'OFF'})
+                </span>
+              </span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('toggleTorch')}
+              </kbd>
+            </button>
           </div>
         )}
 
@@ -1270,8 +1382,98 @@ export function GameHud({
         </div>
       ))}
 
-      {/* Center Reticle (Only shown when aiming bow/gun with RMB or guarding; zero Pal Ball reticle) */}
-      {(hud.isAimingWeapon || hud.isGuarding || hud.fluffyShieldActive || hud.chargeRatio > 0) && (
+      {/* Center Palworld Circular Pal Sphere Aim Reticle (when holding [Q]) */}
+      {hud.isAimingSphere && (
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center pointer-events-none select-none">
+          <div className="relative w-52 h-52 flex items-center justify-center">
+            <svg viewBox="0 0 200 200" className="w-full h-full drop-shadow-[0_0_12px_rgba(0,0,0,0.9)]">
+              <circle
+                cx="100"
+                cy="100"
+                r="86"
+                fill="none"
+                stroke="rgba(255,255,255,0.4)"
+                strokeWidth="1.2"
+                strokeDasharray="10 6"
+              />
+              <circle
+                cx="100"
+                cy="100"
+                r="52"
+                fill="none"
+                stroke="rgba(255,255,255,0.55)"
+                strokeWidth="1.4"
+              />
+              <line x1="22" y1="100" x2="64" y2="100" stroke="rgba(255,255,255,0.75)" strokeWidth="1.4" />
+              <line x1="136" y1="100" x2="178" y2="100" stroke="rgba(255,255,255,0.75)" strokeWidth="1.4" />
+              <line x1="100" y1="22" x2="100" y2="64" stroke="rgba(255,255,255,0.75)" strokeWidth="1.4" />
+              <line x1="100" y1="136" x2="100" y2="178" stroke="rgba(255,255,255,0.75)" strokeWidth="1.4" />
+              {hud.aimCaptureTarget && (
+                <circle
+                  cx="100"
+                  cy="100"
+                  r="42"
+                  fill="none"
+                  stroke={hud.aimCaptureTarget.catchPct >= 65 ? '#22d3ee' : '#f43f5e'}
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  transform="rotate(-90 100 100)"
+                  strokeDasharray={2 * Math.PI * 42}
+                  strokeDashoffset={
+                    2 * Math.PI * 42 * (1 - Math.max(0, Math.min(100, hud.aimCaptureTarget.catchPct)) / 100)
+                  }
+                />
+              )}
+              <circle
+                cx="100"
+                cy="100"
+                r="7"
+                fill="none"
+                stroke={hud.aimCaptureTarget ? '#f43f5e' : '#38bdf8'}
+                strokeWidth="2"
+              />
+            </svg>
+
+            {hud.aimCaptureTarget && (
+              <div className="absolute left-[62%] top-[18%] flex flex-col items-start min-w-[140px]">
+                {hud.aimCaptureTarget.isNew && (
+                  <span className="px-1.5 py-0.5 rounded-sm bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-display font-black text-[10px] tracking-wider shadow">
+                    NEW!!
+                  </span>
+                )}
+                <div className="mt-0.5 bg-slate-950/90 border border-rose-500/70 rounded px-2.5 py-1 shadow-xl">
+                  <div className="text-[10px] font-semibold text-slate-200 leading-none">
+                    Capture Rate
+                  </div>
+                  <div className="font-mono-num text-xl font-black text-white leading-tight">
+                    {hud.aimCaptureTarget.catchPct}%
+                  </div>
+                  {(hud.aimCaptureTarget.isBackThrow || hud.aimCaptureTarget.isStunned) && (
+                    <div className="flex flex-wrap gap-1 mt-0.5">
+                      {hud.aimCaptureTarget.isBackThrow && (
+                        <span className="text-[9px] font-bold text-cyan-300">Back Bonus</span>
+                      )}
+                      {hud.aimCaptureTarget.isStunned && (
+                        <span className="text-[9px] font-bold text-amber-300">Stunned</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="-mt-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-950/85 border border-white/15 text-[11px] text-white font-medium shadow">
+            <kbd className="px-1.5 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold">
+              RMB
+            </kbd>
+            <span>Cancel</span>
+          </div>
+        </div>
+      )}
+
+      {/* Center Reticle (Bow/Gun RMB aim, Shield Guard, Heavy Slam Charge) */}
+      {!hud.isAimingSphere && (hud.isAimingWeapon || hud.isGuarding || hud.fluffyShieldActive || hud.chargeRatio > 0) && (
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-2">
           {hud.isAimingWeapon ? (
             <Crosshair className="w-7 h-7 text-amber-300" />
@@ -1291,6 +1493,45 @@ export function GameHud({
               />
             </div>
           )}
+        </div>
+      )}
+
+      {/* Boss Cave Entrance Confirmation Dialog */}
+      {hud.pendingBossCavePrompt && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/70 pointer-events-auto p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-amber-400/50 rounded-2xl p-6 shadow-2xl space-y-4 text-center">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-purple-950/80 border border-purple-400/50 mx-auto">
+              <Skull className="w-6 h-6 text-amber-300" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-display text-xl font-bold text-white">
+                Do You Want To Enter {hud.pendingBossCavePrompt.bossName} Boss Area?
+              </h3>
+              <p className="text-xs font-mono-num text-amber-300 font-semibold">
+                Lv.{hud.pendingBossCavePrompt.level} · {hud.pendingBossCavePrompt.title}
+              </p>
+              <p className="text-xs text-slate-300 pt-1 leading-relaxed">
+                Inside is a pitch-dark subterranean hall guarded by {hud.pendingBossCavePrompt.bossName}. Use{' '}
+                <strong className="text-amber-200">[{kLabel('toggleTorch')}] Hand-held Torch</strong> to see in the dark!
+              </p>
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => onConfirmBossCave(false)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm cursor-pointer"
+              >
+                No [Esc]
+              </button>
+              <button
+                type="button"
+                onClick={() => onConfirmBossCave(true)}
+                className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm cursor-pointer"
+              >
+                Yes · Enter [Enter]
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1391,7 +1632,7 @@ export function GameHud({
 
       {/* Bottom-Center Blueprint Build Dock (Shown ONLY in Active Build Mode [B]) */}
       {hud.buildMode && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-auto max-w-[min(820px,calc(100vw-410px))] min-w-[340px] bg-slate-950/92 backdrop-blur-md border border-cyan-400/40 rounded-xl p-3 shadow-2xl space-y-2">
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-auto max-w-[min(820px,calc(100vw-410px))] min-w-[340px] bg-slate-950/94 border border-cyan-400/40 rounded-xl p-3 shadow-2xl space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/10 text-xs">
             <div className="flex items-center gap-1.5 flex-wrap">
               {(

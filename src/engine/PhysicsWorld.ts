@@ -159,20 +159,20 @@ export class PhysicsWorld {
       }
     }
 
-    // 2. Local Static World Cylinders via O(1) spatial hash grid (2 gentle passes prevent corner wedging)
-    const cols = world.getNearbyColliders(x, z, radius + 3.5, this.nearbyCols);
-    for (let pass = 0; pass < 2; pass++) {
+    // 2. Local Static World Cylinders via O(1) spatial hash grid (4 passes + full resolution prevent clipping/tunneling)
+    const cols = world.getNearbyColliders(x, z, radius + 6.5, this.nearbyCols);
+    for (let pass = 0; pass < 4; pass++) {
       let pushed = false;
       for (let i = 0; i < cols.length; i++) {
         const c = cols[i];
-        if (curY > c.y + c.height || curY + 1.7 < c.y) continue;
+        if (curY > c.y + c.height || curY + 1.8 < c.y) continue;
         const dx = x - c.x;
         const dz = z - c.z;
         const minD = radius + c.radius;
         const dSq = dx * dx + dz * dz;
         if (dSq < minD * minD) {
           const d = Math.sqrt(dSq) || 0.001;
-          const push = Math.min(0.95, minD - d);
+          const push = Math.min(4.2, minD - d);
           x += (dx / d) * push;
           z += (dz / d) * push;
           pushed = true;
@@ -355,7 +355,7 @@ export class PhysicsWorld {
 
     this.camOut.lerpVectors(target, goal, safeT);
     const camGround = this.getSurfaceHeight(this.camOut.x, this.camOut.y, this.camOut.z, world, baseBuilder);
-    const minY = Math.max(0.55, camGround + 0.58);
+    const minY = camGround < -20 ? camGround + 0.58 : Math.max(0.55, camGround + 0.58);
     if (this.camOut.y < minY) {
       this.camOut.y = targetCave ? Math.min(targetCave.ceilingY - 0.4, minY) : minY;
     }

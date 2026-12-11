@@ -84,6 +84,7 @@ export interface PlayerAppearance {
 
 export type WeaponId =
   | 'club'
+  | 'torch'
   | 'axe'
   | 'pickaxe'
   | 'spear'
@@ -377,8 +378,15 @@ export function getCoreIslandCoords(id: string, fallbackX: number, fallbackZ: nu
   return found ? { x: found.centerX, z: found.centerZ } : { x: fallbackX, z: fallbackZ };
 }
 
-export function getMaxActiveSquad(_playerLevel: number): number {
-  // Always strictly 1 active companion fighting at a time
+export function getMaxPartySize(playerLevel: number): number {
+  if (playerLevel >= 8) return 6;
+  if (playerLevel >= 4) return 5;
+  return 4;
+}
+
+export function getMaxActiveSquad(playerLevel: number): number {
+  if (playerLevel >= 12) return 3;
+  if (playerLevel >= 5) return 2;
   return 1;
 }
 
@@ -533,6 +541,136 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
     guardLevel: 16,
     rewardSpeciesId: 'kingpaca',
     rewardLevel: 22,
+  },
+];
+
+export interface BossCaveConfig {
+  id: string;
+  bossName: string;
+  title: string;
+  speciesId: PalSpeciesId;
+  level: number;
+  overworldX: number;
+  overworldZ: number;
+  arenaX: number;
+  arenaY: number;
+  arenaZ: number;
+  biomeKind: BiomeKind;
+  accentColor: string;
+}
+
+export const BOSS_CAVES: BossCaveConfig[] = [
+  {
+    id: 'cave_anubis',
+    bossName: 'Anubis',
+    title: 'Guardian of the Sunken Sands',
+    speciesId: 'anubis',
+    level: 28,
+    overworldX: 112,
+    overworldZ: -124,
+    arenaX: 0,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'emerald',
+    accentColor: '#f59e0b',
+  },
+  {
+    id: 'cave_mammorest',
+    bossName: 'Mammorest',
+    title: 'Ancient Forest Colossus',
+    speciesId: 'mammorest',
+    level: 34,
+    overworldX: -146,
+    overworldZ: 128,
+    arenaX: 360,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'emerald',
+    accentColor: '#22c55e',
+  },
+  {
+    id: 'cave_penking',
+    bossName: 'Penking',
+    title: 'Glacier Tide Monarch',
+    speciesId: 'penking',
+    level: 20,
+    overworldX: ZEPHYR_C.x - 42,
+    overworldZ: ZEPHYR_C.z + 36,
+    arenaX: 720,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'zephyr',
+    accentColor: '#38bdf8',
+  },
+  {
+    id: 'cave_grizzbolt',
+    bossName: 'Grizzbolt',
+    title: 'Thunderclaw Sovereign',
+    speciesId: 'grizzbolt',
+    level: 32,
+    overworldX: JADE_C.x + 48,
+    overworldZ: JADE_C.z - 38,
+    arenaX: 1080,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'jade',
+    accentColor: '#eab308',
+  },
+  {
+    id: 'cave_anubis_desert',
+    bossName: 'Anubis',
+    title: 'Pharaoh of Sunspire',
+    speciesId: 'anubis',
+    level: 44,
+    overworldX: DESERT_C.x - 44,
+    overworldZ: DESERT_C.z + 40,
+    arenaX: 1440,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'desert',
+    accentColor: '#f97316',
+  },
+  {
+    id: 'cave_cthulhu',
+    bossName: 'Eye of Cthulhu',
+    title: 'Abyssal Night Watcher',
+    speciesId: 'eye_of_cthulhu',
+    level: 38,
+    overworldX: TWILIGHT_C.x - 42,
+    overworldZ: TWILIGHT_C.z + 44,
+    arenaX: 1800,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'twilight',
+    accentColor: '#c084fc',
+  },
+  {
+    id: 'cave_sibelyx',
+    bossName: 'Sibelyx',
+    title: 'Blizzard Veil Empress',
+    speciesId: 'sibelyx_primo',
+    level: 48,
+    overworldX: FROST_C.x - 46,
+    overworldZ: FROST_C.z - 42,
+    arenaX: 2160,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'frost',
+    accentColor: '#67e8f9',
+  },
+  {
+    id: 'cave_cinder',
+    bossName: 'Fuack Ignis',
+    title: 'Obsidian Magma Lord',
+    speciesId: 'fuack_ignis',
+    level: 42,
+    overworldX: CINDER_C.x - 44,
+    overworldZ: CINDER_C.z + 38,
+    arenaX: 2520,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'cinder',
+    accentColor: '#ef4444',
   },
 ];
 
@@ -1011,6 +1149,19 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     stoneBonus: 1,
     cost: { wood: 5 },
     summary: 'Breaks trees & rocks slowly (10 hits). Craft Axe or Pickaxe to break fast!',
+  },
+  torch: {
+    id: 'torch',
+    name: 'Hand-held Torch',
+    damage: 15,
+    stunPower: 18,
+    range: 2.75,
+    cooldown: 0.38,
+    isRanged: false,
+    requiresWorkbench: false,
+    element: 'Fire',
+    cost: { wood: 3, fiber: 2 },
+    summary: 'Lights up pitch-dark nights and Boss Caves! Press [T] anytime to toggle flame.',
   },
   axe: {
     id: 'axe',
@@ -1800,6 +1951,9 @@ export interface PalInstance {
   energy?: number;
   maxEnergy?: number;
   reviveTimerSec?: number;
+  pendingHealHp?: number;
+  healTimerSec?: number;
+  healTotalSec?: number;
   passives?: PassiveSkill[];
 }
 
@@ -1972,7 +2126,20 @@ export interface GameHudSnapshot {
   activePartyIndex: number;
   activeCompanionUid: string | null;
   activeCompanionUids: string[];
+  maxPartySize: number;
   maxActiveSquad: number;
+  torchActive: boolean;
+  inBossCave: BossCaveConfig | null;
+  pendingBossCavePrompt: BossCaveConfig | null;
+  aimCaptureTarget: {
+    name: string;
+    speciesId: PalSpeciesId;
+    level: number;
+    catchPct: number;
+    isNew: boolean;
+    isBackThrow: boolean;
+    isStunned: boolean;
+  } | null;
   mountedPalUid: string | null;
   mountedSpeciesId: PalSpeciesId | null;
   isRidingFlight: boolean;
@@ -2005,6 +2172,8 @@ export interface GameHudSnapshot {
     | 'drawer'
     | 'kitchen_stove'
     | 'sofa'
+    | 'boss_cave'
+    | 'boss_cave_exit'
     | null;
   nearbyShrineId: string | null;
   statusBanner: string | null;
