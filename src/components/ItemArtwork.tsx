@@ -172,6 +172,27 @@ export function ItemIcon({ kind, size = 40, className = '' }: ItemIconProps) {
       )}
 
       {/* Raw Materials */}
+      {kind === 'mat:sticks' && (
+        <g>
+          <rect x="8" y="25" width="30" height="5" rx="2.5" transform="rotate(-18 23 27)" fill="#78350f" stroke="#451a03" strokeWidth="1.2" />
+          <rect x="11" y="16" width="28" height="4.5" rx="2" transform="rotate(14 25 18)" fill="#92400e" stroke="#451a03" strokeWidth="1.2" />
+        </g>
+      )}
+      {kind === 'mat:flint' && (
+        <g>
+          <polygon points="12,33 17,15 31,11 37,24 31,36 16,37" fill="#475569" stroke="#1e293b" strokeWidth="1.5" />
+          <polygon points="17,15 31,11 26,23 15,24" fill="#94a3b8" />
+          <circle cx="31" cy="21" r="2" fill="#facc15" />
+        </g>
+      )}
+      {kind === 'mat:firstAid' && (
+        <g>
+          <rect x="9" y="13" width="30" height="24" rx="4" fill="#f8fafc" stroke="#dc2626" strokeWidth="1.8" />
+          <path d="M18 13 V9 H30 V13" fill="none" stroke="#991b1b" strokeWidth="2.4" strokeLinecap="round" />
+          <rect x="21.5" y="18" width="5" height="14" rx="1" fill="#dc2626" />
+          <rect x="17" y="22.5" width="14" height="5" rx="1" fill="#dc2626" />
+        </g>
+      )}
       {kind === 'mat:wood' && (
         <g>
           <rect x="8" y="21" width="28" height="9" rx="3" fill="#92400e" stroke="#451a03" strokeWidth="1.3" />

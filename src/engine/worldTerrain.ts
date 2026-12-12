@@ -198,7 +198,7 @@ const CONTINENT_LOBES: ContinentLobe[] = [
   { cx: 12600, cz: 1200, rx: 380, rz: 350 },
 ];
 
-// Winding Palpagos trails across the Spawn Cove, Plateau of Beginnings, Valley Bridges, and Landmarks
+// Winding Wildbound trails across the River Glade, Plateau of Beginnings, Valley Bridges, and Landmarks
 const WORLD_TRAIL_SEGMENTS: [number, number, number, number][] = [
   [0, 58, 0, 22],
   [0, 22, 14, 12],
@@ -409,7 +409,7 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
 
   return {
     id: 'open_sea',
-    name: 'Palpagos Sea',
+    name: 'Wildbound Sea',
     subtitle: 'Outer Archipelago Waters',
     biomeKind: 'zephyr',
     col: 0,

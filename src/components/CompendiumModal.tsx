@@ -337,7 +337,7 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
     return [
       {
         itemKey: selectedSpec.element === 'Water' ? ('aquaticFluids' as const) : ('leather' as const),
-        label: selectedSpec.element === 'Water' ? 'Aquatic Pal Fluids' : 'Leather',
+        label: selectedSpec.element === 'Water' ? 'Aquatic Beast Fluids' : 'Leather',
         min: 1,
         max: 1,
         chancePct: 100,
@@ -359,7 +359,7 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base font-bold text-white leading-tight truncate">
-                Paldeck Compendium
+                Wildbound Beastdex
               </h2>
               <p className="text-xs text-slate-400">
                 0★–4★ Star Scaling · Active Skill Shapes · Drops · 13 Mood Expressions · Biome Habitats
@@ -547,7 +547,7 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
                             </span>
                           ))
                         ) : (
-                          <span className="text-[10px] text-slate-500">Wild Fighter</span>
+                          <span className="text-[10px] text-slate-500">Wild Beast</span>
                         )}
                       </div>
                     </button>

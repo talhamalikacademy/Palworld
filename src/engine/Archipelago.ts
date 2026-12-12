@@ -165,6 +165,18 @@ export interface BossCavePortal {
   exitRing: THREE.Mesh;
 }
 
+export interface WorldPickup {
+  id: string;
+  kind: 'map' | 'stick' | 'flint' | 'friend_bag';
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  collected: boolean;
+  mesh: THREE.Group;
+  beacon?: THREE.Mesh;
+}
+
 interface StreamedTerrainChunk {
   key: string;
   cx: number;
@@ -183,10 +195,12 @@ export class Archipelago {
   public readonly strangerJails: StrangerJailObject[] = [];
   public readonly worldChests: WorldChestObject[] = [];
   public readonly worldEggs: WorldEggObject[] = [];
+  public readonly worldPickups: WorldPickup[] = [];
   public readonly staticColliders: CylinderCollider[] = [];
   public readonly caveRoofVolumes: CaveRoofVolume[] = [];
   public readonly walkableDecks: WalkableDeck[] = [];
   public readonly bossCavePortals: BossCavePortal[] = [];
+  private pickupGroup = new THREE.Group();
   private colliderGrid = new Map<string, CylinderCollider[]>();
   private harvestColliderMap = new Map<string, CylinderCollider>();
   private turbineRotors: THREE.Object3D[] = [];
@@ -317,6 +331,8 @@ export class Archipelago {
     this.buildSwimmingFish();
     this.buildFoliageAndRocks();
     this.buildHarvestNodes();
+    this.group.add(this.pickupGroup);
+    this.initSurvivalPickups(424242, []);
     this.rebuildColliderGrid();
 
     scene.add(this.group);
@@ -891,10 +907,10 @@ export class Archipelago {
         colliders.push({
           id: `chunk_${cx}_${cz}_rock_${i}`,
           x: rx,
-          y: ry,
+          y: ry - 1.4,
           z: rz,
-          radius: sc * 0.92,
-          height: sc * 1.35,
+          radius: sc * 1.28,
+          height: sc * 1.85 + 1.8,
         });
       } else if (bw.cinder > 0.45) {
         // Volcanic Obsidian Spire
@@ -912,53 +928,66 @@ export class Archipelago {
           x: rx,
           y: ry,
           z: rz,
-          radius: 1.35,
+          radius: 1.65,
           height: hScale,
         });
       } else {
-        // Biome-Matched Tree (Oak / Maple / Sakura / Pine / Palm)
+        // Detailed Multi-Tier Conifer & Golden-Fall Jungle Trees
         const treeG = new THREE.Group();
         treeG.position.set(rx, ry, rz);
-        const s = 1.0 + hash2D(rz, rx) * 0.55;
+        const s = 1.1 + hash2D(rz, rx) * 0.65;
         treeG.scale.setScalar(s);
 
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 4.8, 7), this.sharedStreamWoodMat);
-        trunk.position.y = 2.4;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.48, 5.6, 8), this.sharedStreamWoodMat);
+        trunk.position.y = 2.8;
         trunk.castShadow = true;
+        trunk.receiveShadow = true;
         treeG.add(trunk);
 
-        let canopyHex = 0x2f682b;
-        if (bw.frost > 0.42) canopyHex = 0x99c9df;
-        else if (bw.twilight > 0.4) canopyHex = 0x9333ea;
-        else if (isSakuraZone(rx, rz) > 0.25) canopyHex = 0xf472b6;
-        else if (bw.desert > 0.45) canopyHex = 0x4d7c0f;
-        else if (bw.jade > 0.42) canopyHex = 0x15803d;
-        else if (i % 4 === 0) canopyHex = 0xd97706; // warm autumn maple foliage
-
-        const leafMat = new THREE.MeshStandardMaterial({ color: canopyHex, roughness: 0.86 });
-        if (bw.frost > 0.42 || bw.zephyr > 0.45) {
-          const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.3, 3.0, 7), leafMat);
-          c1.position.y = 4.3;
-          c1.castShadow = true;
-          const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.6, 2.4, 7), leafMat);
-          c2.position.y = 5.9;
-          c2.castShadow = true;
-          treeG.add(c1, c2);
-        } else {
-          const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1, 1), leafMat);
-          crown.position.y = 5.2;
-          crown.scale.set(1.2, 0.86, 1.15);
-          crown.castShadow = true;
-          treeG.add(crown);
+        const isFallTree = i % 3 === 0 && bw.frost <= 0.42 && bw.twilight <= 0.4 && isSakuraZone(rx, rz) <= 0.25;
+        let canopyHex = isFallTree ? 0xc9932c : 0x1f4e2a;
+        let topHex = isFallTree ? 0xe0aa3e : 0x2b6336;
+        if (bw.frost > 0.42) {
+          canopyHex = 0x89bad4;
+          topHex = 0xcfe8f5;
+        } else if (bw.twilight > 0.4) {
+          canopyHex = 0x7e22ce;
+          topHex = 0xa855f7;
+        } else if (isSakuraZone(rx, rz) > 0.25) {
+          canopyHex = 0xec4899;
+          topHex = 0xf9a8d4;
+        } else if (bw.desert > 0.45) {
+          canopyHex = 0x4d7c0f;
+          topHex = 0x65a30d;
+        } else if (bw.jade > 0.42) {
+          canopyHex = 0x14532d;
+          topHex = 0x166534;
         }
+
+        const leafMatA = new THREE.MeshStandardMaterial({ color: canopyHex, roughness: 0.88 });
+        const leafMatB = new THREE.MeshStandardMaterial({ color: topHex, roughness: 0.85 });
+        const tiers = [
+          { r: 2.35, h: 2.55, y: 3.35, m: leafMatA },
+          { r: 1.95, h: 2.35, y: 4.55, m: leafMatB },
+          { r: 1.48, h: 2.05, y: 5.7, m: leafMatA },
+          { r: 0.95, h: 1.75, y: 6.75, m: leafMatB },
+        ];
+        tiers.forEach((tr, ti) => {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(tr.r, tr.h, 8), tr.m);
+          cone.position.y = tr.y;
+          cone.rotation.y = ti * 0.55;
+          cone.castShadow = true;
+          cone.receiveShadow = true;
+          treeG.add(cone);
+        });
         propGroup.add(treeG);
         colliders.push({
           id: `chunk_${cx}_${cz}_tree_${i}`,
           x: rx,
           y: ry,
           z: rz,
-          radius: 0.65 * s,
-          height: 5.5 * s,
+          radius: 0.72 * s,
+          height: 7.4 * s,
         });
       }
     }
@@ -1090,17 +1119,31 @@ export class Archipelago {
         step.receiveShadow = true;
         this.group.add(step);
       }
-      // Flanking carved stone curbs
+      // Flanking carved stone curbs (with solid colliders along each side)
       const slopeLen = Math.hypot(len, endY - startY);
       const pitch = Math.atan2(endY - startY, len);
       const curbGeo = new THREE.BoxGeometry(0.68, 0.95, slopeLen);
-      [-width * 0.5 - 0.28, width * 0.5 + 0.28].forEach((ox) => {
+      [-width * 0.5 - 0.28, width * 0.5 + 0.28].forEach((ox, sideIdx) => {
         const curb = new THREE.Mesh(curbGeo, mossStoneMat);
         curb.position.set(cx + ox, (startY + endY) * 0.5 + 0.18, (startZ + endZ) * 0.5);
         curb.rotation.x = pitch;
         curb.castShadow = true;
         curb.receiveShadow = true;
         this.group.add(curb);
+        const segs = Math.max(3, Math.ceil(len / 2.6));
+        for (let k = 0; k < segs; k++) {
+          const t = (k + 0.5) / segs;
+          const sy = THREE.MathUtils.lerp(startY, endY, t);
+          const sz = THREE.MathUtils.lerp(startZ, endZ, t);
+          this.staticColliders.push({
+            id: `stair_curb_${Math.round(startZ)}_${sideIdx}_${k}`,
+            x: cx + ox,
+            y: sy - 1.2,
+            z: sz,
+            radius: 0.62,
+            height: 2.6,
+          });
+        }
       });
       this.walkableDecks.push({
         x: cx,
@@ -1204,14 +1247,22 @@ export class Archipelago {
       wall.castShadow = true;
       wall.receiveShadow = true;
       this.group.add(wall);
-      this.staticColliders.push({
-        id: `rim_wall_${idx}`,
-        x: rx,
-        y: ry,
-        z: rz,
-        radius: Math.max(rw, rd) * 0.46,
-        height: 2.6,
-      });
+      const isWideX = rw >= rd;
+      const longSpan = Math.max(rw, rd);
+      const shortSpan = Math.min(rw, rd);
+      const segCount = Math.max(2, Math.ceil(longSpan / Math.max(2.2, shortSpan)));
+      const subR = shortSpan * 0.54;
+      for (let s = 0; s < segCount; s++) {
+        const t = segCount === 1 ? 0 : (s / (segCount - 1) - 0.5) * (longSpan - shortSpan);
+        this.staticColliders.push({
+          id: `rim_wall_${idx}_${s}`,
+          x: rx + (isWideX ? t : 0),
+          y: ry - 1.2,
+          z: rz + (isWideX ? 0 : t),
+          radius: subR + 0.16,
+          height: 4.0,
+        });
+      }
     });
 
     // 5. Crumbling Stone Watchtower on Western Bluff (-28, -18) (Screenshot 5)
@@ -1307,10 +1358,10 @@ export class Archipelago {
       this.staticColliders.push({
         id: `crag_${idx}`,
         x: cx,
-        y: cy,
+        y: cy - sy * 0.85,
         z: cz,
-        radius: sx * 0.78,
-        height: Math.max(3.5, sy * 1.45),
+        radius: Math.max(sx, sy * 0.72) * 1.12,
+        height: Math.max(4.5, sy * 2.2 + 0.8),
       });
     });
     cragInst.castShadow = true;
@@ -1857,11 +1908,19 @@ export class Archipelago {
         this.staticColliders.push({
           id: `bosscave_${cfg.id}_side_${idx}`,
           x: cfg.overworldX + ox,
-          y: gy,
+          y: gy - 1.4,
           z: cfg.overworldZ - 0.8,
-          radius: 1.75,
-          height: 6.5,
+          radius: 1.95,
+          height: 8.2,
         });
+      });
+      this.staticColliders.push({
+        id: `bosscave_${cfg.id}_mound`,
+        x: cfg.overworldX,
+        y: gy - 1.6,
+        z: cfg.overworldZ - 2.6,
+        radius: 5.1,
+        height: 9.0,
       });
       this.group.add(entGroup);
 
@@ -2027,10 +2086,10 @@ export class Archipelago {
       this.staticColliders.push({
         id: `shrine_col_${cfg.id}`,
         x: cfg.x,
-        y: gy,
+        y: gy - 1.0,
         z: cfg.z,
-        radius: 1.9,
-        height: 5,
+        radius: 2.3,
+        height: 6.2,
       });
       this.shrines.push({
         id: cfg.id,
@@ -2567,13 +2626,18 @@ export class Archipelago {
     const mushroomStemMat = new THREE.MeshStandardMaterial({ color: 0xf4ead2, roughness: 0.82 });
     const mushroomCapMat = new THREE.MeshStandardMaterial({ color: 0xc96528, roughness: 0.65 });
 
+    const fallGoldMat = new THREE.MeshStandardMaterial({ color: 0xc9932c, roughness: 0.87 });
+    const fallAmberMat = new THREE.MeshStandardMaterial({ color: 0xb07519, roughness: 0.89 });
+    const pineDeepMat = new THREE.MeshStandardMaterial({ color: 0x183d22, roughness: 0.9 });
+    const pineMidMat = new THREE.MeshStandardMaterial({ color: 0x22522d, roughness: 0.88 });
+    const pineTier0Geo = new THREE.ConeGeometry(2.85, 2.75, 8);
     const rootFlareGeo = new THREE.CylinderGeometry(0.45, 0.78, 0.85, 7);
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.5, 4.9, 8);
+    const trunkGeo = new THREE.CylinderGeometry(0.26, 0.52, 5.4, 8);
     const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.85, 1);
     const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.42, 1);
-    const pineTier1Geo = new THREE.ConeGeometry(2.45, 2.95, 8);
-    const pineTier2Geo = new THREE.ConeGeometry(1.85, 2.55, 8);
-    const pineTier3Geo = new THREE.ConeGeometry(1.22, 2.05, 7);
+    const pineTier1Geo = new THREE.ConeGeometry(2.35, 2.75, 8);
+    const pineTier2Geo = new THREE.ConeGeometry(1.75, 2.45, 8);
+    const pineTier3Geo = new THREE.ConeGeometry(1.15, 1.95, 7);
     const logGeo = new THREE.CylinderGeometry(0.36, 0.42, 2.5, 8);
     const appleGeo = new THREE.SphereGeometry(0.2, 8, 6);
     const rockGeo = new THREE.DodecahedronGeometry(1.16, 1);
@@ -2606,7 +2670,7 @@ export class Archipelago {
       const yawSeed = hash2D(x * 1.3, z * 1.7) * Math.PI * 2;
       const isTree = kind === 'wood' || kind === 'apples';
       const scaleVar = isTree
-        ? 1.08 + hash2D(z * 0.8, x * 1.1) * 0.56
+        ? 1.12 + hash2D(z * 0.8, x * 1.1) * 0.62
         : 0.92 + hash2D(z * 0.8, x * 1.1) * 0.3;
       visual.rotation.y = yawSeed;
       visual.scale.setScalar(scaleVar);
@@ -2620,43 +2684,49 @@ export class Archipelago {
         return m;
       };
 
-      let name = 'Oak Tree';
+      let name = 'Jungle Conifer';
       let maxHp = 100;
       if (kind === 'wood') {
-        if (idxSeed % 5 === 0) {
-          name = 'Timber Log';
+        if (idxSeed % 7 === 0) {
+          name = 'Fallen Timber Log';
           const log = addPart(logGeo, barkMat);
           log.rotation.z = Math.PI / 2;
           log.position.y = 0.38;
-        } else if (biomeKind === 'frost' || idxSeed % 2 === 0) {
-          name = biomeKind === 'frost' ? 'Frost Pine Tree' : 'Pine Tree';
-          const leafM = biomeKind === 'frost' ? frostLeafMat : pineLeafMat;
+        } else if (biomeKind === 'frost' || idxSeed % 4 !== 0) {
+          const isFall = biomeKind !== 'frost' && idxSeed % 3 === 1;
+          name = biomeKind === 'frost' ? 'Frost Pine Tree' : isFall ? 'Autumn Gold Pine' : 'Emerald Jungle Pine';
+          const matA = biomeKind === 'frost' ? frostLeafMat : isFall ? fallAmberMat : pineDeepMat;
+          const matB = biomeKind === 'frost' ? frostLeafMat : isFall ? fallGoldMat : pineMidMat;
           const flare = addPart(rootFlareGeo, barkMat);
           flare.position.y = 0.34;
           const trunk = addPart(trunkGeo, barkMat);
-          trunk.position.y = 2.45;
-          const t1 = addPart(pineTier1Geo, leafM);
-          t1.position.y = 4.25;
-          const t2 = addPart(pineTier2Geo, leafM);
-          t2.position.y = 5.75;
-          t2.rotation.y = 0.55;
-          const t3 = addPart(pineTier3Geo, leafM);
-          t3.position.y = 7.05;
+          trunk.position.y = 2.65;
+          const t0 = addPart(pineTier0Geo, matA);
+          t0.position.y = 3.25;
+          const t1 = addPart(pineTier1Geo, matB);
+          t1.position.y = 4.45;
+          t1.rotation.y = 0.38;
+          const t2 = addPart(pineTier2Geo, matA);
+          t2.position.y = 5.7;
+          t2.rotation.y = 0.78;
+          const t3 = addPart(pineTier3Geo, matB);
+          t3.position.y = 6.9;
         } else {
-          name = 'Oak Tree';
+          name = 'Jungle Broadleaf';
+          const isFallOak = idxSeed % 2 === 0;
           const flare = addPart(rootFlareGeo, barkMat);
           flare.position.y = 0.38;
           const trunk = addPart(trunkGeo, barkMat);
-          trunk.position.y = 2.45;
+          trunk.position.y = 2.55;
           trunk.rotation.z = (hash2D(x, z) - 0.5) * 0.08;
-          const cMain = addPart(oakCrownMainGeo, oakLeafMatMain);
-          cMain.position.set(0, 5.25, 0);
-          cMain.scale.set(1.22, 0.88, 1.15);
-          const cSide1 = addPart(oakCrownSideGeo, oakLeafMatSun);
-          cSide1.position.set(1.2, 4.75, 0.65);
+          const cMain = addPart(oakCrownMainGeo, isFallOak ? fallGoldMat : oakLeafMatMain);
+          cMain.position.set(0, 5.35, 0);
+          cMain.scale.set(1.24, 0.88, 1.18);
+          const cSide1 = addPart(oakCrownSideGeo, isFallOak ? fallAmberMat : oakLeafMatSun);
+          cSide1.position.set(1.2, 4.85, 0.65);
           cSide1.scale.set(1.08, 0.82, 1.05);
-          const cSide2 = addPart(oakCrownSideGeo, oakLeafMatDeep);
-          cSide2.position.set(-1.1, 4.85, -0.75);
+          const cSide2 = addPart(oakCrownSideGeo, isFallOak ? fallGoldMat : oakLeafMatDeep);
+          cSide2.position.set(-1.1, 4.95, -0.75);
           cSide2.scale.set(1.04, 0.84, 1.1);
         }
       } else if (kind === 'apples') {
@@ -2735,28 +2805,41 @@ export class Archipelago {
         shakeTimer: 0,
         mesh: g,
       });
+      const baseColliderY = y - 1.1;
       const hCol: CylinderCollider = {
         id: `col_${nodeId}`,
         x,
-        y,
+        y: baseColliderY,
         z,
-        radius: kind === 'berries' || kind === 'mushrooms' ? 0.72 : kind === 'wood' || kind === 'apples' ? 0.56 : 1.05,
-        height: 3.4,
+        radius:
+          kind === 'berries' || kind === 'mushrooms'
+            ? 0.72 * scaleVar
+            : kind === 'wood' || kind === 'apples'
+            ? 0.68 * scaleVar
+            : 1.68 * scaleVar,
+        height: (isTree ? 7.2 * scaleVar : 3.6 * scaleVar) + 1.4,
       };
       this.staticColliders.push(hCol);
       this.harvestColliderMap.set(nodeId, hCol);
     };
 
-    // Starter cliff-top & cove breakable Trees, Apple Trees, Stone Boulders & Food
+    // Dense Waking River Glade + Starter cliff-top trees, boulders & forage
     const starterNodes: { kind: HarvestNode['kind']; x: number; z: number }[] = [
       { kind: 'wood', x: -16, z: 24 },
       { kind: 'wood', x: -24, z: 4 },
       { kind: 'wood', x: 24, z: 22 },
       { kind: 'wood', x: -26, z: 34 },
       { kind: 'wood', x: 26, z: 40 },
+      { kind: 'wood', x: -12, z: 58 },
+      { kind: 'wood', x: -24, z: 58 },
+      { kind: 'wood', x: -8, z: 40 },
+      { kind: 'wood', x: -34, z: 62 },
+      { kind: 'wood', x: -29, z: 42 },
+      { kind: 'wood', x: -48, z: 64 },
+      { kind: 'wood', x: 14, z: 54 },
       { kind: 'apples', x: 22, z: 4 },
       { kind: 'apples', x: -28, z: -4 },
-      { kind: 'stone', x: -16, z: 46 },
+      { kind: 'stone', x: -21, z: 52 },
       { kind: 'stone', x: 16, z: 46 },
       { kind: 'stone', x: -20, z: 16 },
       { kind: 'berries', x: -12, z: 12 },
@@ -2862,7 +2945,7 @@ export class Archipelago {
     const node = this.harvestNodes.find((n) => n.id === nodeId);
     const col = this.harvestColliderMap.get(nodeId);
     if (col && node) {
-      col.y = active ? node.y : -999;
+      col.y = active ? node.y - 1.1 : -999;
     }
   }
 
@@ -2876,6 +2959,163 @@ export class Archipelago {
       node.mesh.rotation.set(0, 0, 0);
       this.setHarvestNodeActive(node.id, true);
     }
+  }
+
+  public initSurvivalPickups(worldSeed: number, collectedIds: string[]) {
+    while (this.pickupGroup.children.length > 0) {
+      const child = this.pickupGroup.children[0];
+      this.pickupGroup.remove(child);
+    }
+    this.worldPickups.length = 0;
+
+    const collectedSet = new Set(collectedIds);
+    const seedRand = (idx: number) => hash2D(worldSeed * 0.013 + idx * 7.1, worldSeed * 0.029 - idx * 3.7);
+
+    const stickMat = new THREE.MeshStandardMaterial({ color: 0x6b472a, roughness: 0.92 });
+    const flintMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.18 });
+    const parchMat = new THREE.MeshStandardMaterial({
+      color: 0xe9d8a6,
+      emissive: 0xca8a04,
+      emissiveIntensity: 0.28,
+      roughness: 0.72,
+    });
+    const ribbonMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.6 });
+    const bagMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+    const aidMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.25,
+      roughness: 0.45,
+    });
+    const aidCrossMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const glintMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.85 });
+
+    const placePickup = (
+      id: string,
+      kind: WorldPickup['kind'],
+      label: string,
+      x: number,
+      z: number
+    ) => {
+      const gy = Math.max(0.85, this.getGroundHeight(x, z));
+      const g = new THREE.Group();
+      g.position.set(x, gy, z);
+      g.rotation.y = seedRand(id.length + Math.round(x + z)) * Math.PI * 2;
+      let beacon: THREE.Mesh | undefined;
+
+      if (kind === 'map') {
+        const scroll = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.68, 12), parchMat);
+        scroll.rotation.z = Math.PI / 2;
+        scroll.rotation.y = 0.35;
+        scroll.position.y = 0.22;
+        scroll.castShadow = true;
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), ribbonMat);
+        band.rotation.z = Math.PI / 2;
+        band.rotation.y = 0.35;
+        band.position.y = 0.22;
+        beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), glintMat);
+        beacon.position.y = 0.85;
+        g.add(scroll, band, beacon);
+      } else if (kind === 'stick') {
+        for (let b = 0; b < 3; b++) {
+          const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.042, 0.72, 6), stickMat);
+          twig.rotation.z = Math.PI / 2 + (b - 1) * 0.08;
+          twig.rotation.y = (b - 1) * 0.42;
+          twig.position.set(0, 0.06 + b * 0.025, (b - 1) * 0.06);
+          twig.castShadow = true;
+          g.add(twig);
+        }
+      } else if (kind === 'flint') {
+        for (let f = 0; f < 2; f++) {
+          const rock = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), flintMat);
+          rock.scale.set(1.25, 0.65, 0.95);
+          rock.position.set((f - 0.5) * 0.22, 0.1, (f - 0.5) * 0.12);
+          rock.rotation.set(0.3, f * 1.1, 0.2);
+          rock.castShadow = true;
+          g.add(rock);
+        }
+      } else {
+        const sack = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.44), bagMat);
+        sack.position.y = 0.22;
+        sack.castShadow = true;
+        const aidBox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.22), aidMat);
+        aidBox.position.set(0.14, 0.48, 0.05);
+        const cross1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.04), aidCrossMat);
+        cross1.position.set(0.14, 0.56, 0.05);
+        const cross2 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.12), aidCrossMat);
+        cross2.position.set(0.14, 0.56, 0.05);
+        beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), glintMat);
+        beacon.position.y = 0.92;
+        g.add(sack, aidBox, cross1, cross2, beacon);
+      }
+
+      const isCollected = collectedSet.has(id);
+      g.visible = !isCollected;
+      this.pickupGroup.add(g);
+      this.worldPickups.push({ id, kind, label, x, y: gy, z, collected: isCollected, mesh: g, beacon });
+    };
+
+    // Rolled Map dropped ~5.5m away from waking river spot
+    placePickup(
+      'pickup_world_map',
+      'map',
+      'Rolled Jungle Map',
+      -10.5 + (seedRand(1) - 0.5) * 2.5,
+      44.5 + (seedRand(2) - 0.5) * 2.5
+    );
+
+    // Dry Sticks around the glade
+    const stickOffsets: [number, number][] = [
+      [-14, 52], [-19, 43], [-9, 49], [-21, 56], [-13, 39],
+      [-23, 46], [-7, 53], [-16, 61], [-26, 51], [-11, 35],
+    ];
+    stickOffsets.forEach(([bx, bz], i) => {
+      placePickup(
+        `pickup_stick_${i}`,
+        'stick',
+        'Dry Sticks',
+        bx + (seedRand(10 + i) - 0.5) * 2.4,
+        bz + (seedRand(30 + i) - 0.5) * 2.4
+      );
+    });
+
+    // Sharp Flint Stones along the riverbank & rocks
+    const flintOffsets: [number, number][] = [
+      [-25, 48], [-27, 54], [-22, 41], [-18, 57],
+      [-28, 43], [-12, 55], [-24, 60], [-15, 42],
+    ];
+    flintOffsets.forEach(([fx, fz], i) => {
+      placePickup(
+        `pickup_flint_${i}`,
+        'flint',
+        'Flint Stones',
+        fx + (seedRand(50 + i) - 0.5) * 2.0,
+        fz + (seedRand(70 + i) - 0.5) * 2.0
+      );
+    });
+
+    // 3 Lost Friend Backpacks (Food + First-Aid Kits to heal the injured leg)
+    const bagOffsets: [number, number, string][] = [
+      [-22, 37, "Friend's Dropped Pack (Food + First-Aid)"],
+      [-6, 56, "Lost Medic Pouch (Food + First-Aid)"],
+      [-14, 29, "Camp Supply Satchel (Food + First-Aid)"],
+    ];
+    bagOffsets.forEach(([bx, bz, lbl], i) => {
+      placePickup(
+        `pickup_friend_bag_${i}`,
+        'friend_bag',
+        lbl,
+        bx + (seedRand(90 + i) - 0.5) * 2.6,
+        bz + (seedRand(110 + i) - 0.5) * 2.6
+      );
+    });
+  }
+
+  public setPickupCollected(id: string, collected: boolean) {
+    const p = this.worldPickups.find((x) => x.id === id);
+    if (!p) return;
+    p.collected = collected;
+    p.mesh.visible = !collected;
   }
 
   public update(
@@ -2903,13 +3143,23 @@ export class Archipelago {
       this.oceanMesh.visible = Math.abs(pz - 48000) >= 350;
     }
 
-    if ((this.updateTick & 7) === 0 && playerPos) {
+    if (playerPos) {
       this.updateStreamedChunks(px, pz);
-      for (let i = 0; i < this.terrainChunks.length; i++) {
-        const ch = this.terrainChunks[i];
-        const dx = ch.cx - px;
-        const dz = ch.cz - pz;
-        ch.mesh.visible = dx * dx + dz * dz < 8800 * 8800;
+      if ((this.updateTick & 7) === 0) {
+        for (let i = 0; i < this.terrainChunks.length; i++) {
+          const ch = this.terrainChunks[i];
+          const dx = ch.cx - px;
+          const dz = ch.cz - pz;
+          ch.mesh.visible = dx * dx + dz * dz < 8800 * 8800;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.worldPickups.length; i++) {
+      const wp = this.worldPickups[i];
+      if (!wp.collected && wp.beacon) {
+        wp.beacon.rotation.y = elapsed * 2.0;
+        wp.beacon.position.y = (wp.kind === 'map' ? 0.85 : 0.92) + Math.sin(elapsed * 2.8 + i) * 0.1;
       }
     }
 

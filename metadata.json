@@ -1,6 +1,6 @@
 {
   "name": "PALWORLD 1.0",
-  "description": "Open-world creature survival with crafting, base building, and multiplayer voice rooms.",
+  "description": "3D survival adventure: wake injured in a dark jungle, spark fire with sticks and flint, tame wild companions, and rescue three kidnapped friends across four islands.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

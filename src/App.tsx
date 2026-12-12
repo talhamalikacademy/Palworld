@@ -34,7 +34,14 @@ import {
 } from './services/SaveSystem';
 import { SettingsManager } from './services/SettingsManager';
 import { soundFX } from './audio/SoundFX';
-import { GameHudSnapshot, ISLANDS, PalSpeciesId, PlayerAppearance, SHRINE_CONFIGS } from './types/aether';
+import {
+  GameHudSnapshot,
+  ISLANDS,
+  PalSpeciesId,
+  PlayerAppearance,
+  SHRINE_CONFIGS,
+  SURVIVOR_FRIENDS,
+} from './types/aether';
 
 type ActiveModal =
   | null
@@ -56,8 +63,8 @@ const INITIAL_HUD: GameHudSnapshot = {
   playerLevel: 1,
   playerXp: 0,
   playerXpNext: 100,
-  statPoints: 1,
-  techPoints: 2,
+  statPoints: 0,
+  techPoints: 0,
   playerStats: { hpBonus: 0, staminaBonus: 0, attackBonus: 0, workBonus: 0 },
   playerHp: 500,
   playerMaxHp: 500,
@@ -69,7 +76,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   maxShield: 0,
   stamina: 100,
   maxStamina: 100,
-  playerHunger: 100,
+  playerHunger: 64,
   playerTemp: 0,
   chargeRatio: 0,
   comboStep: 1,
@@ -82,10 +89,11 @@ const INITIAL_HUD: GameHudSnapshot = {
   mountedPalUid: null,
   mountedSpeciesId: null,
   isRidingFlight: false,
+  isRidingAquatic: false,
   nearbyRidePalName: null,
   isPointerLocked: false,
   isNight: false,
-  timeOfDayLabel: 'Day',
+  timeOfDayLabel: 'Afternoon',
   buildMode: false,
   selectedBuildPiece: 'wood_foundation',
   buildValid: false,
@@ -93,9 +101,9 @@ const INITIAL_HUD: GameHudSnapshot = {
   buildRotDeg: 0,
   demolishTargetName: null,
   currentIsland: ISLANDS.find((i) => i.id === 'emerald_ruins') ?? ISLANDS[0],
-  playerX: -4,
-  playerY: 5.2,
-  playerZ: 22,
+  playerX: -16,
+  playerY: 2.2,
+  playerZ: 48,
   playerYawDeg: 180,
   hasPalbox: false,
   palboxPos: null,
@@ -105,7 +113,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   raidActive: false,
   raidWarningSeconds: 0,
   equippedWeapon: 'club',
-  ownedWeapons: ['club'],
+  ownedWeapons: [],
   ownedGear: [],
   equippedSphere: 'standard',
   activePartyIndex: 0,
@@ -119,27 +127,30 @@ const INITIAL_HUD: GameHudSnapshot = {
   aimCaptureTarget: null,
   palCommandMode: 'aggressive',
   inventory: {
-    wood: 14,
-    stone: 10,
-    aetherShard: 4,
+    sticks: 0,
+    flint: 0,
+    firstAid: 0,
+    wood: 0,
+    stone: 0,
+    aetherShard: 0,
     ingot: 0,
-    berries: 6,
-    apples: 3,
-    mushrooms: 2,
-    cookedFood: 1,
+    berries: 0,
+    apples: 0,
+    mushrooms: 0,
+    cookedFood: 0,
     leather: 0,
     wool: 0,
     aquaticFluids: 0,
-    fiber: 8,
-    coal: 2,
-    sulfur: 1,
+    fiber: 0,
+    coal: 0,
+    sulfur: 0,
     gunpowder: 0,
     lamballMutton: 0,
     chikipiPoultry: 0,
     ancientCivParts: 0,
     preciousPelt: 0,
     preciousClaw: 0,
-    eggsCommon: 1,
+    eggsCommon: 0,
     eggsWind: 0,
     eggsRocky: 0,
     eggsFlame: 0,
@@ -153,7 +164,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   discoveredShrines: [],
   openedJails: [],
   exploredCells: [],
-  unlockedTech: ['tech_feed_box'],
+  unlockedTech: [],
   paldeckCaught: createEmptyPaldeckCaught(),
   paldeckAlphaSeen: createEmptyPaldeckAlphaSeen(),
   interactionPrompt: null,
@@ -179,6 +190,30 @@ const INITIAL_HUD: GameHudSnapshot = {
   quality: 'high',
   touchControlsEnabled: false,
   hasSavedGame: SaveSystem.hasSave(),
+  deviceId: 'local',
+  survivorId: 'kael',
+  survivorName: DEFAULT_PLAYER_APPEARANCE.name,
+  kidnappedFriends: SURVIVOR_FRIENDS.filter((f) => f.id !== 'kael').map((f) => ({
+    id: f.id,
+    name: f.name,
+    stage: f.kidnappedStage,
+    locationLabel: f.locationLabel,
+    rescued: false,
+  })),
+  hasMap: false,
+  isLegInjured: true,
+  campFireLit: false,
+  cameraMode: 'follow',
+  posture: 'sleep',
+  checkingWatch: false,
+  holdingMap: false,
+  gameHourFloat: 15.35,
+  watchTimeFormatted: '03:21 PM',
+  nightAmbushRisk: false,
+  isWakingIntro: false,
+  nearbyPickupLabel: null,
+  nearbyPickupKind: null,
+  currentStage: 1,
 };
 
 export default function App() {
@@ -229,16 +264,18 @@ export default function App() {
   const openModal = useCallback((m: ActiveModal) => {
     setCommandWheelOpen(false);
     setActiveModal(m);
+    engineRef.current?.setHoldingMap(m === 'map');
     engineRef.current?.setModalOpen(m !== null);
   }, []);
 
   const closeModal = useCallback(() => {
     setActiveModal(null);
     setSelectedIncubatorId(null);
+    engineRef.current?.setHoldingMap(false);
     engineRef.current?.setModalOpen(false);
   }, []);
 
-  // Listen for station interact shortcuts ([F] near Workbench / Palbox / Egg Incubator / Fast-Travel Station)
+  // Listen for station interact shortcuts ([F] near Workbench / Camp Beacon / Egg Incubator / Waystone)
   useEffect(() => {
     const onStation = (ev: Event) => {
       const detail = (ev as CustomEvent<'workbench' | 'palbox' | 'bag' | { tab: 'incubator'; structureId: string }>).detail;
@@ -252,6 +289,7 @@ export default function App() {
     };
     const onOpenMap = (ev: Event) => {
       const detail = (ev as CustomEvent<{ canFastTravel?: boolean }>).detail;
+      if (!detail?.canFastTravel && !engineRef.current?.canOpenWorldMap()) return;
       setMapCanFastTravel(Boolean(detail?.canFastTravel));
       openModal('map');
     };
@@ -282,7 +320,7 @@ export default function App() {
         e.preventDefault();
         if (activeModal === 'map') {
           closeModal();
-        } else {
+        } else if (engineRef.current?.canOpenWorldMap()) {
           setMapCanFastTravel(false);
           setMapInitialSpeciesId(null);
           openModal('map');
@@ -440,6 +478,7 @@ export default function App() {
           }}
           onOpenModal={(m) => {
             if (m === 'map') {
+              if (!engineRef.current?.canOpenWorldMap()) return;
               setMapCanFastTravel(false);
               setMapInitialSpeciesId(null);
             }
@@ -461,6 +500,10 @@ export default function App() {
           onFeedPal={(uid) => engineRef.current?.feedOrHealPal(uid)}
           onEatBerry={() => engineRef.current?.eatBerryHeal()}
           onToggleTorch={() => engineRef.current?.toggleTorch()}
+          onCycleCamera={() => engineRef.current?.cycleCameraAngle()}
+          onCyclePosture={() => engineRef.current?.cyclePosture()}
+          onCheckWatch={() => engineRef.current?.checkWristwatch()}
+          onSparkFire={() => engineRef.current?.sparkCampfire()}
           onConfirmBossCave={(accept) => engineRef.current?.confirmEnterBossCave(accept)}
           onTouchMove={(nx, ny) => engineRef.current?.setTouchMove(nx, ny)}
           onTouchLook={(dx, dy) => engineRef.current?.setTouchLook(dx, dy)}
@@ -480,15 +523,15 @@ export default function App() {
           <div className="w-full max-w-2xl bg-slate-900 border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3.5">
               <div>
-                <h2 className="font-display text-2xl font-bold text-white">Game Hub</h2>
+                <h2 className="font-display text-2xl font-bold text-white">Wildbound Hub</h2>
                 <p className="text-xs text-slate-400">
-                  {hud.currentIsland.name} · Lv.{hud.playerLevel} {hud.playerName} · HP {hud.playerHp}/{hud.playerMaxHp} · Pets {hud.pals.length}
+                  {hud.currentIsland.name} · Stage {hud.currentStage}/4 · Lv.{hud.playerLevel} {hud.playerName} · HP {hud.playerHp}/{hud.playerMaxHp} · Beasts {hud.pals.length}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => engineRef.current?.resumeGame()}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm cursor-pointer"
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Play className="w-4 h-4 fill-current" />
                 Back to Game
@@ -498,17 +541,21 @@ export default function App() {
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               {[
                 {
-                  label: 'World Map',
-                  keyHint: 'M',
+                  label: 'Rolled Map',
+                  keyHint: hud.hasMap ? 'M' : 'Locked',
                   Icon: MapIcon,
                   color: 'text-amber-300',
                   onClick: () => {
+                    if (!engineRef.current?.canOpenWorldMap()) {
+                      engineRef.current?.resumeGame();
+                      return;
+                    }
                     setMapCanFastTravel(false);
                     openModal('map');
                   },
                 },
                 {
-                  label: 'Compendium',
+                  label: 'Beastdex',
                   keyHint: 'P',
                   Icon: BookOpen,
                   color: 'text-cyan-300',
@@ -516,7 +563,7 @@ export default function App() {
                 },
                 {
                   label: 'Crafting',
-                  keyHint: 'C',
+                  keyHint: 'X',
                   Icon: Wrench,
                   color: 'text-orange-300',
                   onClick: () => openModal('workbench'),
@@ -529,7 +576,7 @@ export default function App() {
                   onClick: () => openModal('bag'),
                 },
                 {
-                  label: 'Home & Pets',
+                  label: 'Camp Beacon',
                   keyHint: 'Camp',
                   Icon: Users,
                   color: 'text-sky-300',
@@ -588,8 +635,8 @@ export default function App() {
                   className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-white/10 hover:border-white/25 transition-colors cursor-pointer"
                 >
                   <Icon className={`w-6 h-6 ${color}`} />
-                  <span className="text-xs font-semibold text-white">{label}</span>
-                  <span className="text-[10px] font-mono-num text-slate-400">{keyHint}</span>
+                  <span className="text-xs font-semibold text-white whitespace-nowrap">{label}</span>
+                  <span className="text-[10px] font-mono-num text-slate-400 whitespace-nowrap">{keyHint}</span>
                 </button>
               ))}
             </div>
@@ -601,7 +648,7 @@ export default function App() {
                   AdManager.notifyGameplayStop();
                   engineRef.current?.returnToTitle();
                 }}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-white/10 cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-white/10 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Save &amp; Back to Title
@@ -617,7 +664,7 @@ export default function App() {
           <div className="w-full max-w-md bg-slate-900 border border-rose-500/35 rounded-2xl p-6 text-center space-y-4 shadow-2xl">
             <h2 className="font-display text-2xl font-bold text-rose-300">You Were Knocked Out</h2>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Your pets and weapons stay safe with you.{' '}
+              Your tamed beasts and crafted gear stay safe with you.{' '}
               {hud.deathBeacon
                 ? `${hud.deathBeacon.droppedItemsCount} items dropped at a gold beacon—walk back there to pick them up!`
                 : 'Pick where you want to wake up.'}

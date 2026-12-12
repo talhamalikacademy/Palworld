@@ -87,6 +87,9 @@ interface BuildCraftModalsProps {
 }
 
 const MAT_LABELS: Record<keyof Inventory, string> = {
+  sticks: 'Dry Sticks',
+  flint: 'Flint Stone',
+  firstAid: 'First-Aid Kit',
   wood: 'Wood',
   stone: 'Stone',
   aetherShard: 'Crystal Shard',
@@ -97,24 +100,24 @@ const MAT_LABELS: Record<keyof Inventory, string> = {
   cookedFood: 'Campfire Skewers',
   leather: 'Leather',
   wool: 'Wool',
-  aquaticFluids: 'Aquatic Pal Fluids',
+  aquaticFluids: 'Aquatic Beast Fluids',
   fiber: 'Fiber',
   coal: 'Coal',
   sulfur: 'Sulfur',
   gunpowder: 'Gunpowder',
-  lamballMutton: 'Lamball Mutton',
-  chikipiPoultry: 'Chikipi Poultry',
-  ancientCivParts: 'Ancient Civilization Parts',
+  lamballMutton: 'Fluffram Mutton',
+  chikipiPoultry: 'Clucko Poultry',
+  ancientCivParts: 'Ancient Relic Parts',
   preciousPelt: 'Precious Pelt',
   preciousClaw: 'Precious Claw',
   eggsCommon: 'Common Egg',
   eggsWind: 'Bird Egg',
   eggsRocky: 'Rocky Egg',
   eggsFlame: 'Flame Egg',
-  spheresStandard: 'Basic Ball',
-  spheresMega: 'Mega Ball',
-  spheresGiga: 'Giga Ball',
-  spheresUltra: 'Ultra Ball',
+  spheresStandard: 'Capture Orb',
+  spheresMega: 'Mega Orb',
+  spheresGiga: 'Giga Orb',
+  spheresUltra: 'Ultra Orb',
 };
 
 const QUICK_KIT_IDS: BuildPieceId[] = [
@@ -451,14 +454,14 @@ export function BuildCraftModals({
     tab === 'workbench'
       ? { title: 'Crafting Bench', sub: hud.nearWorkbench ? 'Bench Active · All Recipes Available' : 'Field Craft · Stand Near Bench [F] for Advanced Gear', Icon: Wrench, accent: 'text-amber-300' }
       : tab === 'palbox'
-      ? { title: 'Home Terminal & Pet Box', sub: `Party ${partyPals.length}/${hud.maxPartySize} · Camp ${basePals.length}/10 · Box ${boxPals.length}`, Icon: Users, accent: 'text-cyan-300' }
+      ? { title: 'Camp Beacon & Beast Box', sub: `Party ${partyPals.length}/${hud.maxPartySize} · Camp ${basePals.length}/10 · Box ${boxPals.length}`, Icon: Users, accent: 'text-cyan-300' }
       : tab === 'incubator'
       ? { title: 'Egg Incubator Machine', sub: '5:00 Hatch Dome · Campfire Nearby Grants +50% Speed', Icon: Sparkles, accent: 'text-pink-300' }
       : tab === 'tech'
-      ? { title: 'Technology Tree', sub: `Tech Points Available: ${hud.techPoints} · Explorer Level ${hud.playerLevel}`, Icon: Sparkles, accent: 'text-sky-300' }
+      ? { title: 'Technology Tree', sub: `Tech Points Available: ${hud.techPoints} · Survivor Level ${hud.playerLevel}`, Icon: Sparkles, accent: 'text-sky-300' }
       : tab === 'stats'
-      ? { title: 'Character Stats', sub: `Level ${hud.playerLevel} · Stat Points: ${hud.statPoints}`, Icon: User, accent: 'text-indigo-300' }
-      : { title: 'Explorer Bag', sub: 'Resources, Food, Capture Balls, Eggs, Weapons & Gear', Icon: Backpack, accent: 'text-emerald-300' };
+      ? { title: 'Survivor Stats', sub: `Level ${hud.playerLevel} · Stat Points: ${hud.statPoints}`, Icon: User, accent: 'text-indigo-300' }
+      : { title: 'Survivor Bag', sub: 'Survival Gear, Food, Capture Orbs, Eggs & Weapons', Icon: Backpack, accent: 'text-emerald-300' };
 
   const HeaderIcon = modalHeader.Icon;
 
@@ -542,7 +545,7 @@ export function BuildCraftModals({
                     [
                       ['all', 'All'],
                       ['weapons', 'Weapons'],
-                      ['spheres', 'Balls'],
+                      ['spheres', 'Orbs'],
                       ['gear', 'Armor & Saddles'],
                       ['camp', 'House & Camp'],
                     ] as const
@@ -710,7 +713,7 @@ export function BuildCraftModals({
                   !(activeRecipe.weaponId && hud.ownedWeapons.includes(activeRecipe.weaponId)) &&
                   !(activeRecipe.gearId && hud.ownedGear.includes(activeRecipe.gearId)) && (
                     <div className="rounded-lg bg-amber-500/12 border border-amber-400/35 px-3 py-2 text-xs text-amber-200 leading-snug">
-                      Stand near a <strong className="text-white">Crafting Bench [F]</strong> to craft this item. Only Wooden Stick and Basic Ball can be crafted anywhere.
+                      Stand near a <strong className="text-white">Crafting Bench [F]</strong> to craft this item. Only Wooden Club and Capture Orb can be crafted anywhere.
                     </div>
                   )}
 
@@ -840,7 +843,7 @@ export function BuildCraftModals({
                   </span>
                   {!hud.hasPalbox && (
                     <span className="text-amber-300 ml-2 font-sans">
-                      Place a Home Terminal [B] to unlock Camp Helpers!
+                      Place a Camp Beacon [B] to unlock Camp Helpers!
                     </span>
                   )}
                 </div>
@@ -850,17 +853,17 @@ export function BuildCraftModals({
                     <button
                       type="button"
                       onClick={onOpenCompendium}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold text-xs cursor-pointer"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
-                      <span>Compendium [P]</span>
+                      <span>Beastdex [P]</span>
                     </button>
                   )}
                   {hud.hasPalbox && onOpenFastTravelMap && (
                     <button
                       type="button"
                       onClick={onOpenFastTravelMap}
-                      className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Fast-Travel Map
                     </button>
@@ -868,9 +871,9 @@ export function BuildCraftModals({
                   <button
                     type="button"
                     onClick={onHealAll}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    Heal All Pets
+                    Heal All Beasts
                   </button>
                 </div>
               </div>
@@ -1061,7 +1064,7 @@ export function BuildCraftModals({
                   {/* Camp Helpers (2 Rows of 5 = 10 Circular Slots matching Image 2) */}
                   <div className="bg-slate-950/85 border border-white/15 rounded-xl p-3.5 space-y-2">
                     <div className="text-xs font-semibold text-emerald-300">
-                      Pets at Camp ({basePals.length}/10)
+                      Beasts at Camp ({basePals.length}/10)
                     </div>
                     <div className="grid grid-cols-5 gap-2">
                       {Array.from({ length: 10 }).map((_, idx) => {
@@ -1396,7 +1399,7 @@ export function BuildCraftModals({
                                         : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                                     }`}
                                   >
-                                    Pet Box
+                                    Beast Box
                                   </button>
                                 </div>
 
@@ -1973,7 +1976,7 @@ export function BuildCraftModals({
                         </div>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-6 text-center">
-                        Click any pet portrait to inspect stats, IVs, skills, drops, or move slots.
+                        Click any beast portrait to inspect stats, IVs, skills, drops, or move slots.
                       </p>
                     </div>
                   )}
@@ -2369,15 +2372,25 @@ export function BuildCraftModals({
               <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
                 <div className="text-xs font-semibold text-slate-300">Equipped Weapon &amp; Active Gear</div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 border border-amber-400/40 text-xs text-white">
-                    <ItemIcon kind={`weapon:${hud.equippedWeapon}`} size={24} />
-                    <div>
-                      <div className="font-semibold">{WEAPONS[hud.equippedWeapon].name}</div>
-                      <div className="text-[10px] text-amber-300 font-mono-num">
-                        {WEAPONS[hud.equippedWeapon].damage} DMG
+                  {hud.ownedWeapons.includes(hud.equippedWeapon) ? (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 border border-amber-400/40 text-xs text-white">
+                      <ItemIcon kind={`weapon:${hud.equippedWeapon}`} size={24} />
+                      <div>
+                        <div className="font-semibold">{WEAPONS[hud.equippedWeapon].name}</div>
+                        <div className="text-[10px] text-amber-300 font-mono-num">
+                          {WEAPONS[hud.equippedWeapon].damage} DMG
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-200">
+                      <Hand className="w-5 h-5 text-amber-300" />
+                      <div>
+                        <div className="font-semibold">Bare Hands</div>
+                        <div className="text-[10px] text-amber-300 font-mono-num">12 DMG · Unarmed</div>
+                      </div>
+                    </div>
+                  )}
                   {hud.ownedGear.length === 0 ? (
                     <span className="text-xs text-slate-500">No armor or saddles crafted yet.</span>
                   ) : (
@@ -2399,15 +2412,15 @@ export function BuildCraftModals({
             </div>
           )}
 
-          {/* STANDALONE 5: EXPLORER BAG [I] */}
+          {/* STANDALONE 5: SURVIVOR BAG [I] */}
           {tab === 'bag' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* Resources & Materials */}
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-amber-300">Resources &amp; Materials</div>
+                  <div className="text-xs font-semibold text-amber-300">Survival Gear &amp; Materials</div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {(['wood', 'stone', 'fiber', 'coal', 'sulfur', 'gunpowder', 'aetherShard', 'ingot', 'leather', 'wool', 'aquaticFluids', 'ancientCivParts', 'preciousPelt', 'preciousClaw'] as const).map((matKey) => (
+                    {(['sticks', 'flint', 'firstAid', 'wood', 'stone', 'fiber', 'coal', 'sulfur', 'gunpowder', 'aetherShard', 'ingot', 'leather', 'wool', 'aquaticFluids', 'ancientCivParts', 'preciousPelt', 'preciousClaw'] as const).map((matKey) => (
                       <div
                         key={matKey}
                         className="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-900 border border-white/10"
@@ -2434,8 +2447,8 @@ export function BuildCraftModals({
                     {(
                       [
                         ['cookedFood', 'Campfire Skewers', '+60 HP · +65 Food'],
-                        ['lamballMutton', 'Lamball Mutton', '+55 HP · +60 Food'],
-                        ['chikipiPoultry', 'Chikipi Poultry', '+30 HP · +40 Food'],
+                        ['lamballMutton', 'Fluffram Mutton', '+55 HP · +60 Food'],
+                        ['chikipiPoultry', 'Clucko Poultry', '+30 HP · +40 Food'],
                         ['apples', 'Crisp Apple', '+35 HP · +40 Food'],
                         ['mushrooms', 'Forest Mushroom', '+28 HP · +32 Food'],
                         ['berries', 'Wild Berries', '+22 HP · +25 Food'],
@@ -2475,9 +2488,9 @@ export function BuildCraftModals({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Capture Balls */}
+                {/* Capture Orbs */}
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-cyan-300">Capture Balls</div>
+                  <div className="text-xs font-semibold text-cyan-300">Capture Orbs</div>
                   <div className="grid grid-cols-2 gap-2">
                     {(['standard', 'mega', 'giga', 'ultra'] as SphereTier[]).map((tier) => {
                       const sp = SPHERES[tier];
@@ -2549,39 +2562,45 @@ export function BuildCraftModals({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
                   <div className="text-xs font-semibold text-amber-300">Weapons &amp; Tools</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {hud.ownedWeapons.map((wId) => {
-                      const w = WEAPONS[wId];
-                      const active = hud.equippedWeapon === wId;
-                      return (
-                        <button
-                          key={wId}
-                          type="button"
-                          onClick={() => onSelectWeapon?.(wId)}
-                          className={`flex items-center gap-2 p-2 rounded-lg border text-left cursor-pointer ${
-                            active
-                              ? 'bg-amber-400/20 border-amber-400 text-white'
-                              : 'bg-slate-900 border-white/10 hover:border-white/30 text-slate-200'
-                          }`}
-                        >
-                          <ItemIcon kind={`weapon:${wId}`} size={26} className="shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold truncate">{w.name}</div>
-                            <div className="text-[10px] font-mono-num text-amber-300">
-                              {active ? 'Equipped' : `${w.damage} DMG`}
+                  {hud.ownedWeapons.length === 0 ? (
+                    <div className="text-xs text-slate-500 py-3">
+                      Unarmed (Bare Hands). Gather wood and stone or press [X] to craft weapons &amp; tools.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {hud.ownedWeapons.map((wId) => {
+                        const w = WEAPONS[wId];
+                        const active = hud.equippedWeapon === wId;
+                        return (
+                          <button
+                            key={wId}
+                            type="button"
+                            onClick={() => onSelectWeapon?.(wId)}
+                            className={`flex items-center gap-2 p-2 rounded-lg border text-left cursor-pointer ${
+                              active
+                                ? 'bg-amber-400/20 border-amber-400 text-white'
+                                : 'bg-slate-900 border-white/10 hover:border-white/30 text-slate-200'
+                            }`}
+                          >
+                            <ItemIcon kind={`weapon:${wId}`} size={26} className="shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">{w.name}</div>
+                              <div className="text-[10px] font-mono-num text-amber-300">
+                                {active ? 'Equipped' : `${w.damage} DMG`}
+                              </div>
                             </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
                   <div className="text-xs font-semibold text-sky-300">Armor &amp; Saddles</div>
                   {hud.ownedGear.length === 0 ? (
                     <div className="text-xs text-slate-500 py-3">
-                      Craft Cloth Armor, Pelt Armor, Metal Armor, or Land Saddles at the Crafting Bench [C].
+                      Craft Cloth Armor, Pelt Armor, Metal Armor, or Land Saddles at the Crafting Bench [X].
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">

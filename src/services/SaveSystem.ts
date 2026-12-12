@@ -9,20 +9,36 @@ import {
   PassiveSkill,
   PlacedStructure,
   PlayerAppearance,
+  PlayerPosture,
   QualityLevel,
+  SURVIVOR_FRIENDS,
+  SurvivorProfileId,
   WeaponId,
 } from '../types/aether';
 import { EXPLORE_CELL_SIZE } from '../engine/worldTerrain';
 
-const SAVE_KEY = 'palworld_1_0_save_v5';
+const SAVE_KEY = 'wildbound_survival_save_v1';
+const DEVICE_ID_KEY = 'wildbound_device_id_v1';
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const generated = `wb-${Math.random().toString(36).slice(2, 8)}-${Date.now().toString(36).slice(-4)}`;
+    window.localStorage.setItem(DEVICE_ID_KEY, generated);
+    return generated;
+  } catch {
+    return 'wb-local-device';
+  }
+}
 
 export const DEFAULT_PLAYER_APPEARANCE: PlayerAppearance = {
-  name: 'Sky Explorer',
+  name: 'Kael',
   presetId: 'ranger',
-  skinTone: '#fde2c4',
-  outfitColor: '#16a34a',
-  hairStyle: 'ponytail',
-  hairColor: '#e11d48',
+  skinTone: '#e8b995',
+  outfitColor: '#1b5e54',
+  hairStyle: 'spiky',
+  hairColor: '#3a2b22',
   eyeColor: '#2563eb',
 };
 
@@ -74,6 +90,16 @@ export function createEmptyPaldeckAlphaSeen(): Record<PalSpeciesId, boolean> {
 
 export interface SavedGameState {
   version: number;
+  deviceId: string;
+  worldSeed: number;
+  survivorId: SurvivorProfileId;
+  hasMap: boolean;
+  isLegInjured: boolean;
+  campFireLit: boolean;
+  rescuedFriends: SurvivorProfileId[];
+  collectedPickups: string[];
+  gameHourFloat: number;
+  posture: PlayerPosture;
   appearance: PlayerAppearance;
   playerLevel: number;
   playerXp: number;
@@ -108,34 +134,56 @@ export interface SavedGameState {
 }
 
 export function createStarterSaveState(customAppearance?: PlayerAppearance): SavedGameState {
+  const pickedFriend = SURVIVOR_FRIENDS[Math.floor(Math.random() * SURVIVOR_FRIENDS.length)];
+  const startHour = 15.05 + Math.random() * 0.85; // Randomly wakes up between 3:03 PM and 3:54 PM
+  const jitterX = (Math.random() - 0.5) * 4.5;
+  const jitterZ = (Math.random() - 0.5) * 3.5;
+
+  const chosenAppearance: PlayerAppearance = customAppearance
+    ? { ...customAppearance }
+    : { ...DEFAULT_PLAYER_APPEARANCE, name: pickedFriend.name };
+
   return {
-    version: 7,
-    appearance: customAppearance ? { ...customAppearance } : { ...DEFAULT_PLAYER_APPEARANCE },
+    version: 8,
+    deviceId: getOrCreateDeviceId(),
+    worldSeed: Math.floor(100000 + Math.random() * 899999),
+    survivorId: pickedFriend.id,
+    hasMap: false,
+    isLegInjured: true,
+    campFireLit: false,
+    rescuedFriends: [],
+    collectedPickups: [],
+    gameHourFloat: startHour,
+    posture: 'stand',
+    appearance: chosenAppearance,
     playerLevel: 1,
     playerXp: 0,
-    statPoints: 1,
-    techPoints: 2,
+    statPoints: 0,
+    techPoints: 0,
     playerStats: {
       hpBonus: 0,
       staminaBonus: 0,
       attackBonus: 0,
       workBonus: 0,
     },
-    playerHunger: 100,
-    playerPos: { x: 0, y: 1.9, z: 54, yaw: 0 },
+    playerHunger: 64,
+    playerPos: { x: -16 + jitterX, y: 2.2, z: 48 + jitterZ, yaw: 0.25 },
     inventory: {
-      wood: 14,
-      stone: 10,
-      fiber: 8,
-      coal: 2,
-      sulfur: 1,
+      sticks: 0,
+      flint: 0,
+      firstAid: 0,
+      wood: 0,
+      stone: 0,
+      fiber: 0,
+      coal: 0,
+      sulfur: 0,
       gunpowder: 0,
-      aetherShard: 4,
+      aetherShard: 0,
       ingot: 0,
-      berries: 6,
-      apples: 3,
-      mushrooms: 2,
-      cookedFood: 1,
+      berries: 0,
+      apples: 0,
+      mushrooms: 0,
+      cookedFood: 0,
       leather: 0,
       wool: 0,
       aquaticFluids: 0,
@@ -144,7 +192,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       ancientCivParts: 0,
       preciousPelt: 0,
       preciousClaw: 0,
-      eggsCommon: 1,
+      eggsCommon: 0,
       eggsWind: 0,
       eggsRocky: 0,
       eggsFlame: 0,
@@ -153,7 +201,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       spheresGiga: 0,
       spheresUltra: 0,
     },
-    ownedWeapons: ['club', 'torch'],
+    ownedWeapons: [],
     ownedGear: [],
     equippedWeapon: 'club',
     pals: [],
@@ -166,8 +214,8 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
     collectedEggs: [],
     exploredCells: (() => {
       const cells: string[] = [];
-      const cx0 = Math.floor(-4 / EXPLORE_CELL_SIZE);
-      const cz0 = Math.floor(22 / EXPLORE_CELL_SIZE);
+      const cx0 = Math.floor(-16 / EXPLORE_CELL_SIZE);
+      const cz0 = Math.floor(48 / EXPLORE_CELL_SIZE);
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx * dx + dz * dz <= 2) {
@@ -177,7 +225,7 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       }
       return cells;
     })(),
-    unlockedTech: ['tech_feed_box'],
+    unlockedTech: [],
     paldeckCaught: createEmptyPaldeckCaught(),
     paldeckAlphaSeen: createEmptyPaldeckAlphaSeen(),
     deathBeacon: null,
@@ -185,8 +233,8 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
   };
 }
 
-const BACKUP_KEY = 'palworld_1_0_save_v5_backup';
-const SAVED_AT_KEY = 'palworld_1_0_saved_at_v5';
+const BACKUP_KEY = 'wildbound_survival_save_v1_backup';
+const SAVED_AT_KEY = 'wildbound_survival_saved_at_v1';
 
 export function parseSavedStateRaw(raw: string | null): SavedGameState | null {
   if (!raw) return null;
@@ -197,15 +245,21 @@ export function parseSavedStateRaw(raw: string | null): SavedGameState | null {
     return {
       ...base,
       ...parsed,
-      playerHunger: typeof parsed.playerHunger === 'number' ? parsed.playerHunger : 100,
+      deviceId: typeof parsed.deviceId === 'string' && parsed.deviceId ? parsed.deviceId : getOrCreateDeviceId(),
+      worldSeed: typeof parsed.worldSeed === 'number' ? parsed.worldSeed : base.worldSeed,
+      survivorId: parsed.survivorId || base.survivorId,
+      hasMap: Boolean(parsed.hasMap),
+      isLegInjured: typeof parsed.isLegInjured === 'boolean' ? parsed.isLegInjured : true,
+      campFireLit: Boolean(parsed.campFireLit),
+      rescuedFriends: Array.isArray(parsed.rescuedFriends) ? parsed.rescuedFriends : [],
+      collectedPickups: Array.isArray(parsed.collectedPickups) ? parsed.collectedPickups : [],
+      gameHourFloat: typeof parsed.gameHourFloat === 'number' ? parsed.gameHourFloat : base.gameHourFloat,
+      posture: parsed.posture === 'sit' || parsed.posture === 'sleep' ? parsed.posture : 'stand',
+      playerHunger: typeof parsed.playerHunger === 'number' ? parsed.playerHunger : 68,
       inventory: { ...base.inventory, ...(parsed.inventory || {}) },
       incubatingEggs: parsed.incubatingEggs && typeof parsed.incubatingEggs === 'object' ? parsed.incubatingEggs : {},
       ownedGear: Array.isArray(parsed.ownedGear) ? parsed.ownedGear : [],
-      ownedWeapons: Array.isArray(parsed.ownedWeapons)
-        ? parsed.ownedWeapons.includes('torch')
-          ? parsed.ownedWeapons
-          : [...parsed.ownedWeapons, 'torch']
-        : base.ownedWeapons,
+      ownedWeapons: Array.isArray(parsed.ownedWeapons) ? parsed.ownedWeapons : [],
       openedJails: Array.isArray(parsed.openedJails) ? parsed.openedJails : [],
       openedChests: Array.isArray(parsed.openedChests) ? parsed.openedChests : [],
       collectedEggs: Array.isArray(parsed.collectedEggs) ? parsed.collectedEggs : [],
@@ -229,13 +283,16 @@ export const SaveSystem = {
       const parsed = parseSavedStateRaw(raw);
       if (!parsed) return false;
       return (
+        parsed.hasMap ||
+        parsed.campFireLit ||
+        !parsed.isLegInjured ||
+        parsed.collectedPickups.length > 0 ||
         parsed.playerLevel > 1 ||
         parsed.playerXp > 0 ||
         parsed.pals.length > 0 ||
         parsed.structures.length > 0 ||
         parsed.discoveredShrines.length > 0 ||
-        parsed.unlockedTech.some((t) => t !== 'tech_feed_box') ||
-        parsed.ownedWeapons.length > 1
+        parsed.ownedWeapons.length > 0
       );
     } catch {
       return false;

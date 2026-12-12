@@ -4926,7 +4926,7 @@ export class PalAIManager {
             hitPal.hp / Math.max(1, hitPal.maxHp) > 0.45
           ) {
             soundFX.playCaptureFail();
-            this.addDamagePopup(hitPal.pos, 'Too strong! Weaken first or use Mega Ball!', '#fbbf24', 1.05);
+            this.addDamagePopup(hitPal.pos, 'Too strong! Weaken first or use Mega Orb!', '#fbbf24', 1.05);
             sp.vel.set(-sp.vel.x * 0.4, 7.2, -sp.vel.z * 0.4);
             sp.pos.addScaledVector(sp.vel, 0.05);
             continue;

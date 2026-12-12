@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { PlayerAppearance, SPHERES, SphereTier, WeaponId } from '../types/aether';
+import {
+  CameraAngleMode,
+  PlayerAppearance,
+  PlayerPosture,
+  SPHERES,
+  SphereTier,
+  WeaponId,
+} from '../types/aether';
 import { createPaltoonMaterial, getAnimeEyeTexture, getContactShadowTexture } from './Textures';
 import { Archipelago } from './Archipelago';
 import { BaseBuilder } from './BaseBuilder';
@@ -8,6 +15,8 @@ import { soundFX } from '../audio/SoundFX';
 
 const _camGoal = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
+const _spineOrigin = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _handWorldPos = new THREE.Vector3();
@@ -31,6 +40,12 @@ export class PlayerController {
   private rightArm = new THREE.Group();
   private leftLeg = new THREE.Group();
   private rightLeg = new THREE.Group();
+  private leftShinGroup = new THREE.Group();
+  private rightShinGroup = new THREE.Group();
+  private injuryBandageGroup = new THREE.Group();
+  private heldMapGroup = new THREE.Group();
+  private watchGroup = new THREE.Group();
+  private beardGroup = new THREE.Group();
   private ponytailPivot = new THREE.Group();
   private twinTailsGroup = new THREE.Group();
   private shortHairGroup = new THREE.Group();
@@ -53,12 +68,17 @@ export class PlayerController {
   private aimingLine: THREE.Line;
   private aimingPoints: THREE.Vector3[] = [];
 
-  public position = new THREE.Vector3(-4, 5.2, 24);
+  public position = new THREE.Vector3(-16, 2.2, 48);
   public velocity = new THREE.Vector3();
-  public yaw = Math.PI;
-  public cameraYaw = Math.PI;
+  public yaw = 0.25;
+  public cameraYaw = 0.25;
   public cameraPitch = 0.24;
-  public cameraDistance = 6.0;
+  public cameraDistance = 5.8;
+  public cameraMode: CameraAngleMode = 'follow';
+  public posture: PlayerPosture = 'stand';
+  public isLegInjured = true;
+  public checkingWatch = false;
+  public holdingMap = false;
 
   public onGround = false;
   public isGliding = false;
@@ -86,7 +106,10 @@ export class PlayerController {
   private attackComboStep = 1;
   private isHeavySlamAnim = false;
   private stepTimer = 0;
-  private cutsceneStandProgress = 1;
+  private postureBlend = 1; // 0 = sleep, 0.5 = sit, 1 = stand
+  private watchRaiseBlend = 0;
+  private mapRaiseBlend = 0;
+  private smoothCamDist = 5.8;
 
   constructor(scene: THREE.Scene) {
     this.weaponMeshes = {
@@ -150,18 +173,27 @@ export class PlayerController {
       emissiveIntensity,
       rimColor: emissive ?? '#e2f1ff',
       rimPower: 3.5,
-      rimIntensity: 0.16,
+      rimIntensity: 0.14,
     });
   }
 
   private buildAvatar() {
-    this.matSkin = this.toonMat('#fde2c4');
-    this.matTunic = this.toonMat('#16a34a');
-    const matTrim = this.toonMat('#f59e0b');
-    const matPack = this.toonMat('#573b26');
-    const matPants = this.toonMat('#1e293b');
-    const matBoot = this.toonMat('#78350f');
-    this.matHair = this.toonMat('#e11d48');
+    this.matSkin = this.toonMat('#e8b995');
+    this.matTunic = this.toonMat('#1b5e54');
+    const matTealTrim = this.toonMat('#0284c7');
+    const matGold = this.toonMat('#eab308');
+    const matLeather = this.toonMat('#6b4226');
+    const matClothBedroll = this.toonMat('#d6d3d1');
+    const matStaffWood = this.toonMat('#b48a5a');
+    const matPants = this.toonMat('#273244');
+    const matKneePad = this.toonMat('#3f4c63');
+    const matBootUpper = this.toonMat('#5a3821');
+    const matBootSole = this.toonMat('#18181b');
+    const matGlove = this.toonMat('#2b2623');
+    const matCrystal = this.toonMat('#38bdf8', '#0284c7', 0.45);
+    const matBandage = this.toonMat('#f1f5f9');
+    const matBandageSpot = this.toonMat('#b91c1c');
+    this.matHair = this.toonMat('#3a2b22');
 
     const addPart = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material) => {
       const m = new THREE.Mesh(geo, mat);
@@ -172,7 +204,7 @@ export class PlayerController {
     };
 
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.3, 1.3),
+      new THREE.PlaneGeometry(1.35, 1.35),
       new THREE.MeshBasicMaterial({
         map: getContactShadowTexture(),
         transparent: true,
@@ -185,54 +217,121 @@ export class PlayerController {
 
     this.root.add(this.bodyPivot);
 
-    // Sculpted explorer tunic torso
+    // Sculpted sleeveless explorer tunic (teal collar + dark emerald torso + clasps)
     const torsoPts = [
-      new THREE.Vector2(0.01, 0.62),
-      new THREE.Vector2(0.28, 0.66),
-      new THREE.Vector2(0.21, 0.92),
-      new THREE.Vector2(0.24, 1.32),
-      new THREE.Vector2(0.12, 1.44),
-      new THREE.Vector2(0.01, 1.46),
+      new THREE.Vector2(0.01, 0.68),
+      new THREE.Vector2(0.25, 0.72),
+      new THREE.Vector2(0.21, 0.96),
+      new THREE.Vector2(0.26, 1.34),
+      new THREE.Vector2(0.14, 1.45),
+      new THREE.Vector2(0.01, 1.47),
     ];
     addPart(this.bodyPivot, new THREE.LatheGeometry(torsoPts, 16), this.matTunic);
 
-    // Explorer Survival Backpack
-    const pack = addPart(this.bodyPivot, new THREE.CapsuleGeometry(0.17, 0.24, 6, 12), matPack);
-    pack.scale.set(1.1, 1.0, 0.72);
-    pack.position.set(0, 1.12, -0.24);
-    const bedroll = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.075, 0.075, 0.36, 10), matTrim);
+    // Inner teal vest trim & collar
+    const collar = addPart(this.bodyPivot, new THREE.TorusGeometry(0.145, 0.032, 8, 18), matTealTrim);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 1.44, 0.01);
+
+    const chestLine = addPart(this.bodyPivot, new THREE.BoxGeometry(0.045, 0.56, 0.03), matTealTrim);
+    chestLine.position.set(0, 1.13, 0.232);
+    for (let c = 0; c < 3; c++) {
+      const clasp = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.018, 0.018, 0.09, 6), matTealTrim);
+      clasp.rotation.z = Math.PI / 2;
+      clasp.position.set(0, 1.04 + c * 0.14, 0.245);
+    }
+
+    // Shoulders
+    [-0.255, 0.255].forEach((sx) => {
+      const sh = addPart(this.bodyPivot, new THREE.SphereGeometry(0.088, 12, 10), this.matSkin);
+      sh.position.set(sx, 1.34, 0);
+    });
+
+    // Survival Backpack + Rolled Bedroll + Two Wooden Hiking Staves (matching screenshots!)
+    const pack = addPart(this.bodyPivot, new THREE.CapsuleGeometry(0.17, 0.28, 6, 12), matLeather);
+    pack.scale.set(1.12, 1.0, 0.74);
+    pack.position.set(0, 1.12, -0.245);
+
+    const packFlap = addPart(this.bodyPivot, new THREE.BoxGeometry(0.32, 0.14, 0.2), matBootUpper);
+    packFlap.position.set(0, 1.24, -0.25);
+
+    const bedroll = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.072, 0.072, 0.38, 12), matClothBedroll);
     bedroll.rotation.z = Math.PI / 2;
-    bedroll.position.set(0, 1.36, -0.24);
+    bedroll.position.set(0, 1.39, -0.24);
+    [-0.1, 0.1].forEach((bx) => {
+      const strap = addPart(this.bodyPivot, new THREE.TorusGeometry(0.075, 0.012, 6, 14), matLeather);
+      strap.rotation.y = Math.PI / 2;
+      strap.position.set(bx, 1.39, -0.24);
+    });
 
-    // Scarf Mantle + Diagonal Explorer Chest Strap & Waist Belt
-    const scarf = addPart(this.bodyPivot, new THREE.TorusGeometry(0.19, 0.06, 8, 16), matTrim);
-    scarf.rotation.x = Math.PI / 2;
-    scarf.position.y = 1.38;
+    // Twin protruding wooden hiking poles behind left/back pack
+    [
+      { x: -0.15, z: -0.29, rz: 0.1, h: 0.92 },
+      { x: 0.06, z: -0.31, rz: -0.06, h: 0.98 },
+    ].forEach((st) => {
+      const staff = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.028, 0.024, st.h, 8), matStaffWood);
+      staff.position.set(st.x, 1.34, st.z);
+      staff.rotation.z = st.rz;
+      const grip = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.035, 0.035, 0.16, 8), matClothBedroll);
+      grip.position.set(st.x, 1.48, st.z);
+      grip.rotation.z = st.rz;
+    });
 
-    const chestStrap = addPart(this.bodyPivot, new THREE.TorusGeometry(0.29, 0.032, 8, 18), matPack);
-    chestStrap.position.set(0, 1.06, 0.01);
-    chestStrap.rotation.x = 0.72;
-    chestStrap.rotation.y = 0.28;
+    // Diagonal Leather Chest Straps & Gold-Buckle Belt
+    [-1, 1].forEach((side) => {
+      const chestStrap = addPart(this.bodyPivot, new THREE.TorusGeometry(0.285, 0.028, 8, 18), matLeather);
+      chestStrap.position.set(side * 0.03, 1.12, 0.0);
+      chestStrap.rotation.x = 0.78;
+      chestStrap.rotation.y = side * 0.34;
+    });
 
-    const belt = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.235, 0.245, 0.075, 14), matPack);
-    belt.position.set(0, 0.86, 0);
-    const buckle = addPart(this.bodyPivot, new THREE.BoxGeometry(0.08, 0.07, 0.05), matTrim);
-    buckle.position.set(0, 0.86, 0.235);
+    const belt = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.235, 0.25, 0.075, 16), matTealTrim);
+    belt.position.set(0, 0.84, 0);
+    const waistStrap = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.245, 0.255, 0.04, 16), matLeather);
+    waistStrap.position.set(0, 0.82, 0);
+    const buckle = addPart(this.bodyPivot, new THREE.TorusGeometry(0.042, 0.012, 6, 12), matGold);
+    buckle.position.set(0, 0.83, 0.248);
 
-    // Head + Anime Eyes + 4 Swappable Hair Styles
-    this.headPivot.position.set(0, 1.62, 0);
+    // Neck + Detailed Head (cheekbones, ears, brows, anime eyes, spiky hair, chin beard)
+    const neck = addPart(this.bodyPivot, new THREE.CylinderGeometry(0.065, 0.078, 0.16, 10), this.matSkin);
+    neck.position.set(0, 1.5, 0);
+
+    this.headPivot.position.set(0, 1.65, 0);
     this.bodyPivot.add(this.headPivot);
 
-    const headGeo = new THREE.SphereGeometry(0.21, 18, 16);
-    headGeo.scale(0.95, 1.02, 0.95);
+    const headGeo = new THREE.SphereGeometry(0.205, 20, 18);
+    headGeo.scale(0.92, 1.04, 0.96);
     addPart(this.headPivot, headGeo, this.matSkin);
 
-    const hairGeo = new THREE.SphereGeometry(0.228, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.64);
-    const hairCap = addPart(this.headPivot, hairGeo, this.matHair);
-    hairCap.position.y = 0.02;
-    hairCap.rotation.x = -0.18;
+    // Jawline contour & ears
+    const jaw = addPart(this.headPivot, new THREE.CylinderGeometry(0.11, 0.06, 0.11, 8), this.matSkin);
+    jaw.position.set(0, -0.135, 0.045);
+    jaw.rotation.x = -0.22;
+    [-0.19, 0.19].forEach((ex) => {
+      const ear = addPart(this.headPivot, new THREE.SphereGeometry(0.04, 8, 8), this.matSkin);
+      ear.scale.set(0.45, 0.95, 0.72);
+      ear.position.set(ex, -0.01, -0.01);
+    });
 
-    // 1. Ponytail
+    // Chin Beard / Goatee + Jaw Stubble (matches dark-bearded male hero in screenshots!)
+    const chinBeard = addPart(this.beardGroup, new THREE.ConeGeometry(0.068, 0.145, 8), this.matHair);
+    chinBeard.rotation.x = Math.PI - 0.15;
+    chinBeard.position.set(0, -0.175, 0.115);
+    [-0.085, 0.085].forEach((sx) => {
+      const sideBeard = addPart(this.beardGroup, new THREE.BoxGeometry(0.048, 0.095, 0.09), this.matHair);
+      sideBeard.position.set(sx, -0.105, 0.095);
+      sideBeard.rotation.y = sx < 0 ? -0.45 : 0.45;
+    });
+    const mustache = addPart(this.beardGroup, new THREE.BoxGeometry(0.082, 0.022, 0.03), this.matHair);
+    mustache.position.set(0, -0.068, 0.185);
+    this.headPivot.add(this.beardGroup);
+
+    const hairGeo = new THREE.SphereGeometry(0.222, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const hairCap = addPart(this.headPivot, hairGeo, this.matHair);
+    hairCap.position.y = 0.025;
+    hairCap.rotation.x = -0.22;
+
+    // Style 1: Ponytail
     this.ponytailPivot.position.set(0, 0.12, -0.2);
     const ponyPts = [
       new THREE.Vector2(0.04, 0),
@@ -242,9 +341,10 @@ export class PlayerController {
     ];
     const pony = addPart(this.ponytailPivot, new THREE.LatheGeometry(ponyPts, 12), this.matHair);
     pony.rotation.x = 0.35;
+    this.ponytailPivot.visible = false;
     this.headPivot.add(this.ponytailPivot);
 
-    // 2. Twin Tails
+    // Style 2: Twin Tails
     [-1, 1].forEach((side) => {
       const tt = addPart(this.twinTailsGroup, new THREE.LatheGeometry(ponyPts, 10), this.matHair);
       tt.position.set(side * 0.22, 0.08, -0.06);
@@ -254,21 +354,31 @@ export class PlayerController {
     this.twinTailsGroup.visible = false;
     this.headPivot.add(this.twinTailsGroup);
 
-    // 3. Short Bob
-    const bobMesh = addPart(this.shortHairGroup, new THREE.SphereGeometry(0.235, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.72), this.matHair);
+    // Style 3: Short Bob
+    const bobMesh = addPart(
+      this.shortHairGroup,
+      new THREE.SphereGeometry(0.232, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.72),
+      this.matHair
+    );
     bobMesh.position.set(0, 0.01, -0.03);
     this.shortHairGroup.visible = false;
     this.headPivot.add(this.shortHairGroup);
 
-    // 4. Spiky Explorer Hair
-    for (let s = 0; s < 5; s++) {
-      const ang = (s - 2) * 0.45;
-      const spike = addPart(this.spikyHairGroup, new THREE.ConeGeometry(0.08, 0.26, 7), this.matHair);
-      spike.position.set(Math.sin(ang) * 0.17, 0.21, Math.cos(ang) * -0.14);
-      spike.rotation.z = -ang * 0.85;
-      spike.rotation.x = -0.35;
+    // Style 4 (Default Hero): Layered Spiky Hair Locks (back, crown, and sideburns)
+    for (let s = 0; s < 10; s++) {
+      const ang = (s / 10) * Math.PI * 2;
+      const spike = addPart(this.spikyHairGroup, new THREE.ConeGeometry(0.075, 0.25, 6), this.matHair);
+      spike.position.set(Math.sin(ang) * 0.165, 0.15 + (s % 2) * 0.05, Math.cos(ang) * -0.155);
+      spike.rotation.z = -Math.sin(ang) * 0.72;
+      spike.rotation.x = -0.32 - Math.cos(ang) * 0.28;
     }
-    this.spikyHairGroup.visible = false;
+    [-0.155, 0.155].forEach((sbx) => {
+      const sideLock = addPart(this.spikyHairGroup, new THREE.ConeGeometry(0.048, 0.17, 6), this.matHair);
+      sideLock.position.set(sbx, 0.01, 0.115);
+      sideLock.rotation.x = Math.PI - 0.18;
+      sideLock.rotation.z = sbx < 0 ? 0.18 : -0.18;
+    });
+    this.spikyHairGroup.visible = true;
     this.headPivot.add(this.spikyHairGroup);
 
     this.eyeMat = new THREE.MeshBasicMaterial({
@@ -276,45 +386,89 @@ export class PlayerController {
       transparent: true,
       alphaTest: 0.15,
     });
-    const eyeGeo = new THREE.PlaneGeometry(0.085, 0.095);
-    const browMat = this.toonMat('#1e293b');
-    [-0.075, 0.075].forEach((ex) => {
+    const eyeGeo = new THREE.PlaneGeometry(0.078, 0.088);
+    const browMat = this.toonMat('#241812');
+    [-0.07, 0.07].forEach((ex) => {
       const eye = new THREE.Mesh(eyeGeo, this.eyeMat);
-      eye.position.set(ex, 0.0, 0.198);
+      eye.position.set(ex, 0.0, 0.194);
       eye.rotation.y = ex < 0 ? -0.15 : 0.15;
       this.headPivot.add(eye);
 
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.016, 0.02), browMat);
-      brow.position.set(ex, 0.068, 0.195);
-      brow.rotation.z = ex < 0 ? 0.12 : -0.12;
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.017, 0.02), browMat);
+      brow.position.set(ex, 0.065, 0.192);
+      brow.rotation.z = ex < 0 ? 0.14 : -0.14;
       this.headPivot.add(brow);
     });
 
-    // Sculpted nose, smile & layered front hair bangs
-    const nose = addPart(this.headPivot, new THREE.ConeGeometry(0.018, 0.036, 6), this.matSkin);
-    nose.position.set(0, -0.025, 0.205);
-    nose.rotation.x = Math.PI * 0.4;
-    const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.007, 6, 10, Math.PI), this.toonMat('#be123c'));
-    mouth.position.set(0, -0.068, 0.19);
-    mouth.rotation.z = Math.PI;
+    const nose = addPart(this.headPivot, new THREE.ConeGeometry(0.02, 0.044, 6), this.matSkin);
+    nose.position.set(0, -0.022, 0.205);
+    nose.rotation.x = Math.PI * 0.36;
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.009, 0.015), this.toonMat('#9f4e45'));
+    mouth.position.set(0, -0.086, 0.182);
     this.headPivot.add(mouth);
 
-    [-0.1, -0.035, 0.035, 0.1].forEach((bx, bi) => {
-      const bang = addPart(this.headPivot, new THREE.ConeGeometry(0.045, 0.14, 6), this.matHair);
-      bang.position.set(bx, 0.135, 0.175);
-      bang.rotation.x = Math.PI - 0.25;
-      bang.rotation.z = (bi - 1.5) * 0.18;
+    [-0.095, -0.032, 0.032, 0.095].forEach((bx, bi) => {
+      const bang = addPart(this.headPivot, new THREE.ConeGeometry(0.046, 0.155, 6), this.matHair);
+      bang.position.set(bx, 0.14, 0.172);
+      bang.rotation.x = Math.PI - 0.26;
+      bang.rotation.z = (bi - 1.5) * 0.2;
     });
 
-    const armGeo = new THREE.CapsuleGeometry(0.06, 0.42, 6, 10);
-    armGeo.translate(0, -0.22, 0);
+    // Arms with Gold-Trimmed Forearm Bracers + Fingerless Explorer Gloves
+    const upperArmGeo = new THREE.CapsuleGeometry(0.056, 0.2, 6, 10);
+    upperArmGeo.translate(0, -0.11, 0);
+    const forearmSleeveGeo = new THREE.CylinderGeometry(0.058, 0.048, 0.22, 10);
+    forearmSleeveGeo.translate(0, -0.32, 0);
+    const cuffGeo = new THREE.TorusGeometry(0.06, 0.013, 6, 14);
+    const handGeo = new THREE.BoxGeometry(0.082, 0.1, 0.082);
+    handGeo.translate(0, -0.47, 0.01);
 
-    this.leftArm.position.set(-0.27, 1.32, 0);
-    addPart(this.leftArm, armGeo, this.matSkin);
+    const buildArmOutfit = (armGroup: THREE.Group, isLeft: boolean) => {
+      addPart(armGroup, upperArmGeo, this.matSkin);
+      addPart(armGroup, forearmSleeveGeo, this.matTunic);
+      const upperCuff = addPart(armGroup, cuffGeo, matGold);
+      upperCuff.rotation.x = Math.PI / 2;
+      upperCuff.position.y = -0.22;
+      const wristTrim = addPart(armGroup, cuffGeo, matGold);
+      wristTrim.rotation.x = Math.PI / 2;
+      wristTrim.position.y = -0.41;
+      addPart(armGroup, handGeo, matGlove);
+
+      if (isLeft) {
+        // Faceted Cyan Crystal Wrist Bracelet (matches reference screenshot!)
+        for (let b = 0; b < 6; b++) {
+          const ang = (b / 6) * Math.PI * 2;
+          const gem = addPart(armGroup, new THREE.OctahedronGeometry(0.022, 0), matCrystal);
+          gem.position.set(Math.cos(ang) * 0.066, -0.39, Math.sin(ang) * 0.066);
+        }
+        // Detailed Survival Wristwatch on left wrist (raised on [L])
+        this.watchGroup.position.set(-0.042, -0.355, 0.02);
+        const strap = addPart(this.watchGroup, new THREE.TorusGeometry(0.054, 0.012, 6, 14), matBootSole);
+        strap.rotation.x = Math.PI / 2;
+        const bezel = addPart(
+          this.watchGroup,
+          new THREE.CylinderGeometry(0.032, 0.032, 0.018, 12),
+          this.toonMat('#cbd5e1')
+        );
+        bezel.rotation.z = Math.PI / 2;
+        bezel.position.set(-0.024, 0, 0);
+        const dial = addPart(
+          this.watchGroup,
+          new THREE.CylinderGeometry(0.024, 0.024, 0.021, 12),
+          this.toonMat('#0f172a', '#38bdf8', 0.45)
+        );
+        dial.rotation.z = Math.PI / 2;
+        dial.position.set(-0.026, 0, 0);
+        armGroup.add(this.watchGroup);
+      }
+    };
+
+    this.leftArm.position.set(-0.28, 1.32, 0);
+    buildArmOutfit(this.leftArm, true);
     this.shieldSocket.position.set(0, -0.34, 0.28);
     this.leftArm.add(this.shieldSocket);
 
-    // Pal Ball visibly held in the player's throwing hand (screen-right side beside camera)
+    // Capture Orb visibly held in throwing hand
     this.sphereTopMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
@@ -336,10 +490,7 @@ export class PlayerController {
       new THREE.SphereGeometry(0.145, 14, 10, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.48),
       sphereBotMat
     );
-    const eqRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.15, 0.022, 8, 18),
-      this.sphereRingMat
-    );
+    const eqRing = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.022, 8, 18), this.sphereRingMat);
     eqRing.rotation.x = Math.PI / 2;
     const coreBtn = new THREE.Mesh(
       new THREE.SphereGeometry(0.038, 10, 8),
@@ -353,23 +504,96 @@ export class PlayerController {
 
     this.bodyPivot.add(this.leftArm);
 
-    this.rightArm.position.set(0.27, 1.32, 0);
-    addPart(this.rightArm, armGeo, this.matSkin);
+    this.rightArm.position.set(0.28, 1.32, 0);
+    buildArmOutfit(this.rightArm, false);
     this.bodyPivot.add(this.rightArm);
 
-    const legGeo = new THREE.CapsuleGeometry(0.075, 0.42, 6, 10);
-    legGeo.translate(0, -0.24, 0);
-    const bootGeo = new THREE.CapsuleGeometry(0.082, 0.18, 6, 10);
-    bootGeo.translate(0, -0.52, 0.03);
+    // 3D Open Parchment Map Prop held in front when [M] is pressed
+    const parchmentMat = new THREE.MeshStandardMaterial({
+      color: 0xf3e5ab,
+      roughness: 0.8,
+      side: THREE.DoubleSide,
+    });
+    const mapSheet = addPart(this.heldMapGroup, new THREE.PlaneGeometry(0.56, 0.38), parchmentMat);
+    const mapBorder = addPart(
+      this.heldMapGroup,
+      new THREE.BoxGeometry(0.46, 0.28, 0.006),
+      this.toonMat('#0284c7')
+    );
+    mapBorder.position.z = 0.004;
+    [-0.28, 0.28].forEach((rx) => {
+      const roll = addPart(
+        this.heldMapGroup,
+        new THREE.CylinderGeometry(0.026, 0.026, 0.42, 10),
+        matStaffWood
+      );
+      roll.position.x = rx;
+    });
+    mapSheet.position.z = 0;
+    this.heldMapGroup.position.set(0, 1.24, 0.44);
+    this.heldMapGroup.rotation.x = -0.52;
+    this.heldMapGroup.visible = false;
+    this.bodyPivot.add(this.heldMapGroup);
 
-    this.leftLeg.position.set(-0.11, 0.68, 0);
-    addPart(this.leftLeg, legGeo, matPants);
-    addPart(this.leftLeg, bootGeo, matBoot);
+    // Detailed Legs: Articulated Thigh + Knee Guard + Cargo Pocket + Laced Hiking Boots + Injury Bandage
+    const thighGeo = new THREE.CapsuleGeometry(0.084, 0.22, 6, 12);
+    thighGeo.translate(0, -0.14, 0);
+    const kneePadGeo = new THREE.BoxGeometry(0.145, 0.11, 0.15);
+    const shinGeo = new THREE.CylinderGeometry(0.072, 0.062, 0.24, 10);
+    shinGeo.translate(0, -0.12, 0);
+    const bootShaftGeo = new THREE.CylinderGeometry(0.076, 0.072, 0.16, 10);
+    bootShaftGeo.translate(0, -0.26, 0);
+    const bootFootGeo = new THREE.BoxGeometry(0.145, 0.09, 0.25);
+    bootFootGeo.translate(0, -0.34, 0.045);
+    const bootSoleGeo = new THREE.BoxGeometry(0.155, 0.036, 0.265);
+    bootSoleGeo.translate(0, -0.38, 0.045);
+    const laceStrapGeo = new THREE.BoxGeometry(0.152, 0.024, 0.09);
+
+    const buildLeg = (legGroup: THREE.Group, shinGroup: THREE.Group, side: -1 | 1) => {
+      addPart(legGroup, thighGeo, matPants);
+      const pocket = addPart(legGroup, new THREE.BoxGeometry(0.045, 0.13, 0.11), matKneePad);
+      pocket.position.set(side * 0.08, -0.16, 0.01);
+
+      const knee = addPart(legGroup, kneePadGeo, matKneePad);
+      knee.position.set(0, -0.29, 0.018);
+
+      shinGroup.position.set(0, -0.32, 0);
+      addPart(shinGroup, shinGeo, matPants);
+      addPart(shinGroup, bootShaftGeo, matBootUpper);
+      addPart(shinGroup, bootFootGeo, matBootUpper);
+      addPart(shinGroup, bootSoleGeo, matBootSole);
+      [0, 0.055].forEach((ly) => {
+        const strap = addPart(shinGroup, laceStrapGeo, matGold);
+        strap.position.set(0, -0.22 - ly, 0.03);
+      });
+      legGroup.add(shinGroup);
+    };
+
+    this.leftLeg.position.set(-0.12, 0.72, 0);
+    buildLeg(this.leftLeg, this.leftShinGroup, -1);
     this.bodyPivot.add(this.leftLeg);
 
-    this.rightLeg.position.set(0.11, 0.68, 0);
-    addPart(this.rightLeg, legGeo, matPants);
-    addPart(this.rightLeg, bootGeo, matBoot);
+    this.rightLeg.position.set(0.12, 0.72, 0);
+    buildLeg(this.rightLeg, this.rightShinGroup, 1);
+
+    // Visible White Medical Bandage Wrap on Injured Right Leg (hidden once healed!)
+    for (let w = 0; w < 3; w++) {
+      const wrap = addPart(
+        this.injuryBandageGroup,
+        new THREE.CylinderGeometry(0.086, 0.086, 0.052, 12),
+        matBandage
+      );
+      wrap.position.set(0, -0.19 - w * 0.058, 0);
+      wrap.rotation.z = (w - 1) * 0.08;
+    }
+    const bloodSpot = addPart(
+      this.injuryBandageGroup,
+      new THREE.SphereGeometry(0.032, 8, 8),
+      matBandageSpot
+    );
+    bloodSpot.scale.set(0.6, 1.1, 0.9);
+    bloodSpot.position.set(0.074, -0.24, 0.03);
+    this.rightLeg.add(this.injuryBandageGroup);
     this.bodyPivot.add(this.rightLeg);
   }
 
@@ -384,6 +608,7 @@ export class PlayerController {
     this.twinTailsGroup.visible = appearance.hairStyle === 'twintails';
     this.shortHairGroup.visible = appearance.hairStyle === 'short';
     this.spikyHairGroup.visible = appearance.hairStyle === 'spiky';
+    this.beardGroup.visible = appearance.hairStyle === 'spiky' || appearance.presetId === 'ranger' || appearance.presetId === 'champion';
   }
 
   private buildWeapons() {
@@ -501,7 +726,7 @@ export class PlayerController {
     pistolSlide.position.set(0, -0.4, 0.36);
     this.weaponMeshes.handgun.add(pistolGrip, pistolSlide);
 
-    // Pal Assault Rifle
+    // Tactical Field Rifle
     const rifleBody = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.13, 0.72), gunMetalMat);
     rifleBody.position.set(0, -0.44, 0.42);
     const rifleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, 0.52, 8), steelMat);
@@ -518,7 +743,6 @@ export class PlayerController {
       m.visible = false;
       this.rightArm.add(m);
     });
-    this.weaponMeshes.club.visible = true;
   }
 
   public setProGlider(enabled: boolean) {
@@ -529,7 +753,13 @@ export class PlayerController {
     this.hasTurboSaddle = enabled;
   }
 
-  public setEquippedWeapon(id: WeaponId) {
+  public setEquippedWeapon(id: WeaponId | null) {
+    if (!id) {
+      (Object.keys(this.weaponMeshes) as WeaponId[]).forEach((k) => {
+        this.weaponMeshes[k].visible = false;
+      });
+      return;
+    }
     this.equippedWeaponId = id;
     (Object.keys(this.weaponMeshes) as WeaponId[]).forEach((k) => {
       this.weaponMeshes[k].visible = k === id;
@@ -560,7 +790,7 @@ export class PlayerController {
 
   public triggerSphereThrowAnim() {
     this.throwAnimTimer = 0.34;
-    this.throwHideTimer = 0.30;
+    this.throwHideTimer = 0.3;
     this.heldSphereGroup.visible = false;
   }
 
@@ -596,9 +826,107 @@ export class PlayerController {
     return out;
   }
 
-  public setCutscenePose(hidden: boolean, standProgress = 1) {
+  public setCutscenePose(hidden: boolean) {
     this.root.visible = !hidden;
-    this.cutsceneStandProgress = THREE.MathUtils.clamp(standProgress, 0, 1);
+  }
+
+  public snapPosture(posture: PlayerPosture) {
+    this.posture = posture;
+    this.postureBlend = posture === 'stand' ? 1 : posture === 'sit' ? 0.5 : 0;
+  }
+
+  public snapCamera(
+    camera: THREE.PerspectiveCamera,
+    world: Archipelago,
+    baseBuilder: BaseBuilder,
+    physics: PhysicsWorld
+  ) {
+    this.applyCameraPosition(camera, world, baseBuilder, physics, 0.016, true);
+  }
+
+  private applyCameraPosition(
+    camera: THREE.PerspectiveCamera,
+    world: Archipelago,
+    baseBuilder: BaseBuilder,
+    physics: PhysicsWorld,
+    dt: number,
+    instant: boolean
+  ) {
+    const anyAim = this.isAimingSphere || this.isAimingWeapon;
+    const sinY = Math.sin(this.cameraYaw);
+    const cosY = Math.cos(this.cameraYaw);
+    const cosP = Math.cos(this.cameraPitch);
+    const sinP = Math.sin(this.cameraPitch);
+
+    if (this.cameraMode === 'first_person') {
+      const eyeHeight = this.posture === 'sleep' ? 0.56 : this.posture === 'sit' ? 1.05 : 1.62;
+      _camGoal.set(this.position.x, this.position.y + eyeHeight, this.position.z);
+      const minFloor = physics.getSurfaceHeight(_camGoal.x, _camGoal.y, _camGoal.z, world, baseBuilder) + 0.45;
+      if (_camGoal.y < minFloor) _camGoal.y = minFloor;
+      _camTarget.set(
+        _camGoal.x - sinY * cosP * 8,
+        _camGoal.y - sinP * 8,
+        _camGoal.z - cosY * cosP * 8
+      );
+      if (instant) {
+        camera.position.copy(_camGoal);
+      } else {
+        camera.position.lerp(_camGoal, Math.min(1, dt * 24));
+      }
+      camera.lookAt(_camTarget);
+      return;
+    }
+
+    let dist = anyAim ? 3.4 : this.cameraDistance;
+    let rightShoulder = anyAim ? 0.96 : 0.58;
+    let targetH = this.posture === 'sleep' ? 0.58 : this.posture === 'sit' ? 1.02 : 1.52;
+    let orbitYaw = this.cameraYaw;
+    let orbitPitch = this.cameraPitch;
+
+    if (this.cameraMode === 'close_legs') {
+      dist = 2.45;
+      rightShoulder = 0.12;
+      targetH = this.posture === 'sleep' ? 0.42 : 0.68;
+      orbitPitch = THREE.MathUtils.clamp(this.cameraPitch, -0.08, 0.35);
+    } else if (this.cameraMode === 'side') {
+      dist = 3.5;
+      rightShoulder = 0;
+      targetH = this.posture === 'sleep' ? 0.5 : 1.04;
+      orbitYaw = this.yaw + Math.PI * 0.5;
+      orbitPitch = 0.16;
+    }
+
+    const oSinY = Math.sin(orbitYaw);
+    const oCosY = Math.cos(orbitYaw);
+    const oCosP = Math.cos(orbitPitch);
+    const oSinP = Math.sin(orbitPitch);
+
+    _spineOrigin.set(this.position.x, this.position.y + targetH, this.position.z);
+    _camTarget.set(
+      this.position.x + oCosY * rightShoulder,
+      this.position.y + targetH,
+      this.position.z - oSinY * rightShoulder
+    );
+    _camGoal.set(
+      _camTarget.x + oSinY * oCosP * dist,
+      _camTarget.y + oSinP * dist,
+      _camTarget.z + oCosY * oCosP * dist
+    );
+
+    const maxSafeCam = physics.resolveCameraRig(_spineOrigin, _camTarget, _camGoal, world, baseBuilder);
+    const maxSafeDist = _camTarget.distanceTo(maxSafeCam);
+    if (instant || maxSafeDist <= this.smoothCamDist) {
+      this.smoothCamDist = maxSafeDist;
+    } else {
+      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, maxSafeDist, 10, dt);
+    }
+
+    const goalDist = _camTarget.distanceTo(_camGoal);
+    const frac = goalDist > 0.001 ? THREE.MathUtils.clamp(this.smoothCamDist / goalDist, 0.02, 1) : 1;
+    _camDesired.lerpVectors(_camTarget, _camGoal, frac);
+    const finalCam = physics.resolveCameraRig(_spineOrigin, _camTarget, _camDesired, world, baseBuilder);
+    camera.position.copy(finalCam);
+    camera.lookAt(_camTarget);
   }
 
   public update(
@@ -617,7 +945,14 @@ export class PlayerController {
     let staminaRegen = 0;
     const hitUpdraft = false;
 
-    if (input.dodgePressed && this.dodgeTimer <= 0 && stamina >= 16) {
+    const hasMoveCmd = Math.hypot(input.forward, input.strafe) > 0.1 || input.jumpPressed;
+    if (this.posture !== 'stand' && hasMoveCmd && !skipCamera && !this.holdingMap) {
+      this.posture = 'stand';
+    }
+
+    const canMoveOnFoot = this.posture === 'stand' || this.mountedMode !== null;
+
+    if (canMoveOnFoot && input.dodgePressed && this.dodgeTimer <= 0 && stamina >= 16 && !this.isLegInjured) {
       this.dodgeTimer = 0.34;
       staminaDrain += 16;
       const moveAngle = this.cameraYaw;
@@ -630,14 +965,23 @@ export class PlayerController {
     _forward.set(-Math.sin(this.cameraYaw), 0, -Math.cos(this.cameraYaw));
     _right.set(Math.cos(this.cameraYaw), 0, -Math.sin(this.cameraYaw));
 
-    const moveX = _forward.x * input.forward + _right.x * input.strafe;
-    const moveZ = _forward.z * input.forward + _right.z * input.strafe;
+    const rawMoveX = _forward.x * input.forward + _right.x * input.strafe;
+    const rawMoveZ = _forward.z * input.forward + _right.z * input.strafe;
+    const moveX = canMoveOnFoot ? rawMoveX : 0;
+    const moveZ = canMoveOnFoot ? rawMoveZ : 0;
     const moveLen = Math.hypot(moveX, moveZ);
 
     const anyAim = this.isAimingSphere || this.isAimingWeapon;
     const isShieldActive = this.isGuarding || this.isFluffyShield;
     const isRiding = this.mountedMode !== null;
-    const canSprint = input.sprint && stamina > 2 && moveLen > 0.1 && !anyAim && !isShieldActive;
+    const canSprint =
+      !this.isLegInjured &&
+      input.sprint &&
+      stamina > 2 &&
+      moveLen > 0.1 &&
+      !anyAim &&
+      !isShieldActive &&
+      canMoveOnFoot;
     const mountBoost = this.hasTurboSaddle ? 1.35 : 1.0;
     const sprintBoost = this.hasProGlider ? 1.25 : 1.0;
     const speed =
@@ -651,6 +995,10 @@ export class PlayerController {
         ? 6.4
         : isShieldActive
         ? 4.2
+        : this.isLegInjured
+        ? input.sprint
+          ? 6.1
+          : 4.8
         : canSprint
         ? 12.8 * sprintBoost
         : anyAim
@@ -676,7 +1024,7 @@ export class PlayerController {
     if (this.throwAnimTimer > 0) this.throwAnimTimer = Math.max(0, this.throwAnimTimer - dt);
     if (this.throwHideTimer > 0) this.throwHideTimer = Math.max(0, this.throwHideTimer - dt);
     this.heldSphereGroup.visible =
-      this.hasHeldSpheres && this.throwHideTimer <= 0 && !this.isFluffyShield;
+      this.hasHeldSpheres && this.throwHideTimer <= 0 && !this.isFluffyShield && !this.holdingMap;
 
     if (anyAim || isShieldActive || this.isHoldingSphereReady || this.throwAnimTimer > 0) {
       this.yaw = this.cameraYaw + Math.PI;
@@ -702,9 +1050,9 @@ export class PlayerController {
       if (this.onGround || this.isSwimming) {
         this.airJumpsUsed = 0;
       }
-      if (input.jumpPressed) {
+      if (input.jumpPressed && canMoveOnFoot) {
         if (this.onGround || this.isSwimming) {
-          this.velocity.y = isRiding ? this.mountJumpVel : 11.4;
+          this.velocity.y = isRiding ? this.mountJumpVel : this.isLegInjured ? 8.2 : 11.4;
           this.onGround = false;
           this.airJumpsUsed = 0;
         } else if (isRiding && this.airJumpsUsed < this.maxMountJumps - 1) {
@@ -725,7 +1073,7 @@ export class PlayerController {
       this.position.z,
       rawNextX,
       rawNextZ,
-      isRiding ? 0.8 : 0.52,
+      isRiding ? 0.8 : 0.54,
       world,
       baseBuilder,
       dynamicEntities,
@@ -760,7 +1108,7 @@ export class PlayerController {
     }
 
     if ((this.onGround || this.isSwimming) && !canSprint) {
-      staminaRegen = 22 * dt;
+      staminaRegen = (this.posture === 'sleep' ? 36 : this.posture === 'sit' ? 30 : 22) * dt;
     }
 
     this.root.position.copy(this.position);
@@ -768,25 +1116,84 @@ export class PlayerController {
     this.shieldAura.visible = isShieldActive;
     if (isShieldActive) this.shieldAura.rotation.y = elapsed * 2.2;
 
+    this.injuryBandageGroup.visible = this.isLegInjured;
+    this.headPivot.visible = this.cameraMode !== 'first_person' || skipCamera;
+
+    // Smoothly blend Posture (sleep=0, sit=0.5, stand=1)
+    const targetPosture =
+      this.mountedMode !== null || this.posture === 'stand'
+        ? 1
+        : this.posture === 'sit'
+        ? 0.5
+        : 0;
+    this.postureBlend = THREE.MathUtils.damp(this.postureBlend, targetPosture, 7, dt);
+    this.watchRaiseBlend = THREE.MathUtils.damp(this.watchRaiseBlend, this.checkingWatch ? 1 : 0, 10, dt);
+    this.mapRaiseBlend = THREE.MathUtils.damp(this.mapRaiseBlend, this.holdingMap ? 1 : 0, 10, dt);
+    this.heldMapGroup.visible = this.mapRaiseBlend > 0.25;
+
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    if (!isRiding && this.onGround && horizSpeed > 1.2) {
-      this.stepTimer += dt * (canSprint ? 1.5 : 1);
-      if (this.stepTimer > 0.36) {
+    if (!isRiding && this.onGround && horizSpeed > 1.0 && this.posture === 'stand') {
+      const stepPeriod = this.isLegInjured ? 0.48 : canSprint ? 0.24 : 0.36;
+      this.stepTimer += dt;
+      if (this.stepTimer > stepPeriod) {
         this.stepTimer = 0;
         soundFX.playStep();
       }
     }
 
-    // Seated mount pose vs wake-up stand transition vs walking stride
-    const standOffset = (1 - this.cutsceneStandProgress) * -0.68;
-    this.bodyPivot.position.y = (this.mountedMode !== null ? 0.55 : 0) + standOffset;
-    const stride = !isRiding && this.onGround && horizSpeed > 0.5 ? Math.sin(elapsed * (canSprint ? 13 : 9)) : 0;
-    this.leftLeg.rotation.x = isRiding ? -0.78 : stride * 0.65;
-    this.rightLeg.rotation.x = isRiding ? -0.78 : -stride * 0.65;
-    this.leftLeg.rotation.z = isRiding ? 0.22 : 0;
-    this.rightLeg.rotation.z = isRiding ? -0.22 : 0;
+    // Leg & Limp Gait + Sit/Sleep Posture Kinematics
+    const sitWeight = 1 - Math.abs(this.postureBlend - 0.5) * 2;
+    const sleepWeight = Math.max(0, 1 - this.postureBlend * 2);
+    const standWeight = Math.max(0, this.postureBlend * 2 - 1);
 
-    // Arm animation (3-hit combo, heavy charge, guard, Pal Ball hold/throw, aim, or mount reins)
+    const strideFreq = this.isLegInjured ? 6.4 : canSprint ? 13 : 9;
+    const rawStride =
+      !isRiding && this.onGround && horizSpeed > 0.45 ? Math.sin(elapsed * strideFreq) : 0;
+    const limpDip =
+      this.isLegInjured && !isRiding && horizSpeed > 0.45
+        ? Math.max(0, -Math.sin(elapsed * strideFreq)) * 0.14
+        : 0;
+
+    if (isRiding) {
+      this.bodyPivot.position.set(0, 0.55, 0);
+      this.bodyPivot.rotation.set(0.12, 0, 0);
+      this.leftLeg.rotation.set(-0.78, 0, 0.22);
+      this.rightLeg.rotation.set(-0.78, 0, -0.22);
+      this.leftShinGroup.rotation.x = 0.65;
+      this.rightShinGroup.rotation.x = 0.65;
+    } else {
+      const sleepY = 0.22;
+      const sitY = -0.46;
+      const standY = -limpDip;
+      this.bodyPivot.position.y =
+        sleepWeight * sleepY + sitWeight * sitY + standWeight * standY;
+      this.bodyPivot.position.z = sleepWeight * -0.45;
+      const dodgePitch = this.dodgeTimer > 0 ? (0.34 - this.dodgeTimer) * 18 : 0;
+      const limpTiltX = this.isLegInjured && horizSpeed > 0.45 ? 0.08 + limpDip * 0.6 : 0;
+      const limpTiltZ =
+        this.isLegInjured && horizSpeed > 0.45
+          ? Math.sin(elapsed * strideFreq) * 0.09 + 0.06
+          : 0;
+      this.bodyPivot.rotation.x = sleepWeight * -Math.PI * 0.46 + dodgePitch + standWeight * limpTiltX;
+      this.bodyPivot.rotation.z = standWeight * limpTiltZ;
+
+      const leftSwing = rawStride * (this.isLegInjured ? 0.58 : 0.68);
+      const rightSwing = -rawStride * (this.isLegInjured ? 0.28 : 0.68);
+      this.leftLeg.rotation.x = sitWeight * -1.35 + sleepWeight * -0.18 + standWeight * leftSwing;
+      this.rightLeg.rotation.x = sitWeight * -1.28 + sleepWeight * -0.42 + standWeight * rightSwing;
+      this.leftLeg.rotation.z = sitWeight * 0.14;
+      this.rightLeg.rotation.z = sitWeight * -0.14 + (this.isLegInjured ? -0.06 : 0);
+
+      // Articulated Knee Bend (visible clearly during Sit, Sleep, and Injury Limp!)
+      const leftKneeBend = Math.max(0, -leftSwing) * 0.65;
+      const rightKneeBend = this.isLegInjured
+        ? 0.24 + Math.max(0, rawStride) * 0.35
+        : Math.max(0, -rightSwing) * 0.65;
+      this.leftShinGroup.rotation.x = sitWeight * 1.25 + sleepWeight * 0.25 + standWeight * leftKneeBend;
+      this.rightShinGroup.rotation.x = sitWeight * 1.18 + sleepWeight * 0.55 + standWeight * rightKneeBend;
+    }
+
+    // Arm animation (Combat, Throw, Watch Check [L], Map Hold [M], Sit/Sleep, Walking)
     this.rightArm.rotation.z = 0;
     this.leftArm.rotation.z = 0;
     if (this.attackAnimTimer > 0) {
@@ -832,12 +1239,34 @@ export class PlayerController {
       this.leftArm.rotation.x = -0.75;
       this.rightArm.rotation.x = -0.75;
     } else {
-      this.leftArm.rotation.x = this.torchActive || this.hasHeldSpheres ? -0.38 - stride * 0.25 : -stride * 0.55;
-      this.rightArm.rotation.x = stride * 0.55;
+      const walkLeft = this.torchActive || this.hasHeldSpheres ? -0.38 - rawStride * 0.25 : -rawStride * 0.55;
+      const walkRight = rawStride * 0.55;
+      const sitArm = -0.52;
+      const sleepArm = -0.25;
+      let baseLeft = sleepWeight * sleepArm + sitWeight * sitArm + standWeight * walkLeft;
+      let baseRight = sleepWeight * sleepArm + sitWeight * sitArm + standWeight * walkRight;
+
+      if (this.watchRaiseBlend > 0.01) {
+        baseLeft = THREE.MathUtils.lerp(baseLeft, -1.62, this.watchRaiseBlend);
+        this.leftArm.rotation.z = THREE.MathUtils.lerp(0, 0.58, this.watchRaiseBlend);
+        this.headPivot.rotation.x = THREE.MathUtils.lerp(0, 0.34, this.watchRaiseBlend);
+      } else if (this.mapRaiseBlend > 0.01) {
+        baseLeft = THREE.MathUtils.lerp(baseLeft, -1.05, this.mapRaiseBlend);
+        baseRight = THREE.MathUtils.lerp(baseRight, -1.05, this.mapRaiseBlend);
+        this.leftArm.rotation.z = THREE.MathUtils.lerp(0, 0.28, this.mapRaiseBlend);
+        this.rightArm.rotation.z = THREE.MathUtils.lerp(0, -0.28, this.mapRaiseBlend);
+        this.headPivot.rotation.x = THREE.MathUtils.lerp(0, 0.22, this.mapRaiseBlend);
+      } else {
+        this.headPivot.rotation.x = 0;
+      }
+
+      this.leftArm.rotation.x = baseLeft;
+      this.rightArm.rotation.x = baseRight;
     }
 
     const torchLit = this.torchActive || this.equippedWeaponId === 'torch';
-    this.torchOffhandGroup.visible = this.torchActive && this.equippedWeaponId !== 'torch' && !this.isHoldingSphereReady;
+    this.torchOffhandGroup.visible =
+      this.torchActive && this.equippedWeaponId !== 'torch' && !this.isHoldingSphereReady && !this.holdingMap;
     if (torchLit) {
       const flicker = 0.88 + Math.sin(elapsed * 19.3) * 0.08 + Math.cos(elapsed * 31.7) * 0.06;
       this.torchLight.intensity = 9.2 * flicker;
@@ -852,44 +1281,19 @@ export class PlayerController {
       this.torchLight.intensity = 0;
     }
 
-    this.bodyPivot.rotation.x =
-      this.dodgeTimer > 0 ? (0.34 - this.dodgeTimer) * 18 : isRiding ? 0.12 : 0;
     this.ponytailPivot.rotation.x = 0.35 + horizSpeed * 0.04 + Math.sin(elapsed * 5) * 0.08;
-
-    // Never show sphere trajectory aiming line
     this.aimingLine.visible = false;
 
-    // Spring-Arm Over-the-Shoulder Camera
-    const targetFov = anyAim ? 46 : canSprint ? 72 : 60;
+    // 4 Camera Modes cycled via [C]: follow -> close_legs -> first_person -> side
+    const targetFov = anyAim ? 46 : this.cameraMode === 'first_person' ? 74 : this.cameraMode === 'close_legs' ? 50 : canSprint ? 70 : 60;
     const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
     if (Math.abs(nextFov - camera.fov) > 0.01) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
     }
 
-    const dist = anyAim ? 3.4 : this.cameraDistance;
-    const rightShoulder = anyAim ? 0.96 : 0.72;
-    const sinY = Math.sin(this.cameraYaw);
-    const cosY = Math.cos(this.cameraYaw);
-    const cosP = Math.cos(this.cameraPitch);
-    const sinP = Math.sin(this.cameraPitch);
-
-    _camTarget.set(
-      this.position.x + cosY * rightShoulder,
-      this.position.y + 1.55,
-      this.position.z - sinY * rightShoulder
-    );
-
-    _camGoal.set(
-      _camTarget.x + sinY * cosP * dist,
-      _camTarget.y + sinP * dist,
-      _camTarget.z + cosY * cosP * dist
-    );
-
-    const resolvedCam = physics.resolveCameraPosition(_camTarget, _camGoal, world, baseBuilder);
     if (!skipCamera) {
-      camera.position.lerp(resolvedCam, Math.min(1, dt * 18));
-      camera.lookAt(_camTarget);
+      this.applyCameraPosition(camera, world, baseBuilder, physics, dt, false);
     }
 
     return { staminaDrain, staminaRegen, hitUpdraft };

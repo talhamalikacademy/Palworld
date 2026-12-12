@@ -44,7 +44,8 @@ interface SettingsModalProps {
 const KEY_CATEGORIES = [
   'Move & Dodge',
   'Fight & Catch',
-  'Pet Orders',
+  'Survival & Camera',
+  'Beast Orders',
   'Home, Map & Menus',
 ] as const;
 
@@ -356,14 +357,14 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={onClaimSpheresBonus}
-                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-xs font-semibold text-cyan-200 cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-xs font-semibold text-cyan-200 cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <Gift className="w-3.5 h-3.5" /> +10 Bonus Catch Balls
+                    <Gift className="w-3.5 h-3.5" /> +10 Bonus Capture Orbs
                   </button>
                   <button
                     type="button"
                     onClick={onReviveParty}
-                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-xs font-semibold text-rose-200 cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-xs font-semibold text-rose-200 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Heart className="w-3.5 h-3.5" /> Full Heal &amp; Revive
                   </button>
@@ -372,24 +373,24 @@ export function SettingsModal({
 
               <div className="bg-slate-950/75 border border-white/10 rounded-xl p-3.5 space-y-2 text-xs text-slate-300">
                 <div className="flex items-center gap-1.5 font-semibold text-sky-300">
-                  <BookOpen className="w-3.5 h-3.5" /> Survival &amp; Progression Guide
+                  <BookOpen className="w-3.5 h-3.5" /> Dark Jungle Survival &amp; Rescue Guide
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] leading-relaxed">
                   <div className="bg-slate-900/70 rounded-lg p-2.5 border border-white/5">
-                    <strong className="text-white block mb-0.5">1. Gather &amp; Build Home [B]</strong>
-                    Chop trees and break boulders with Left-Click. Place a Home Terminal [B] first—catching wild Pokemon requires an active Home Terminal.
+                    <strong className="text-white block mb-0.5">1. Wake, Posture [Z] &amp; Camera [C]</strong>
+                    Press [Z] to stand up or sit/sleep, [L] to raise your wristwatch (20 real min = 4 game hours), and [C] to inspect close-up legs, over-shoulder, first-person, or side view.
                   </div>
                   <div className="bg-slate-900/70 rounded-lg p-2.5 border border-white/5">
-                    <strong className="text-white block mb-0.5">2. Craft Weapons, Bows &amp; Gear [C]</strong>
-                    Place a Crafting Bench [B] and press [F] to forge Stone Axe/Pickaxe, Bows, Fire Bow, Armor, and Land Saddles.
+                    <strong className="text-white block mb-0.5">2. Map [F/M], Campfire [Y] &amp; Leg Aid [H]</strong>
+                    Pick up the rolled map [F] to unlock [M], gather 2 Dry Sticks + 1 Flint to spark a fire [Y] before dark, and collect a Friend&apos;s Backpack to heal your injured leg with [H].
                   </div>
                   <div className="bg-slate-900/70 rounded-lg p-2.5 border border-white/5">
-                    <strong className="text-white block mb-0.5">3. Camp Machines &amp; Eggs (5:00)</strong>
-                    Build Metal Furnaces, Shard Crushers, Stone Pits, Logging Sites, and Defense Crossbows. Place an Egg Incubator [B] and press [F] to hatch eggs in 5:00.
+                    <strong className="text-white block mb-0.5">3. Craft Gear [X] &amp; Camp Beacon [B]</strong>
+                    Build a Crafting Bench &amp; Camp Beacon [B] to forge axes, bows, armor, Capture Orbs, and 5:00 Egg Incubators while tamed beasts guard and gather at camp.
                   </div>
                   <div className="bg-slate-900/70 rounded-lg p-2.5 border border-white/5">
-                    <strong className="text-white block mb-0.5">4. 1v1 Combat, Jails &amp; Celestia</strong>
-                    One fighter comes out at a time [E]. Heal knocked-out partners with food. Explore 110 countries, free Stranger Jails, and tame Celestia in Twilight &amp; Frost lands.
+                    <strong className="text-white block mb-0.5">4. Rescue All 3 Friends (Stages 2–4)</strong>
+                    Clear hostile guards at Frostcrown Fortress (Stage 2), Cinderpeak Ridge (Stage 3), and Hostile Tribe Citadel (Stage 4) to free your kidnapped friends!
                   </div>
                 </div>
               </div>

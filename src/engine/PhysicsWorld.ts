@@ -34,6 +34,18 @@ export class PhysicsWorld {
   private readonly nearbyCols: CylinderCollider[] = [];
   private readonly camNearbyCols: CylinderCollider[] = [];
   private readonly camOut = new THREE.Vector3();
+  private readonly safeTarget = new THREE.Vector3();
+
+  private static readonly PERIM_OFFSETS: readonly [number, number][] = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [0.707, 0.707],
+    [-0.707, 0.707],
+    [0.707, -0.707],
+    [-0.707, -0.707],
+  ];
 
   /**
    * Computes exact ground or walkable building height (floors, stairs, roofs, caves) under (x, z).
@@ -107,8 +119,36 @@ export class PhysicsWorld {
     return bestY;
   }
 
+  private getMaxGroundAround(x: number, z: number, pad: number, world: Archipelago): number {
+    let maxH = world.getGroundHeight(x, z);
+    for (let i = 0; i < PhysicsWorld.PERIM_OFFSETS.length; i++) {
+      const [ox, oz] = PhysicsWorld.PERIM_OFFSETS[i];
+      const h = world.getGroundHeight(x + ox * pad, z + oz * pad);
+      if (h > maxH) maxH = h;
+    }
+    return maxH;
+  }
+
+  private isOnWalkableDeck(x: number, y: number, z: number, world: Archipelago): boolean {
+    for (let i = 0; i < world.walkableDecks.length; i++) {
+      const dk = world.walkableDecks[i];
+      const dx = x - dk.x;
+      const dz = z - dk.z;
+      const cosR = Math.cos(dk.rotY);
+      const sinR = Math.sin(dk.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) <= dk.halfW + 0.4 && Math.abs(lz) <= dk.halfD + 0.4) {
+        const t = dk.halfD > 0 ? THREE.MathUtils.clamp((dk.halfD - lz) / (dk.halfD * 2), 0, 1) : 0.5;
+        const deckY = THREE.MathUtils.lerp(dk.startY, dk.endY, t);
+        if (y >= deckY - 1.6 && y <= deckY + 2.2) return true;
+      }
+    }
+    return false;
+  }
+
   /**
-   * Resolves horizontal movement smoothly against local spatial-hash cylinders, boxes, and bodies.
+   * Resolves horizontal movement smoothly against local spatial-hash cylinders, boxes, steep terrain cliffs, and dynamic bodies.
    */
   public resolveMovement(
     selfId: string,
@@ -126,22 +166,31 @@ export class PhysicsWorld {
     let x = nextX;
     let z = nextZ;
 
-    // 1. Smooth steep cliff resistance without dead-snagging on small height ledges
-    if (!allowSteepSlope) {
+    // 1. True lookahead slope + cliff wall blocking so entities cannot walk up or clip inside steep land/cliffs
+    if (!allowSteepSlope && !this.isOnWalkableDeck(curX, curY, curZ, world)) {
       const moveX = x - curX;
       const moveZ = z - curZ;
       const stepDist = Math.hypot(moveX, moveZ);
-      if (stepDist > 0.001) {
+      if (stepDist > 0.0008) {
+        const dirX = moveX / stepDist;
+        const dirZ = moveZ / stepDist;
         const curGround = this.getSurfaceHeight(curX, curY, curZ, world, baseBuilder);
-        const targetGround = this.getSurfaceHeight(x, curY, z, world, baseBuilder);
-        if (targetGround - curGround > 2.05 && targetGround > curY + 1.35) {
-          // Project movement onto slope tangent so player glides along cliff edges smoothly
+        const probeDist = Math.max(radius * 0.92, stepDist);
+        const aheadGround = this.getSurfaceHeight(
+          curX + dirX * probeDist,
+          curY,
+          curZ + dirZ * probeDist,
+          world,
+          baseBuilder
+        );
+        const slope = (aheadGround - curGround) / probeDist;
+        if (slope > 1.15 && aheadGround > curY + 0.62) {
           const hx =
-            this.getSurfaceHeight(curX + 0.6, curY, curZ, world, baseBuilder) -
-            this.getSurfaceHeight(curX - 0.6, curY, curZ, world, baseBuilder);
+            this.getSurfaceHeight(curX + 0.65, curY, curZ, world, baseBuilder) -
+            this.getSurfaceHeight(curX - 0.65, curY, curZ, world, baseBuilder);
           const hz =
-            this.getSurfaceHeight(curX, curY, curZ + 0.6, world, baseBuilder) -
-            this.getSurfaceHeight(curX, curY, curZ - 0.6, world, baseBuilder);
+            this.getSurfaceHeight(curX, curY, curZ + 0.65, world, baseBuilder) -
+            this.getSurfaceHeight(curX, curY, curZ - 0.65, world, baseBuilder);
           const gLen = Math.hypot(hx, hz);
           if (gLen > 0.05) {
             const nx = hx / gLen;
@@ -159,20 +208,21 @@ export class PhysicsWorld {
       }
     }
 
-    // 2. Local Static World Cylinders via O(1) spatial hash grid (4 passes + full resolution prevent clipping/tunneling)
-    const cols = world.getNearbyColliders(x, z, radius + 6.5, this.nearbyCols);
-    for (let pass = 0; pass < 4; pass++) {
+    // 2. Local Static World Cylinders via O(1) spatial hash grid (6 passes prevent rock/boulder/ruin clipping)
+    const cols = world.getNearbyColliders(x, z, radius + 8.5, this.nearbyCols);
+    for (let pass = 0; pass < 6; pass++) {
       let pushed = false;
       for (let i = 0; i < cols.length; i++) {
         const c = cols[i];
-        if (curY > c.y + c.height || curY + 1.8 < c.y) continue;
+        if (c.y < -50) continue;
+        if (curY > c.y + c.height + 0.05 || curY + 1.85 < c.y - 0.4) continue;
         const dx = x - c.x;
         const dz = z - c.z;
-        const minD = radius + c.radius;
+        const minD = radius + c.radius + 0.06;
         const dSq = dx * dx + dz * dz;
         if (dSq < minD * minD) {
           const d = Math.sqrt(dSq) || 0.001;
-          const push = Math.min(4.2, minD - d);
+          const push = Math.min(5.2, minD - d);
           x += (dx / d) * push;
           z += (dz / d) * push;
           pushed = true;
@@ -226,7 +276,7 @@ export class PhysicsWorld {
       }
     }
 
-    // 4. Dynamic Body-to-Body Separation (Player <-> Pals & Pal <-> Pal)
+    // 4. Dynamic Body-to-Body Separation (Player <-> Creatures)
     for (let i = 0; i < dynamicEntities.length; i++) {
       const other = dynamicEntities[i];
       if (other.id === selfId) continue;
@@ -243,15 +293,138 @@ export class PhysicsWorld {
       }
     }
 
+    // 5. Post-collision perimeter cliff wall check so rock push-out never embeds entity inside steep terrain
+    if (!allowSteepSlope && !this.isOnWalkableDeck(x, curY, z, world)) {
+      const centerSurface = this.getSurfaceHeight(x, curY, z, world, baseBuilder);
+      let pushX = 0;
+      let pushZ = 0;
+      const sampleR = radius * 0.96;
+      for (let i = 0; i < PhysicsWorld.PERIM_OFFSETS.length; i++) {
+        const [ox, oz] = PhysicsWorld.PERIM_OFFSETS[i];
+        const sx = x + ox * sampleR;
+        const sz = z + oz * sampleR;
+        const sh = this.getSurfaceHeight(sx, curY, sz, world, baseBuilder);
+        const localSlope = (sh - centerSurface) / sampleR;
+        if (localSlope > 1.15 && sh > curY + 0.65) {
+          const pen = Math.min(0.42, (sh - centerSurface - 0.5) * 0.35);
+          pushX -= ox * pen;
+          pushZ -= oz * pen;
+        }
+      }
+      if (pushX !== 0 || pushZ !== 0) {
+        x += pushX;
+        z += pushZ;
+        // Re-verify we remain outside nearby solid rock cylinders
+        for (let pass = 0; pass < 3; pass++) {
+          for (let i = 0; i < cols.length; i++) {
+            const c = cols[i];
+            if (c.y < -50 || curY > c.y + c.height || curY + 1.85 < c.y - 0.4) continue;
+            const dx = x - c.x;
+            const dz = z - c.z;
+            const minD = radius + c.radius + 0.06;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < minD * minD) {
+              const d = Math.sqrt(dSq) || 0.001;
+              x = c.x + (dx / d) * minD;
+              z = c.z + (dz / d) * minD;
+            }
+          }
+        }
+      }
+    }
+
     return { x, z };
   }
 
+  private isCameraPointBlocked(
+    sx: number,
+    sy: number,
+    sz: number,
+    world: Archipelago,
+    rockCols: CylinderCollider[],
+    boxes: BoxCollider[],
+    targetCave: (typeof world.caveRoofVolumes)[number] | undefined,
+    rockPad = 0.56,
+    terrainClearance = 0.72
+  ): boolean {
+    const boxPad = 0.44;
+
+    // 1. Static Colliders (grey rocks, crags, boulders, obsidian spires, ruins, trees, mounds)
+    for (let r = 0; r < rockCols.length; r++) {
+      const col = rockCols[r];
+      if (col.y < -50) continue;
+      if (sy < col.y - 0.25 || sy > col.y + col.height + 0.55) continue;
+      const dx = sx - col.x;
+      const dz = sz - col.z;
+      const minR = col.radius + rockPad;
+      if (dx * dx + dz * dz <= minR * minR) {
+        return true;
+      }
+    }
+
+    // 2. Player-Built Structures & Walls
+    for (let bi = 0; bi < boxes.length; bi++) {
+      const b = boxes[bi];
+      if (sy < b.y - boxPad || sy > b.y + b.height + boxPad) continue;
+      const dx = sx - b.x;
+      const dz = sz - b.z;
+      const cosR = Math.cos(b.rotY);
+      const sinR = Math.sin(b.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) <= b.halfW + boxPad && Math.abs(lz) <= b.halfD + boxPad) {
+        return true;
+      }
+    }
+
+    // 3. Cave Roof & Dome Shell Volumes (both inside and outside!)
+    for (let ci = 0; ci < world.caveRoofVolumes.length; ci++) {
+      const cv = world.caveRoofVolumes[ci];
+      const d = Math.hypot(sx - cv.x, sz - cv.z);
+      if (d > cv.radius + 3.2) continue;
+
+      if (targetCave && targetCave.id === cv.id) {
+        if (sy >= cv.ceilingY - 0.35) return true;
+        if (d >= cv.radius - 1.25) {
+          for (let k = 0; k < rockCols.length; k++) {
+            const col = rockCols[k];
+            if (
+              col.id.startsWith(cv.id) &&
+              sy >= col.y - 0.3 &&
+              sy <= col.y + col.height &&
+              Math.hypot(sx - col.x, sz - col.z) <= col.radius + 0.5
+            ) {
+              return true;
+            }
+          }
+        }
+      } else {
+        // Player is outside this cave: block camera from clipping into the outer rock dome shell
+        if (d <= cv.radius + 0.9 && sy >= cv.y + 1.8 && sy <= cv.ceilingY + 2.8) {
+          return true;
+        }
+      }
+    }
+
+    // 4. 9-Point Terrain / Cliff Surface Clearance (prevents seeing behind/inside land)
+    if (!targetCave) {
+      const groundY = this.getMaxGroundAround(sx, sz, 0.62, world);
+      const minSurface = Math.max(groundY, -0.35);
+      if (sy < minSurface + terrainClearance) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   /**
-   * Sweeps from target (player head) toward desired camera goal and pulls camera forward
-   * whenever a house wall, roof, cave ceiling/wall, or hill sits between camera and player.
+   * Sweeps from spineOrigin -> shoulderTarget -> goal and pulls camera forward
+   * whenever any grey rock, cliff, land hill, tree, wall, or cave sits in the way.
    */
-  public resolveCameraPosition(
-    target: THREE.Vector3,
+  public resolveCameraRig(
+    spineOrigin: THREE.Vector3,
+    shoulderTarget: THREE.Vector3,
     goal: THREE.Vector3,
     world: Archipelago,
     baseBuilder: BaseBuilder
@@ -260,105 +433,105 @@ export class PhysicsWorld {
     let targetCave: (typeof world.caveRoofVolumes)[number] | undefined;
     for (let i = 0; i < world.caveRoofVolumes.length; i++) {
       const cv = world.caveRoofVolumes[i];
-      if (Math.hypot(target.x - cv.x, target.z - cv.z) <= cv.radius && target.y <= cv.ceilingY) {
+      if (Math.hypot(spineOrigin.x - cv.x, spineOrigin.z - cv.z) <= cv.radius && spineOrigin.y <= cv.ceilingY) {
         targetCave = cv;
         break;
       }
     }
 
-    const steps = 24;
-    let safeT = 1.0;
-    const pad = 0.28;
+    const midX = (spineOrigin.x + goal.x) * 0.5;
+    const midZ = (spineOrigin.z + goal.z) * 0.5;
+    const sweepRadius = Math.hypot(goal.x - spineOrigin.x, goal.z - spineOrigin.z) * 0.5 + 7.5;
+    const rockCols = world.getNearbyColliders(midX, midZ, sweepRadius, this.camNearbyCols);
 
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const sx = THREE.MathUtils.lerp(target.x, goal.x, t);
-      const sy = THREE.MathUtils.lerp(target.y, goal.y, t);
-      const sz = THREE.MathUtils.lerp(target.z, goal.z, t);
-
-      let blocked = false;
-
-      for (let bi = 0; bi < boxes.length; bi++) {
-        const b = boxes[bi];
-        if (sy < b.y - pad || sy > b.y + b.height + pad) continue;
-        const dx = sx - b.x;
-        const dz = sz - b.z;
-        const cosR = Math.cos(b.rotY);
-        const sinR = Math.sin(b.rotY);
-        const lx = dx * cosR - dz * sinR;
-        const lz = dx * sinR + dz * cosR;
-        if (Math.abs(lx) <= b.halfW + pad && Math.abs(lz) <= b.halfD + pad) {
-          blocked = true;
+    // Step 1: Ensure shoulderTarget itself is not embedded inside a rock, wall, or cliff!
+    this.safeTarget.copy(shoulderTarget);
+    const shDist = spineOrigin.distanceTo(shoulderTarget);
+    if (shDist > 0.05) {
+      const shSteps = 8;
+      let safeSh = 1.0;
+      for (let i = 1; i <= shSteps; i++) {
+        const t = i / shSteps;
+        const sx = THREE.MathUtils.lerp(spineOrigin.x, shoulderTarget.x, t);
+        const sy = THREE.MathUtils.lerp(spineOrigin.y, shoulderTarget.y, t);
+        const sz = THREE.MathUtils.lerp(spineOrigin.z, shoulderTarget.z, t);
+        if (this.isCameraPointBlocked(sx, sy, sz, world, rockCols, boxes, targetCave, 0.44, 0.52)) {
+          safeSh = Math.max(0, (i - 1) / shSteps);
           break;
         }
       }
+      this.safeTarget.lerpVectors(spineOrigin, shoulderTarget, safeSh);
+    }
 
-      if (!blocked) {
-        for (let ci = 0; ci < world.caveRoofVolumes.length; ci++) {
-          const cv = world.caveRoofVolumes[ci];
-          const d = Math.hypot(sx - cv.x, sz - cv.z);
-          if (d > cv.radius + 3) continue;
-
-          if (targetCave && targetCave.id === cv.id) {
-            if (sy >= cv.ceilingY - 0.35) {
-              blocked = true;
-              break;
-            }
-            if (d >= cv.radius - 1.25) {
-              const near = world.getNearbyColliders(sx, sz, 2.5, this.camNearbyCols);
-              for (let k = 0; k < near.length; k++) {
-                const col = near[k];
-                if (
-                  col.id.startsWith(cv.id) &&
-                  sy >= col.y - 0.2 &&
-                  sy <= col.y + col.height &&
-                  Math.hypot(sx - col.x, sz - col.z) <= col.radius + 0.35
-                ) {
-                  blocked = true;
-                  break;
-                }
-              }
-              if (blocked) break;
-            }
-          } else {
-            const near = world.getNearbyColliders(sx, sz, 2.5, this.camNearbyCols);
-            for (let k = 0; k < near.length; k++) {
-              const col = near[k];
-              if (
-                col.id.startsWith(cv.id) &&
-                sy >= col.y - 0.2 &&
-                sy <= col.y + col.height &&
-                Math.hypot(sx - col.x, sz - col.z) <= col.radius + 0.35
-              ) {
-                blocked = true;
-                break;
-              }
-            }
-            if (blocked) break;
-          }
-        }
-      }
-
-      if (!blocked && !targetCave) {
-        const groundY = world.getGroundHeight(sx, sz);
-        const minSurface = Math.max(groundY, -0.35);
-        if (sy < minSurface + 0.52) {
-          blocked = true;
-        }
-      }
-
-      if (blocked) {
-        safeT = Math.max(0.14, (i - 1) / steps);
+    // Step 2: Sweep safeTarget -> goal in 72 fine steps
+    const steps = 72;
+    let safeT = 1.0;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = THREE.MathUtils.lerp(this.safeTarget.x, goal.x, t);
+      const sy = THREE.MathUtils.lerp(this.safeTarget.y, goal.y, t);
+      const sz = THREE.MathUtils.lerp(this.safeTarget.z, goal.z, t);
+      if (this.isCameraPointBlocked(sx, sy, sz, world, rockCols, boxes, targetCave, 0.56, 0.72)) {
+        safeT = Math.max(0.02, (i - 1.5) / steps);
         break;
       }
     }
 
-    this.camOut.lerpVectors(target, goal, safeT);
-    const camGround = this.getSurfaceHeight(this.camOut.x, this.camOut.y, this.camOut.z, world, baseBuilder);
-    const minY = camGround < -20 ? camGround + 0.58 : Math.max(0.55, camGround + 0.58);
+    this.camOut.lerpVectors(this.safeTarget, goal, safeT);
+
+    // Step 3: Hard guarantee — push camera outside any overlapping solid cylinder collider
+    for (let pass = 0; pass < 3; pass++) {
+      for (let r = 0; r < rockCols.length; r++) {
+        const col = rockCols[r];
+        if (col.y < -50 || this.camOut.y < col.y - 0.25 || this.camOut.y > col.y + col.height + 0.55) continue;
+        const dx = this.camOut.x - col.x;
+        const dz = this.camOut.z - col.z;
+        const minR = col.radius + 0.58;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minR * minR) {
+          // Prefer pulling along ray toward spineOrigin rather than kicking behind rock!
+          const toSpineX = spineOrigin.x - this.camOut.x;
+          const toSpineZ = spineOrigin.z - this.camOut.z;
+          const toLen = Math.hypot(toSpineX, toSpineZ);
+          if (toLen > 0.25) {
+            this.camOut.x += (toSpineX / toLen) * 0.45;
+            this.camOut.z += (toSpineZ / toLen) * 0.45;
+          } else {
+            const d = Math.sqrt(dSq) || 0.001;
+            this.camOut.x = col.x + (dx / d) * minR;
+            this.camOut.z = col.z + (dz / d) * minR;
+          }
+        }
+      }
+    }
+
+    // Step 4: Hard terrain height floor so camera near-plane never drops under or behind land
+    const camGround = Math.max(
+      this.getSurfaceHeight(this.camOut.x, this.camOut.y, this.camOut.z, world, baseBuilder),
+      targetCave ? -999 : this.getMaxGroundAround(this.camOut.x, this.camOut.z, 0.62, world)
+    );
+    const minY = camGround < -20 ? camGround + 0.68 : Math.max(0.62, camGround + 0.74);
     if (this.camOut.y < minY) {
-      this.camOut.y = targetCave ? Math.min(targetCave.ceilingY - 0.4, minY) : minY;
+      if (targetCave) {
+        this.camOut.y = Math.min(targetCave.ceilingY - 0.4, minY);
+      } else if (minY - this.camOut.y > 1.45) {
+        // Steep cliff directly at camOut: snap safely near spineOrigin instead of launching skyward
+        this.camOut.lerpVectors(spineOrigin, this.camOut, 0.22);
+        const safeGround = this.getMaxGroundAround(this.camOut.x, this.camOut.z, 0.55, world);
+        this.camOut.y = Math.max(this.camOut.y, safeGround + 0.74);
+      } else {
+        this.camOut.y = minY;
+      }
     }
     return this.camOut;
+  }
+
+  public resolveCameraPosition(
+    target: THREE.Vector3,
+    goal: THREE.Vector3,
+    world: Archipelago,
+    baseBuilder: BaseBuilder
+  ): THREE.Vector3 {
+    return this.resolveCameraRig(target, target, goal, world, baseBuilder);
   }
 }

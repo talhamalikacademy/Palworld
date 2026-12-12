@@ -17,6 +17,17 @@ export function detectSoftwareWebGL(): boolean {
   }
 }
 
+export function formatWatchTime(hourFloat: number): string {
+  const normalized = ((hourFloat % 24) + 24) % 24;
+  let totalMinutes = Math.floor(normalized * 60) % 1440;
+  if (totalMinutes < 0) totalMinutes += 1440;
+  const h24 = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${period}`;
+}
+
 export class RendererRig {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
@@ -41,20 +52,20 @@ export class RendererRig {
   public timeOfDayLabel = 'Day';
 
   private readonly _sunDir = new THREE.Vector3();
-  private readonly _cNightSun = new THREE.Color(0x476996);
-  private readonly _cDaySun = new THREE.Color(0xfff4de);
-  private readonly _cNightHemi = new THREE.Color(0x182236);
-  private readonly _cDayHemi = new THREE.Color(0xbbe6ff);
-  private readonly _nightZenith = new THREE.Color(0x02040a);
-  private readonly _nightHorizon = new THREE.Color(0x050814);
-  private readonly _duskHorizon = new THREE.Color(0xfb923c);
+  private readonly _cNightSun = new THREE.Color(0x284063);
+  private readonly _cDaySun = new THREE.Color(0xf2e4cc);
+  private readonly _cNightHemi = new THREE.Color(0x0c1420);
+  private readonly _cDayHemi = new THREE.Color(0x96bab8);
+  private readonly _nightZenith = new THREE.Color(0x010205);
+  private readonly _nightHorizon = new THREE.Color(0x03060c);
+  private readonly _duskHorizon = new THREE.Color(0xd96b27);
   private readonly _dayZenithCol = new THREE.Color();
   private readonly _dayHorizonCol = new THREE.Color();
   private readonly _targetZCol = new THREE.Color();
   private readonly _targetHCol = new THREE.Color();
   private readonly _targetCloud = new THREE.Color();
-  private readonly _cDarkCloud = new THREE.Color(0x475569);
-  private readonly _cWhite = new THREE.Color(0xffffff);
+  private readonly _cDarkCloud = new THREE.Color(0x1f2937);
+  private readonly _cWhite = new THREE.Color(0xcbd5e1);
 
   constructor(container: HTMLElement) {
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -65,7 +76,7 @@ export class RendererRig {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
@@ -247,34 +258,41 @@ export class RendererRig {
     playerPos: THREE.Vector3,
     biomeOrId: string,
     elapsed: number,
-    dt: number
+    dt: number,
+    gameHourFloat = 15.5
   ) {
     this.skyUniforms.uTime.value = elapsed;
     this.skyMesh.position.copy(playerPos);
 
-    // 180-second Day/Night cycle starting in bright Morning/Noon (phase 0.25)
-    const cycleSec = 180;
-    const phase = (elapsed / cycleSec + 0.25) % 1;
-    const sunElev = Math.sin(phase * Math.PI * 2);
-    const sunHoriz = Math.cos(phase * Math.PI * 2);
-
-    this.isNight = phase >= 0.56 && phase < 0.94;
-    if (phase < 0.48) {
-      this.timeOfDayLabel = 'Day';
-    } else if (phase < 0.56) {
-      this.timeOfDayLabel = 'Dusk';
-    } else if (phase < 0.94) {
-      this.timeOfDayLabel = 'Night';
+    // Real-time 24h solar arc (20 real min = 4 in-game hours => 1 game hr = 300 real sec)
+    const h = ((gameHourFloat % 24) + 24) % 24;
+    let phaseAngle: number;
+    if (h >= 5.75 && h <= 19.75) {
+      phaseAngle = ((h - 5.75) / 14.0) * Math.PI;
     } else {
+      const nightProgress = h > 19.75 ? (h - 19.75) / 10.0 : (h + 24 - 19.75) / 10.0;
+      phaseAngle = Math.PI + nightProgress * Math.PI;
+    }
+    const sunElev = Math.sin(phaseAngle);
+    const sunHoriz = Math.cos(phaseAngle);
+
+    this.isNight = h >= 19.85 || h < 5.5;
+    if (this.isNight) {
+      this.timeOfDayLabel = 'Night';
+    } else if (h >= 18.6) {
+      this.timeOfDayLabel = 'Dusk';
+    } else if (h < 6.8) {
       this.timeOfDayLabel = 'Dawn';
+    } else {
+      this.timeOfDayLabel = 'Day';
     }
 
-    const dayFactor = THREE.MathUtils.clamp((sunElev + 0.2) / 0.55, 0, 1);
-    const twilight = THREE.MathUtils.clamp(1 - Math.abs(sunElev) * 3.2, 0, 1);
+    const dayFactor = THREE.MathUtils.clamp((sunElev + 0.14) / 0.52, 0, 1);
+    const twilight = THREE.MathUtils.clamp(1 - Math.abs(sunElev) * 3.4, 0, 1);
 
-    // Keep directional shadow caster above the horizon (sun by day, moon by night)
+    // Keep directional shadow caster above the horizon (sun by day, cold moon by night)
     this._sunDir
-      .set(sunHoriz * 0.65, Math.max(0.28, Math.abs(sunElev) * 0.82), 0.42)
+      .set(sunHoriz * 0.65, Math.max(0.24, Math.abs(sunElev) * 0.8), 0.42)
       .normalize();
     this.skyUniforms.uSunDir.value.copy(this._sunDir);
 
@@ -307,42 +325,42 @@ export class RendererRig {
     }
     this.skyMesh.visible = true;
 
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.05, 0.65, dayFactor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.06, 2.15, dayFactor);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.04, 0.5, dayFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(0.05, 1.65, dayFactor);
     this.sunLight.color.lerpColors(this._cNightSun, this._cDaySun, dayFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.08, 0.98, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.04, 0.72, dayFactor);
     this.hemiLight.color.lerpColors(this._cNightHemi, this._cDayHemi, dayFactor);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.08, 0.95, dayFactor);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.04, 0.68, dayFactor);
 
-    // Biome Day Palette across 110 countries
-    let dayZenith = 0x2b78cc;
-    let dayHorizon = 0xb5dcf4;
-    let targetFogDensity = this.isNight ? 0.0022 : 0.0002;
+    // Darker, moody jungle & atmospheric biome palettes
+    let dayZenith = 0x16272e;
+    let dayHorizon = 0x3e554d;
+    let targetFogDensity = this.isNight ? 0.0068 : 0.0014;
 
     if (biomeOrId === 'cinder' || biomeOrId === 'cinderpeak') {
-      dayZenith = 0x4b5563;
-      dayHorizon = 0xf0a67c;
-      targetFogDensity = this.isNight ? 0.0026 : 0.00032;
+      dayZenith = 0x262228;
+      dayHorizon = 0x9c4c34;
+      targetFogDensity = this.isNight ? 0.0062 : 0.0012;
     } else if (biomeOrId === 'frost' || biomeOrId === 'frostcrown') {
-      dayZenith = 0x4b83b8;
-      dayHorizon = 0xdbeafe;
-      targetFogDensity = this.isNight ? 0.0024 : 0.00026;
+      dayZenith = 0x2b4a69;
+      dayHorizon = 0x8aa8c4;
+      targetFogDensity = this.isNight ? 0.006 : 0.0011;
     } else if (biomeOrId === 'zephyr' || biomeOrId === 'zephyr_coast' || biomeOrId === 'sky_spires') {
-      dayZenith = 0x1d68c2;
-      dayHorizon = 0xc5e6fb;
-      targetFogDensity = this.isNight ? 0.0021 : 0.00021;
+      dayZenith = 0x183c5c;
+      dayHorizon = 0x5c8194;
+      targetFogDensity = this.isNight ? 0.0058 : 0.0011;
     } else if (biomeOrId === 'desert' || biomeOrId === 'sunspire_desert') {
-      dayZenith = 0x1e88e5;
-      dayHorizon = 0xfde68a;
-      targetFogDensity = this.isNight ? 0.0022 : 0.00024;
+      dayZenith = 0x2c4b66;
+      dayHorizon = 0xb5915b;
+      targetFogDensity = this.isNight ? 0.0056 : 0.0011;
     } else if (biomeOrId === 'jade' || biomeOrId === 'jade_bamboo') {
-      dayZenith = 0x0f766e;
-      dayHorizon = 0xa7f3d0;
-      targetFogDensity = this.isNight ? 0.0024 : 0.00025;
+      dayZenith = 0x0f302c;
+      dayHorizon = 0x3c695b;
+      targetFogDensity = this.isNight ? 0.0068 : 0.0015;
     } else if (biomeOrId === 'twilight' || biomeOrId === 'twilight_marsh') {
-      dayZenith = 0x4c1d95;
-      dayHorizon = 0xd8b4fe;
-      targetFogDensity = this.isNight ? 0.0026 : 0.00028;
+      dayZenith = 0x1f1138;
+      dayHorizon = 0x51386b;
+      targetFogDensity = this.isNight ? 0.0072 : 0.0018;
     }
 
     this._dayZenithCol.setHex(dayZenith);
@@ -350,7 +368,7 @@ export class RendererRig {
     this._targetZCol.lerpColors(this._nightZenith, this._dayZenithCol, dayFactor);
     this._targetHCol
       .lerpColors(this._nightHorizon, this._dayHorizonCol, dayFactor)
-      .lerp(this._duskHorizon, twilight * 0.42);
+      .lerp(this._duskHorizon, twilight * 0.48);
     this._targetCloud.lerpColors(this._cDarkCloud, this._cWhite, dayFactor);
 
     const lerpRate = Math.min(1, dt * 1.8);

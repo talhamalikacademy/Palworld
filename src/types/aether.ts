@@ -82,6 +82,25 @@ export interface PlayerAppearance {
   eyeColor: string;
 }
 
+export type CameraAngleMode = 'follow' | 'close_legs' | 'first_person' | 'side';
+export type PlayerPosture = 'stand' | 'sit' | 'sleep';
+export type SurvivorProfileId = 'kael' | 'tariq' | 'rehan' | 'zain';
+
+export interface SurvivorFriendMeta {
+  id: SurvivorProfileId;
+  name: string;
+  role: string;
+  kidnappedStage: 2 | 3 | 4;
+  locationLabel: string;
+}
+
+export const SURVIVOR_FRIENDS: SurvivorFriendMeta[] = [
+  { id: 'kael', name: 'Kael', role: 'Jungle Tracker', kidnappedStage: 2, locationLabel: 'Frostcrown Ice Cavern' },
+  { id: 'tariq', name: 'Tariq', role: 'Camp Medic', kidnappedStage: 3, locationLabel: 'Cinderpeak Lava Ridge' },
+  { id: 'rehan', name: 'Rehan', role: 'Firestarter', kidnappedStage: 4, locationLabel: 'Hostile Tribe Citadel' },
+  { id: 'zain', name: 'Zain', role: 'Navigator', kidnappedStage: 4, locationLabel: 'Hostile Tribe Citadel' },
+];
+
 export type WeaponId =
   | 'club'
   | 'torch'
@@ -265,8 +284,8 @@ interface LandmassHubDef {
 }
 
 const LANDMASS_HUB_DEFS: LandmassHubDef[] = [
-  // Starter Meadow Mainland (center 0,0) + nearby southern/eastern starter provinces
-  { id: 'emerald_ruins', name: 'Windswept Hills', hubX: 0, hubZ: 0, biome: 'emerald', mixBiomes: ['emerald', 'jade'], ringRadius: 240 },
+  // Starter Dark Jungle Mainland (center 0,0) + nearby southern/eastern starter provinces
+  { id: 'emerald_ruins', name: 'Dark Jungle', hubX: 0, hubZ: 0, biome: 'emerald', mixBiomes: ['emerald', 'jade'], ringRadius: 240 },
   { id: 'verdant_brook', name: 'Verdant Brook', hubX: 980, hubZ: 1280, biome: 'emerald', mixBiomes: ['emerald', 'jade'], ringRadius: 230 },
   { id: 'marsh_island', name: 'Marsh Island', hubX: 1480, hubZ: -320, biome: 'jade', mixBiomes: ['jade', 'emerald'], ringRadius: 220 },
   // Distant Water & Coastal Archipelago (~10,000+ units West-NW = ~20 min walk from Green)
@@ -398,13 +417,13 @@ export interface ShrineConfig {
   z: number;
 }
 
-// 17 clean Fast-Travel Stations distributed on dry land across all Palpagos landmasses
+// 17 clean Fast-Travel Stations distributed on dry land across all Wildbound Sea landmasses
 export const SHRINE_CONFIGS: ShrineConfig[] = CLUSTER_HUBS.map((hub) => {
   const hubIsland = ISLANDS.find((i) => i.clusterId === hub.clusterId && i.row === 0) ?? ISLANDS[0];
   if (hubIsland.id === 'emerald_ruins') {
     return {
       id: 'ruins_plaza',
-      name: 'Plateau of Beginnings Fast-Travel',
+      name: 'Dark Jungle River Shrine',
       islandId: hubIsland.id,
       x: 14,
       z: 12,
@@ -562,7 +581,7 @@ export interface BossCaveConfig {
 export const BOSS_CAVES: BossCaveConfig[] = [
   {
     id: 'cave_anubis',
-    bossName: 'Anubis',
+    bossName: 'Sandjackal',
     title: 'Guardian of the Sunken Sands',
     speciesId: 'anubis',
     level: 28,
@@ -576,7 +595,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_mammorest',
-    bossName: 'Mammorest',
+    bossName: 'Mossmoth',
     title: 'Ancient Forest Colossus',
     speciesId: 'mammorest',
     level: 34,
@@ -590,7 +609,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_penking',
-    bossName: 'Penking',
+    bossName: 'Kingflip',
     title: 'Glacier Tide Monarch',
     speciesId: 'penking',
     level: 20,
@@ -604,7 +623,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_grizzbolt',
-    bossName: 'Grizzbolt',
+    bossName: 'Voltursus',
     title: 'Thunderclaw Sovereign',
     speciesId: 'grizzbolt',
     level: 32,
@@ -618,7 +637,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_anubis_desert',
-    bossName: 'Anubis',
+    bossName: 'Sandjackal',
     title: 'Pharaoh of Sunspire',
     speciesId: 'anubis',
     level: 44,
@@ -632,7 +651,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_cthulhu',
-    bossName: 'Eye of Cthulhu',
+    bossName: 'Abyssal Eye',
     title: 'Abyssal Night Watcher',
     speciesId: 'eye_of_cthulhu',
     level: 38,
@@ -646,7 +665,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_sibelyx',
-    bossName: 'Sibelyx',
+    bossName: 'Gildedmaiden',
     title: 'Blizzard Veil Empress',
     speciesId: 'sibelyx_primo',
     level: 48,
@@ -660,7 +679,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   },
   {
     id: 'cave_cinder',
-    bossName: 'Fuack Ignis',
+    bossName: 'Emberbill',
     title: 'Obsidian Magma Lord',
     speciesId: 'fuack_ignis',
     level: 42,
@@ -1287,7 +1306,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
   assault_rifle: {
     id: 'assault_rifle',
-    name: 'Pal Assault Rifle',
+    name: 'Tactical Field Rifle',
     damage: 54,
     stunPower: 20,
     range: 64,
@@ -1296,7 +1315,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     requiresWorkbench: true,
     cost: { ingot: 10, gunpowder: 8, aetherShard: 6, ancientCivParts: 2 },
     techId: 'tech_assault_rifle',
-    summary: 'High-rate tactical firearm built for Alpha Bosses and endgame lands.',
+    summary: 'High-rate tactical firearm built for Alpha Bosses and the Hostile Tribe.',
   },
 };
 
@@ -1344,7 +1363,7 @@ export const CRAFT_GEAR: Record<CraftGearId, CraftGearSpec> = {
     subtitle: 'Ride Land Pets',
     requiresWorkbench: true,
     cost: { wood: 4, leather: 3 },
-    summary: 'Lets you ride Kingpaca and Eikthyrdeer rapidly across hills and valleys.',
+    summary: 'Lets you ride Crownpaca and Mossstag rapidly across hills and valleys.',
   },
   sky_saddle: {
     id: 'sky_saddle',
@@ -1377,7 +1396,7 @@ export interface SphereSpec {
 export const SPHERES: Record<SphereTier, SphereSpec> = {
   standard: {
     tier: 'standard',
-    name: 'Basic Ball',
+    name: 'Capture Orb',
     capturePower: 1.0,
     color: '#38bdf8',
     requiresWorkbench: false,
@@ -1385,7 +1404,7 @@ export const SPHERES: Record<SphereTier, SphereSpec> = {
   },
   mega: {
     tier: 'mega',
-    name: 'Mega Ball',
+    name: 'Mega Orb',
     capturePower: 1.55,
     color: '#34d399',
     requiresWorkbench: true,
@@ -1394,7 +1413,7 @@ export const SPHERES: Record<SphereTier, SphereSpec> = {
   },
   giga: {
     tier: 'giga',
-    name: 'Giga Ball',
+    name: 'Giga Orb',
     capturePower: 2.15,
     color: '#f59e0b',
     requiresWorkbench: true,
@@ -1403,7 +1422,7 @@ export const SPHERES: Record<SphereTier, SphereSpec> = {
   },
   ultra: {
     tier: 'ultra',
-    name: 'Ultra Ball',
+    name: 'Ultra Orb',
     capturePower: 2.85,
     color: '#c084fc',
     requiresWorkbench: true,
@@ -1427,13 +1446,13 @@ export interface BuildPieceSpec {
 export const BUILD_PIECES: BuildPieceSpec[] = [
   {
     id: 'palbox',
-    name: 'Home Terminal',
+    name: 'Camp Beacon',
     category: 'Core',
     width: 2.2,
     height: 2.4,
     depth: 2.2,
     cost: { wood: 8, stone: 8, aetherShard: 3 },
-    description: 'Marks your Home Camp and lets pets work here.',
+    description: 'Marks your Base Camp and lets tamed creatures work here.',
   },
   {
     id: 'wood_foundation',
@@ -1634,7 +1653,7 @@ export const BUILD_PIECES: BuildPieceSpec[] = [
     height: 1.1,
     depth: 1.2,
     cost: { wood: 6, stone: 3 },
-    description: 'Craft tools, weapons, shields, and Capture Balls.',
+    description: 'Craft tools, weapons, shields, and Capture Orbs.',
   },
   {
     id: 'campfire',
@@ -1793,18 +1812,18 @@ export const TECH_NODES: TechNode[] = [
   { id: 'tech_logging_quarry', name: 'Stone Pit & Wood Pile', tier: 2, reqLevel: 2, costPoints: 1, summary: 'Pets gather Wood & Stone automatically' },
   { id: 'tech_breeding_farm', name: 'Breeding Farm', tier: 2, reqLevel: 2, costPoints: 1, summary: 'Camp pets breed inside to lay Eggs' },
   { id: 'tech_shock_baton', name: 'Shock Baton', tier: 2, reqLevel: 3, costPoints: 1, summary: 'Stuns wild pets (+25% catch) safely' },
-  { id: 'tech_mega_sphere', name: 'Mega Ball', tier: 2, reqLevel: 3, costPoints: 1, summary: '1.55x catch power ball' },
+  { id: 'tech_mega_sphere', name: 'Mega Orb', tier: 2, reqLevel: 3, costPoints: 1, summary: '1.55x catch power orb' },
   { id: 'tech_stone_build', name: 'Stone Floor', tier: 3, reqLevel: 3, costPoints: 1, summary: 'Strong paved stone floors' },
   { id: 'tech_crusher', name: 'Shard Crusher', tier: 3, reqLevel: 4, costPoints: 1, summary: 'Turns stone into crystal shards' },
   { id: 'tech_furnace', name: 'Metal Furnace', tier: 3, reqLevel: 4, costPoints: 2, summary: 'Smelts metal ingots for top gear' },
   { id: 'tech_musket', name: 'Coarse Musket', tier: 3, reqLevel: 4, costPoints: 1, summary: 'High-damage gunpowder firearm' },
   { id: 'tech_turret', name: 'Defense Crossbow', tier: 3, reqLevel: 4, costPoints: 2, summary: 'Shoots raiders attacking your camp' },
-  { id: 'tech_giga_sphere', name: 'Giga Ball', tier: 3, reqLevel: 5, costPoints: 2, summary: '2.15x catch power ball' },
-  { id: 'tech_sauna', name: 'Warm Bath', tier: 4, reqLevel: 5, costPoints: 2, summary: 'Camp pets work 40% faster' },
+  { id: 'tech_giga_sphere', name: 'Giga Orb', tier: 3, reqLevel: 5, costPoints: 2, summary: '2.15x catch power orb' },
+  { id: 'tech_sauna', name: 'Warm Bath', tier: 4, reqLevel: 5, costPoints: 2, summary: 'Camp helpers work 40% faster' },
   { id: 'tech_handgun', name: 'Makeshift Handgun', tier: 4, reqLevel: 5, costPoints: 2, summary: 'Fast-firing pistol using gunpowder' },
   { id: 'tech_staff', name: 'Power Staff', tier: 4, reqLevel: 6, costPoints: 2, summary: '40 DMG lightning bolts' },
-  { id: 'tech_assault_rifle', name: 'Pal Assault Rifle', tier: 4, reqLevel: 6, costPoints: 2, summary: 'Rapid-fire rifle for Boss raids' },
-  { id: 'tech_ultra_sphere', name: 'Ultra Ball', tier: 4, reqLevel: 6, costPoints: 2, summary: '2.85x top capture ball for Bosses' },
+  { id: 'tech_assault_rifle', name: 'Tactical Field Rifle', tier: 4, reqLevel: 6, costPoints: 2, summary: 'Rapid-fire rifle for Tribe raids' },
+  { id: 'tech_ultra_sphere', name: 'Ultra Orb', tier: 4, reqLevel: 6, costPoints: 2, summary: '2.85x top capture orb for Bosses' },
 ];
 
 export type EggKind = 'common' | 'wind' | 'rocky' | 'flame';
@@ -1895,6 +1914,9 @@ export interface TargetNodeUi {
 }
 
 export interface Inventory {
+  sticks: number;
+  flint: number;
+  firstAid: number;
   wood: number;
   stone: number;
   fiber: number;
@@ -2216,4 +2238,23 @@ export interface GameHudSnapshot {
   quality: QualityLevel;
   touchControlsEnabled: boolean;
   hasSavedGame: boolean;
+  // Wildbound narrative & survival state
+  deviceId: string;
+  survivorId: SurvivorProfileId;
+  survivorName: string;
+  kidnappedFriends: { id: SurvivorProfileId; name: string; stage: 2 | 3 | 4; locationLabel: string; rescued: boolean }[];
+  hasMap: boolean;
+  isLegInjured: boolean;
+  campFireLit: boolean;
+  cameraMode: CameraAngleMode;
+  posture: PlayerPosture;
+  checkingWatch: boolean;
+  holdingMap: boolean;
+  gameHourFloat: number;
+  watchTimeFormatted: string;
+  nightAmbushRisk: boolean;
+  isWakingIntro: boolean;
+  nearbyPickupLabel: string | null;
+  nearbyPickupKind: 'map' | 'stick' | 'flint' | 'friend_bag' | null;
+  currentStage: 1 | 2 | 3 | 4;
 }

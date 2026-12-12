@@ -1836,4 +1836,31 @@ export class BaseBuilder {
 
     return { ok: true, structure: st };
   }
+
+  public placeStructureDirect(
+    pieceId: BuildPieceId,
+    x: number,
+    y: number,
+    z: number,
+    rotY = 0
+  ): PlacedStructure {
+    const st: PlacedStructure = {
+      id: `st_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      pieceId,
+      x,
+      y,
+      z,
+      rotY,
+      doorOpen: pieceId === 'doorway' ? false : undefined,
+    };
+    this.structures.push(st);
+    const mesh = this.createStructureMesh(pieceId, false, st.doorOpen);
+    mesh.position.set(st.x, st.y, st.z);
+    mesh.rotation.y = st.rotY;
+    this.group.add(mesh);
+    this.meshes.set(st.id, mesh);
+    this.collidersDirty = true;
+    this.updateTerritoryRing();
+    return st;
+  }
 }

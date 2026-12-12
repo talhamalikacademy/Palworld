@@ -4,7 +4,9 @@ import {
   ChevronUp,
   Crosshair,
   Flame,
+  Hand,
   Heart,
+  MapPin,
   Menu,
   Moon,
   RotateCw,
@@ -58,6 +60,10 @@ interface GameHudProps {
   onFeedPal: (uid?: string) => void;
   onEatBerry: () => void;
   onToggleTorch: () => void;
+  onCycleCamera?: () => void;
+  onCyclePosture?: () => void;
+  onCheckWatch?: () => void;
+  onSparkFire?: () => void;
   onConfirmBossCave: (accept: boolean) => void;
   onTouchMove: (nx: number, ny: number) => void;
   onTouchLook: (dx: number, dy: number) => void;
@@ -122,6 +128,10 @@ export function GameHud({
   onFeedPal,
   onEatBerry,
   onToggleTorch,
+  onCycleCamera,
+  onCyclePosture,
+  onCheckWatch,
+  onSparkFire,
   onConfirmBossCave,
   onTouchMove,
   onTouchLook,
@@ -143,12 +153,12 @@ export function GameHud({
   const exploredCount = hud.exploredCells.length;
 
   useEffect(() => {
-    if (miniMapCanvasRef.current && !anyModalOpen && !inCave) {
+    if (hud.hasMap && miniMapCanvasRef.current && !anyModalOpen && !inCave) {
       const exploredSet = new Set(hud.exploredCells);
       renderWorldTerrainToCanvas(miniMapCanvasRef.current, MINI_DIAMETER, MINI_DIAMETER, exploredSet);
     }
-    // Redraw fog-of-war canvas whenever newly explored cells unlock or exiting cave
-  }, [anyModalOpen, exploredCount, inCave]);
+    // Redraw fog-of-war canvas whenever newly explored cells unlock, map is found, or exiting cave
+  }, [hud.hasMap, anyModalOpen, exploredCount, inCave]);
 
   // Memoize minimap shrine & boss cave dots
   const miniShrineDots = useMemo(() => {
@@ -238,6 +248,7 @@ export function GameHud({
     (hud.inventory.spheresGiga || 0) +
     (hud.inventory.spheresUltra || 0);
   const hasAnySpheres = totalSpheres > 0;
+  const hasEquippedWeapon = hud.ownedWeapons.includes(hud.equippedWeapon);
   const weaponSpec = WEAPONS[hud.equippedWeapon];
   const weaponIdx = Math.max(0, hud.ownedWeapons.indexOf(hud.equippedWeapon));
 
@@ -262,28 +273,41 @@ export function GameHud({
   const healCount =
     (hud.inventory.cookedFood || 0) + (hud.inventory.berries || 0) + (hud.inventory.apples || 0);
 
-  // Live Quest / Mission Card (Top-Right amber header matching reference)
-  const caughtTotal = Object.values(hud.paldeckCaught).reduce((a, b) => a + b, 0);
-  const hasWorkbench = hud.structures.some((s) => s.pieceId === 'workbench');
-  const firstShrineDone = hud.discoveredShrines.length > 0;
-  const questTitle = !firstShrineDone
-    ? 'Activate Great Eagle Statue'
-    : !hud.hasPalbox
-    ? 'Place Your Palbox'
-    : !hasWorkbench
-    ? 'Craft & Gear Up'
-    : caughtTotal < 5
-    ? 'Catch Companions'
-    : 'To the World Tree';
-  const questStep = !firstShrineDone
-    ? `Activate a Great Eagle Statue [${kLabel('interact')}] to unlock fast travel.`
-    : !hud.hasPalbox
-    ? `Open Build Menu [${kLabel('toggleBuild')}] & place Palbox.`
-    : !hasWorkbench
-    ? `Build Crafting Bench & craft Basic Balls.`
-    : caughtTotal < 5
-    ? `Catch wild Pals (${caughtTotal}/5)`
-    : `Shrines ${hud.discoveredShrines.length}/110 · ${hud.currentIsland.name}`;
+  // Dark Jungle Rescue Quest / Mission Card
+  const friendsSaved = hud.kidnappedFriends.filter((f) => f.rescued).length;
+  const totalFriends = Math.max(3, hud.kidnappedFriends.length);
+  const nextFriend = hud.kidnappedFriends.find((f) => !f.rescued);
+  const sticksCnt = hud.inventory.sticks || 0;
+  const flintCnt = hud.inventory.flint || 0;
+  const firstAidCnt = hud.inventory.firstAid || 0;
+
+  const questTitle =
+    hud.posture === 'sleep'
+      ? 'Wake Up'
+      : !hud.hasMap
+      ? 'Find Rolled Map'
+      : !hud.campFireLit
+      ? 'Light Fire Before Dark'
+      : hud.isLegInjured
+      ? 'Heal Injured Leg'
+      : nextFriend
+      ? `Stage ${nextFriend.stage}/4 · Save ${nextFriend.name}`
+      : 'All Friends Rescued';
+
+  const questStep =
+    hud.posture === 'sleep'
+      ? `Press [${kLabel('togglePosture')}] to sit up & stand beside the river.`
+      : !hud.hasMap
+      ? `Pick up the Rolled Map [${kLabel('interact')}] near the riverbank.`
+      : !hud.campFireLit
+      ? `Dry Sticks (${sticksCnt}/2) · Flint (${flintCnt}/1) · Spark Fire [${kLabel('sparkFire')}]`
+      : hud.isLegInjured
+      ? firstAidCnt >= 1 && healCount >= 1
+        ? `Press [${kLabel('eatBerry')}] to apply First-Aid & Food to your leg.`
+        : `Find a Friend's Backpack [${kLabel('interact')}] for First-Aid & Food.`
+      : nextFriend
+      ? `${nextFriend.locationLabel} · Clear guards & open cage [${kLabel('interact')}] (${friendsSaved}/${totalFriends})`
+      : `All ${totalFriends} friends rescued · ${hud.currentIsland.name}`;
   const xpPct = Math.max(0, Math.min(100, (hud.playerXp / Math.max(1, hud.playerXpNext)) * 100));
 
   const mountedSpec = hud.mountedSpeciesId ? PAL_SPECIES[hud.mountedSpeciesId] : null;
@@ -367,82 +391,102 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Top-Right Round Fog-of-War Minimap + Compact Mission/Area Card */}
+      {/* Top-Right Round Fog-of-War Minimap (Unlocked when Rolled Map found) + Rescue Mission Card */}
       <div className="absolute top-3 right-3 hidden sm:flex flex-col items-end gap-2 pointer-events-auto">
-        <button
-          type="button"
-          onClick={() => onOpenModal('map')}
-          title={
-            hud.inBossCave
-              ? `${hud.inBossCave.bossName} Boss Area · Press [T] for Torch`
-              : `Open World Map [${kLabel('worldMap')}]`
-          }
-          className="relative w-[138px] h-[138px] rounded-full overflow-hidden border-2 border-white/35 bg-[#050811] shadow-2xl cursor-pointer hover:border-amber-300/85 transition-colors"
-        >
-          {hud.inBossCave ? (
-            <div className="w-full h-full bg-[#090d16] relative flex items-center justify-center">
-              <div className="w-[104px] h-[104px] rounded-full border border-purple-400/35 bg-purple-950/20" />
-              <span
-                title="Boss Altar"
-                className="absolute top-6 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-rose-500 border border-white/70"
-              />
-              <span
-                title="Exit Portal"
-                className="absolute bottom-5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white/80"
-              />
-              <div
-                className="w-3 h-3 bg-white border border-slate-950 rotate-45"
-                style={{ transform: `rotate(${hud.playerYawDeg}deg)` }}
-              />
+        {hud.hasMap ? (
+          <button
+            type="button"
+            onClick={() => onOpenModal('map')}
+            title={
+              hud.inBossCave
+                ? `${hud.inBossCave.bossName} Boss Area · Press [${kLabel('toggleTorch')}] for Torch`
+                : `Open Rolled Map [${kLabel('worldMap')}]`
+            }
+            className="relative w-[138px] h-[138px] rounded-full overflow-hidden border-2 border-white/35 bg-[#050811] shadow-2xl cursor-pointer hover:border-amber-300/85 transition-colors"
+          >
+            {hud.inBossCave ? (
+              <div className="w-full h-full bg-[#090d16] relative flex items-center justify-center">
+                <div className="w-[104px] h-[104px] rounded-full border border-purple-400/35 bg-purple-950/20" />
+                <span
+                  title="Boss Altar"
+                  className="absolute top-6 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-rose-500 border border-white/70"
+                />
+                <span
+                  title="Exit Portal"
+                  className="absolute bottom-5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white/80"
+                />
+                <div
+                  className="w-3 h-3 bg-white border border-slate-950 rotate-45"
+                  style={{ transform: `rotate(${hud.playerYawDeg}deg)` }}
+                />
+              </div>
+            ) : (
+              <>
+                <canvas
+                  ref={miniMapCanvasRef}
+                  width={MINI_DIAMETER}
+                  height={MINI_DIAMETER}
+                  className="block origin-top-left"
+                  style={{
+                    width: MINI_DIAMETER,
+                    height: MINI_DIAMETER,
+                    transform: `translate(${canvasTranslateX}px, ${canvasTranslateY}px) scale(${MINI_ZOOM})`,
+                  }}
+                />
+                <svg
+                  viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                >
+                  {hud.palboxPos && (
+                    <rect
+                      x={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cx - 2.6 / MINI_ZOOM}
+                      y={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cy - 2.6 / MINI_ZOOM}
+                      width={5.2 / MINI_ZOOM}
+                      height={5.2 / MINI_ZOOM}
+                      fill="#38bdf8"
+                      stroke="#020617"
+                      strokeWidth={0.9 / MINI_ZOOM}
+                    />
+                  )}
+                  {miniShrineDots}
+                  {miniCaveDots}
+                  <g transform={`translate(${miniPlayer.cx}, ${miniPlayer.cy}) scale(${1 / MINI_ZOOM}) rotate(${hud.playerYawDeg})`}>
+                    <polygon points="0,-5 3.8,4 0,2 -3.8,4" fill="#ffffff" stroke="#020617" strokeWidth="1" />
+                  </g>
+                </svg>
+              </>
+            )}
+            <span className="absolute top-1 left-1/2 -translate-x-1/2 px-1 rounded bg-slate-950/85 text-[8px] font-mono-num font-bold text-amber-200 leading-tight">
+              N
+            </span>
+          </button>
+        ) : (
+          <div className="bg-slate-950/85 border border-white/15 rounded-lg px-3 py-1.5 text-right shadow-lg max-w-[235px]">
+            <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold text-amber-300">
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+              <span>Map Missing</span>
             </div>
-          ) : (
-            <>
-              <canvas
-                ref={miniMapCanvasRef}
-                width={MINI_DIAMETER}
-                height={MINI_DIAMETER}
-                className="block origin-top-left"
-                style={{
-                  width: MINI_DIAMETER,
-                  height: MINI_DIAMETER,
-                  transform: `translate(${canvasTranslateX}px, ${canvasTranslateY}px) scale(${MINI_ZOOM})`,
-                }}
-              />
-              <svg
-                viewBox={`${viewX} ${viewY} ${viewSize} ${viewSize}`}
-                className="absolute inset-0 w-full h-full pointer-events-none"
-              >
-                {hud.palboxPos && (
-                  <rect
-                    x={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cx - 2.6 / MINI_ZOOM}
-                    y={worldToMini(hud.palboxPos.x, hud.palboxPos.z).cy - 2.6 / MINI_ZOOM}
-                    width={5.2 / MINI_ZOOM}
-                    height={5.2 / MINI_ZOOM}
-                    fill="#38bdf8"
-                    stroke="#020617"
-                    strokeWidth={0.9 / MINI_ZOOM}
-                  />
-                )}
-                {miniShrineDots}
-                {miniCaveDots}
-                <g transform={`translate(${miniPlayer.cx}, ${miniPlayer.cy}) scale(${1 / MINI_ZOOM}) rotate(${hud.playerYawDeg})`}>
-                  <polygon points="0,-5 3.8,4 0,2 -3.8,4" fill="#ffffff" stroke="#020617" strokeWidth="1" />
-                </g>
-              </svg>
-            </>
-          )}
-          <span className="absolute top-1 left-1/2 -translate-x-1/2 px-1 rounded bg-slate-950/85 text-[8px] font-mono-num font-bold text-amber-200 leading-tight">
-            N
-          </span>
-        </button>
+            <div className="text-[10px] text-slate-300">
+              Find Rolled Map [{kLabel('interact')}] near riverbank
+            </div>
+          </div>
+        )}
 
         <button
           type="button"
-          onClick={() => onOpenModal('map')}
-          className="flex flex-col items-stretch text-left cursor-pointer group max-w-[235px] shadow-xl"
+          onClick={() => {
+            if (hud.hasMap) onOpenModal('map');
+            else onCheckWatch?.();
+          }}
+          className="flex flex-col items-stretch text-left cursor-pointer group w-[245px] shadow-xl"
         >
-          <div className="bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t tracking-wide truncate">
-            {hud.inBossCave ? `${hud.inBossCave.bossName} Boss Hall` : questTitle}
+          <div className="bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-display font-bold text-[11px] px-2.5 py-0.5 rounded-t tracking-wide flex items-center justify-between gap-2">
+            <span className="truncate">
+              {hud.inBossCave ? `${hud.inBossCave.bossName} Boss Hall` : questTitle}
+            </span>
+            <span className="font-mono-num text-[10px] font-extrabold shrink-0">
+              {hud.watchTimeFormatted}
+            </span>
           </div>
           <div className="bg-[#0c1622]/90 border border-white/10 border-t-0 rounded-b px-2.5 py-1.5 flex items-start gap-2 text-[11px] text-white group-hover:bg-slate-900 transition-colors">
             <span className="mt-1 w-2 h-2 rotate-45 bg-amber-400 border border-amber-200 shrink-0 shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
@@ -582,73 +626,75 @@ export function GameHud({
           )}
         </div>
 
-        {/* Palworld Top-Left Party List (4-6 dynamic slots with portraits, HP & Heal Timers) */}
-        <div className="flex flex-col gap-1 w-[178px]">
-          {Array.from({ length: hud.maxPartySize }, (_, idx) => partyPals[idx] ?? null).map((pal, idx) => {
-            if (!pal) {
+        {/* Top-Left Party List (Only rendered once at least 1 Beast is tamed) */}
+        {partyPals.length > 0 && (
+          <div className="flex flex-col gap-1 w-[178px]">
+            {Array.from({ length: hud.maxPartySize }, (_, idx) => partyPals[idx] ?? null).map((pal, idx) => {
+              if (!pal) {
+                return (
+                  <div
+                    key={`empty_${idx}`}
+                    className="h-7 rounded border border-white/10 bg-slate-950/45 flex items-center px-2 text-[9px] font-mono-num text-slate-500"
+                  >
+                    Slot {idx + 1} · Empty
+                  </div>
+                );
+              }
+              const isSelected = idx === safePartyIdx;
+              const isOut = hud.activeCompanionUids.includes(pal.uid);
+              const isMounted = hud.mountedPalUid === pal.uid;
+              const isKo = pal.hp <= 0;
+              const palHpPct = Math.max(0, Math.min(100, (pal.hp / Math.max(1, pal.maxHp)) * 100));
+              const healSec = Math.ceil(pal.healTimerSec ?? 0);
               return (
-                <div
-                  key={`empty_${idx}`}
-                  className="h-7 rounded border border-white/10 bg-slate-950/45 flex items-center px-2 text-[9px] font-mono-num text-slate-500"
+                <button
+                  key={pal.uid}
+                  type="button"
+                  onClick={() => onSelectPartySlot(idx)}
+                  onDoubleClick={() => onTogglePalOut(pal.uid)}
+                  title={`${pal.nickname} Lv.${pal.level} · Click to select, Double-click to toggle summon`}
+                  className={`h-8 px-1.5 rounded border flex items-center gap-1.5 text-left transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-slate-900/90 border-amber-300/80 shadow-md'
+                      : isOut
+                      ? 'bg-emerald-950/75 border-emerald-400/55'
+                      : 'bg-slate-950/70 border-white/15 hover:border-white/40'
+                  } ${isKo ? 'opacity-65' : ''}`}
                 >
-                  Slot {idx + 1} · Empty
-                </div>
+                  <div className="relative shrink-0">
+                    <CreaturePortrait speciesId={pal.speciesId} size={22} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
+                      <span className="font-mono-num text-slate-300 font-bold">Lv.{pal.level}</span>
+                      <span className="truncate text-white font-semibold flex-1">{pal.nickname}</span>
+                      {isMounted ? (
+                        <span className="text-[8px] font-bold text-sky-300">RIDE</span>
+                      ) : isOut ? (
+                        <span className="text-[8px] font-bold text-emerald-300">OUT</span>
+                      ) : isKo ? (
+                        <span className="text-[8px] font-bold text-rose-400">KO</span>
+                      ) : healSec > 0 ? (
+                        <span className="text-[8px] font-mono-num font-bold text-emerald-300">+{healSec}s</span>
+                      ) : null}
+                    </div>
+                    <div className="w-full h-1 bg-slate-900 rounded-sm overflow-hidden mt-1">
+                      <div
+                        className={`h-full transition-all ${
+                          isKo ? 'bg-rose-500' : healSec > 0 ? 'bg-cyan-300' : 'bg-emerald-400'
+                        }`}
+                        style={{ width: `${palHpPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </button>
               );
-            }
-            const isSelected = idx === safePartyIdx;
-            const isOut = hud.activeCompanionUids.includes(pal.uid);
-            const isMounted = hud.mountedPalUid === pal.uid;
-            const isKo = pal.hp <= 0;
-            const palHpPct = Math.max(0, Math.min(100, (pal.hp / Math.max(1, pal.maxHp)) * 100));
-            const healSec = Math.ceil(pal.healTimerSec ?? 0);
-            return (
-              <button
-                key={pal.uid}
-                type="button"
-                onClick={() => onSelectPartySlot(idx)}
-                onDoubleClick={() => onTogglePalOut(pal.uid)}
-                title={`${pal.nickname} Lv.${pal.level} · Click to select, Double-click to toggle summon`}
-                className={`h-8 px-1.5 rounded border flex items-center gap-1.5 text-left transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-slate-900/90 border-amber-300/80 shadow-md'
-                    : isOut
-                    ? 'bg-emerald-950/75 border-emerald-400/55'
-                    : 'bg-slate-950/70 border-white/15 hover:border-white/40'
-                } ${isKo ? 'opacity-65' : ''}`}
-              >
-                <div className="relative shrink-0">
-                  <CreaturePortrait speciesId={pal.speciesId} size={22} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
-                    <span className="font-mono-num text-slate-300 font-bold">Lv.{pal.level}</span>
-                    <span className="truncate text-white font-semibold flex-1">{pal.nickname}</span>
-                    {isMounted ? (
-                      <span className="text-[8px] font-bold text-sky-300">RIDE</span>
-                    ) : isOut ? (
-                      <span className="text-[8px] font-bold text-emerald-300">OUT</span>
-                    ) : isKo ? (
-                      <span className="text-[8px] font-bold text-rose-400">KO</span>
-                    ) : healSec > 0 ? (
-                      <span className="text-[8px] font-mono-num font-bold text-emerald-300">+{healSec}s</span>
-                    ) : null}
-                  </div>
-                  <div className="w-full h-1 bg-slate-900 rounded-sm overflow-hidden mt-1">
-                    <div
-                      className={`h-full transition-all ${
-                        isKo ? 'bg-rose-500' : healSec > 0 ? 'bg-cyan-300' : 'bg-emerald-400'
-                      }`}
-                      style={{ width: `${palHpPct}%` }}
-                    />
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-          <div className="text-[9px] font-mono-num text-cyan-200/90 px-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-            Active Squad: {hud.activeCompanionUids.length}/{hud.maxActiveSquad}
+            })}
+            <div className="text-[9px] font-mono-num text-cyan-200/90 px-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+              Active Squad: {hud.activeCompanionUids.length}/{hud.maxActiveSquad}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Middle-Left Loot Feed + Contextual Key Hint Card */}
@@ -836,7 +882,29 @@ export function GameHud({
           </div>
         )}
 
-        {/* Image-1 Bottom-Left Player Bars + Vertical Thermometer + Sun/Moon Dial */}
+        {/* Bottom-Left Status Strips + Player Bars + Thermometer + Wristwatch Dial */}
+        {(hud.isLegInjured || hud.nightAmbushRisk) && (
+          <div className="flex flex-col gap-1 w-[250px] text-[10.5px] font-medium">
+            {hud.isLegInjured && (
+              <button
+                type="button"
+                onClick={onEatBerry}
+                className="text-left px-2.5 py-1 rounded bg-rose-950/90 border border-rose-400/45 text-rose-200 hover:bg-rose-900/90 cursor-pointer transition-colors"
+              >
+                Injured Leg · Limping ·{' '}
+                {firstAidCnt >= 1 && healCount >= 1
+                  ? `Heal [${kLabel('eatBerry')}]`
+                  : 'Find Backpack [F]'}
+              </button>
+            )}
+            {hud.nightAmbushRisk && (
+              <div className="px-2.5 py-1 rounded bg-amber-950/90 border border-amber-400/45 text-amber-200">
+                Darkness Ambush Risk · Fire [{kLabel('sparkFire')}] / Torch [{kLabel('toggleTorch')}]
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center gap-2.5 pt-0.5">
           <div className="space-y-1 w-[190px]">
             {/* Blue Shield Bar */}
@@ -855,7 +923,7 @@ export function GameHud({
               <button
                 type="button"
                 onClick={onEatBerry}
-                title={healCount > 0 ? `Eat Food [${kLabel('eatBerry')}] (${healCount} left)` : 'Health'}
+                title={healCount > 0 ? `Eat Food / Heal [${kLabel('eatBerry')}] (${healCount} left)` : 'Health'}
                 className="shrink-0 cursor-pointer"
               >
                 <Heart className="w-3.5 h-3.5 text-white fill-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]" />
@@ -873,7 +941,7 @@ export function GameHud({
               </div>
             </div>
 
-            {/* Orange Food/Hunger Bar with White Utensils/Food Icon (Exact Image 1) + Slim Stamina */}
+            {/* Orange Food/Hunger Bar + Slim Stamina */}
             <div className="flex items-center gap-1.5">
               <Utensils className="w-3 h-3 text-white shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]" />
               <div className="flex-1 space-y-0.5">
@@ -895,7 +963,7 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Thermometer + Sun/Moon Circular Dial */}
+          {/* Thermometer + Sun/Moon Wristwatch Dial */}
           <div className="flex items-center gap-2 shrink-0">
             <div
               title={
@@ -929,19 +997,21 @@ export function GameHud({
               </span>
             </div>
 
-            <div
-              title={`Time: ${hud.timeOfDayLabel}`}
-              className="w-9 h-9 rounded-full bg-slate-950/65 border border-white/25 flex flex-col items-center justify-center shadow-lg"
+            <button
+              type="button"
+              onClick={() => onCheckWatch?.()}
+              title={`Watch: ${hud.watchTimeFormatted} (${hud.timeOfDayLabel}) · Click or [${kLabel('checkWatch')}] to Raise Wristwatch`}
+              className="px-2 h-10 rounded-full bg-slate-950/80 border border-white/25 hover:border-amber-300/75 flex flex-col items-center justify-center shadow-lg cursor-pointer transition-colors"
             >
               {hud.isNight ? (
-                <Moon className="w-4 h-4 text-sky-300" />
+                <Moon className="w-3.5 h-3.5 text-sky-300" />
               ) : (
-                <Sun className="w-4 h-4 text-white" />
+                <Sun className="w-3.5 h-3.5 text-amber-300" />
               )}
-              <span className="text-[8px] font-mono-num text-white/85 leading-none mt-0.5">
-                {hud.timeOfDayLabel}
+              <span className="text-[8px] font-mono-num text-white/95 leading-none mt-0.5 whitespace-nowrap">
+                {hud.watchTimeFormatted}
               </span>
-            </div>
+            </button>
           </div>
         </div>
       </div>
@@ -1007,43 +1077,47 @@ export function GameHud({
         </div>
       )}
 
-      {/* 3. Bottom-Right Panel: Command/Summon/Sphere Prompts + Pal Sphere & Weapon Cards */}
+      {/* 3. Bottom-Right Panel: Survival/Camera/Beast Actions + Capture Orb & Weapon Cards */}
       <div className="absolute bottom-3 right-3 flex flex-col items-end gap-1.5 pointer-events-auto">
         {!hud.buildMode && (
           <div className="flex flex-col items-end gap-1 text-[11px] font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-            <button
-              type="button"
-              onClick={() => {
-                const order: PalCommandMode[] = ['aggressive', 'focus', 'passive'];
-                const next = order[(order.indexOf(hud.palCommandMode) + 1) % order.length];
-                onSelectCommandMode(next);
-              }}
-              title={`Click or hold [${kLabel('commandWheel')}] for Pet Orders`}
-              className="flex items-center gap-2 hover:text-amber-200 cursor-pointer transition-colors"
-            >
-              <span>
-                Command Pal{' '}
-                <span className="text-[10px] text-amber-300 uppercase">({hud.palCommandMode})</span>
-              </span>
-              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
-                {kLabel('commandWheel')}
-              </kbd>
-            </button>
+            {partyPals.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const order: PalCommandMode[] = ['aggressive', 'focus', 'passive'];
+                    const next = order[(order.indexOf(hud.palCommandMode) + 1) % order.length];
+                    onSelectCommandMode(next);
+                  }}
+                  title={`Click or hold [${kLabel('commandWheel')}] for Beast Orders`}
+                  className="flex items-center gap-2 hover:text-amber-200 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>
+                    Command Beast{' '}
+                    <span className="text-[10px] text-amber-300 uppercase">({hud.palCommandMode})</span>
+                  </span>
+                  <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                    {kLabel('commandWheel')}
+                  </kbd>
+                </button>
 
-            <button
-              type="button"
-              onClick={onSummonPal}
-              className="flex items-center gap-2 hover:text-cyan-200 cursor-pointer transition-colors"
-            >
-              <span>Summon Pal</span>
-              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
-                {kLabel('summonRecall')}
-              </kbd>
-            </button>
+                <button
+                  type="button"
+                  onClick={onSummonPal}
+                  className="flex items-center gap-2 hover:text-cyan-200 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Summon Beast</span>
+                  <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                    {kLabel('summonRecall')}
+                  </kbd>
+                </button>
+              </>
+            )}
 
             {hasAnySpheres && (
-              <div className="flex items-center gap-2">
-                <span>Throw Pal Sphere</span>
+              <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+                <span>Throw Capture Orb</span>
                 <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
                   {kLabel('aimThrowSphere')}
                 </kbd>
@@ -1052,9 +1126,77 @@ export function GameHud({
 
             <button
               type="button"
+              onClick={() => onCycleCamera?.()}
+              className="flex items-center gap-2 hover:text-sky-200 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>
+                Camera{' '}
+                <span className="text-[10px] text-sky-300 uppercase">
+                  ({hud.cameraMode === 'close_legs'
+                    ? 'Legs'
+                    : hud.cameraMode === 'first_person'
+                    ? '1st Person'
+                    : hud.cameraMode === 'side'
+                    ? 'Side'
+                    : 'Follow'})
+                </span>
+              </span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('cycleCamera')}
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onCyclePosture?.()}
+              className="flex items-center gap-2 hover:text-emerald-200 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>
+                Posture <span className="text-[10px] text-emerald-300 uppercase">({hud.posture})</span>
+              </span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('togglePosture')}
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onCheckWatch?.()}
+              className="flex items-center gap-2 hover:text-amber-200 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>
+                Watch <span className="text-[10px] font-mono-num text-amber-300">({hud.watchTimeFormatted})</span>
+              </span>
+              <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                {kLabel('checkWatch')}
+              </kbd>
+            </button>
+
+            {(!hud.campFireLit || (sticksCnt >= 2 && flintCnt >= 1)) && (
+              <button
+                type="button"
+                onClick={() => onSparkFire?.()}
+                className={`flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  sticksCnt >= 2 && flintCnt >= 1 ? 'text-amber-300 hover:text-amber-200' : 'text-slate-300'
+                }`}
+              >
+                <span>
+                  Spark Fire{' '}
+                  <span className="text-[10px] font-mono-num">
+                    ({sticksCnt}/2 Sticks · {flintCnt}/1 Flint)
+                  </span>
+                </span>
+                <kbd className="min-w-[20px] px-1.5 py-0.5 rounded bg-white text-slate-950 text-[10px] font-mono-num font-bold text-center shadow">
+                  {kLabel('sparkFire')}
+                </kbd>
+              </button>
+            )}
+
+            <button
+              type="button"
               onClick={onToggleTorch}
               title={`Light / Extinguish Hand-held Torch [${kLabel('toggleTorch')}]`}
-              className={`flex items-center gap-2 cursor-pointer transition-colors ${
+              className={`flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 hud.torchActive ? 'text-amber-300' : 'hover:text-amber-200'
               }`}
             >
@@ -1071,13 +1213,13 @@ export function GameHud({
           </div>
         )}
 
-        {/* Side-by-Side Pal Sphere & Equipped Weapon Cards (Exact Image 1 Dark-Teal/Gold Style) */}
+        {/* Side-by-Side Capture Orb & Equipped Weapon Cards */}
         <div className="flex items-stretch gap-2">
           {hasAnySpheres && (
             <button
               type="button"
               onClick={cycleNextSphere}
-              title="Click or press [V] to switch Pal Sphere"
+              title="Click or press [V] to switch Capture Orb"
               className="w-[108px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/90 to-amber-950/85 border border-amber-300/35 hover:border-cyan-300/80 shadow-2xl cursor-pointer transition-colors flex flex-col"
             >
               <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/90 truncate text-center border-b border-white/15">
@@ -1099,27 +1241,31 @@ export function GameHud({
           <button
             type="button"
             onClick={cycleNextWeapon}
-            title="Click or Scroll Mouse Wheel to switch Weapon"
+            title={hasEquippedWeapon ? 'Click or Scroll Mouse Wheel to switch Weapon' : 'Unarmed (Bare Hands) · Craft or find weapons'}
             className="w-[138px] rounded-md overflow-hidden bg-gradient-to-b from-slate-900/90 to-amber-950/85 border border-amber-300/35 hover:border-amber-300/85 shadow-2xl cursor-pointer transition-colors flex flex-col"
           >
             <div className="px-2 py-0.5 text-[10px] font-semibold text-white bg-teal-900/90 truncate text-center border-b border-white/15">
-              {weaponSpec.name}
+              {hasEquippedWeapon ? weaponSpec.name : 'Bare Hands'}
             </div>
             <div className="flex items-center justify-between px-2.5 py-1.5">
-              <ItemIcon kind={`weapon:${hud.equippedWeapon}`} size={28} className="shrink-0" />
+              {hasEquippedWeapon ? (
+                <ItemIcon kind={`weapon:${hud.equippedWeapon}`} size={28} className="shrink-0" />
+              ) : (
+                <Hand className="w-7 h-7 text-amber-300 shrink-0" />
+              )}
               <div className="flex flex-col items-end">
                 <span className="font-mono-num text-sm font-bold text-cyan-300 leading-none">
-                  {weaponIdx + 1}
+                  {hasEquippedWeapon ? weaponIdx + 1 : 0}
                 </span>
                 <span className="font-mono-num text-[10px] text-white/85 leading-none mt-0.5 flex items-center gap-0.5">
                   <Flame className="w-2.5 h-2.5 text-amber-300" />
-                  {weaponSpec.damage}
+                  {hasEquippedWeapon ? weaponSpec.damage : 12}
                 </span>
               </div>
             </div>
             <div className="flex items-center justify-center gap-1 pb-1 text-[9px] font-mono-num text-slate-200/90">
               <span>
-                {weaponIdx + 1}/{hud.ownedWeapons.length}
+                {hasEquippedWeapon ? `${weaponIdx + 1}/${hud.ownedWeapons.length}` : '0/0'}
               </span>
               <span>⇄</span>
             </div>
@@ -1535,13 +1681,13 @@ export function GameHud({
         </div>
       )}
 
-      {/* Hold [T] Pet Orders Radial Menu */}
+      {/* Hold [T] Beast Orders Radial Menu */}
       {commandWheelOpen && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 pointer-events-auto">
           <div className="bg-slate-900 border border-white/20 rounded-2xl p-5 w-[min(390px,92vw)] shadow-2xl space-y-3">
             <div className="text-center">
-              <div className="font-display text-base font-bold text-white">Pet Orders</div>
-              <div className="text-xs text-slate-400">Tell your active pet how to act during a fight</div>
+              <div className="font-display text-base font-bold text-white">Beast Orders</div>
+              <div className="text-xs text-slate-400">Tell your active beast how to act during a fight</div>
             </div>
             <div className="grid grid-cols-1 gap-2">
               {(
@@ -1800,9 +1946,9 @@ export function GameHud({
                 <button
                   type="button"
                   onClick={() => onTouchAction('sphere')}
-                  className="px-4 py-3 rounded-xl bg-cyan-400/90 text-slate-950 font-bold text-xs"
+                  className="px-4 py-3 rounded-xl bg-cyan-400/90 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0"
                 >
-                  Throw Ball
+                  Throw Orb
                 </button>
               )}
             </div>

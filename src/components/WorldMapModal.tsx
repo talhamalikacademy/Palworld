@@ -80,7 +80,7 @@ export function WorldMapModal({
     null
   );
 
-  // Render full connected Palpagos archipelago cleanly without dark Fog-of-War blackout
+  // Render full connected Wildbound Sea terrain cleanly
   useEffect(() => {
     if (mapCanvasRef.current) {
       renderWorldTerrainViewport(mapCanvasRef.current, MAP_W, MAP_H, 0, 0, WORLD_MAP_BOUNDS.spanX, null);
@@ -260,10 +260,12 @@ export function WorldMapModal({
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-slate-950 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h2 className="font-display text-base sm:text-lg font-bold text-white whitespace-nowrap">
-              PALWORLD 1.0 · Palpagos World Map
+              WILDBOUND · Wildbound Sea Map
             </h2>
             <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-slate-300 font-mono-num">
               <span>{hud.currentIsland.name}</span>
+              <span className="text-slate-600">·</span>
+              <span>Stage {hud.currentStage}/4</span>
               <span className="text-slate-600">·</span>
               <span>({Math.round(hud.playerX)}, {Math.round(hud.playerZ)})</span>
               <span className="text-slate-600">·</span>
@@ -295,7 +297,7 @@ export function WorldMapModal({
             {!canFastTravel && (
               <span className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[11px] text-amber-200 whitespace-nowrap shrink-0">
                 <Lock className="w-3 h-3 text-amber-300" />
-                Walk to Station or Home Terminal [F] to Travel
+                Walk to Waystone or Camp Beacon [F] to Travel
               </span>
             )}
             <button
@@ -348,7 +350,29 @@ export function WorldMapModal({
           </div>
         </div>
 
-        {/* Full-Bleed Zoomable & Pannable Palpagos Map Stage */}
+        {/* Rescue Stages Tracker Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 bg-slate-900/95 border-b border-white/10 text-[11px] shrink-0">
+          <div className="flex items-center gap-2 font-mono-num text-slate-300">
+            <span className="font-semibold text-amber-300">Rescue Mission:</span>
+            <span>Stage 1 Dark Jungle</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-200">
+              Friends Saved {hud.kidnappedFriends.filter((f) => f.rescued).length}/{hud.kidnappedFriends.length}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {hud.kidnappedFriends.map((fr) => (
+              <span
+                key={fr.id}
+                className={`font-mono-num ${fr.rescued ? 'text-emerald-300 font-semibold' : 'text-rose-300'}`}
+              >
+                Stage {fr.stage}: {fr.name} ({fr.locationLabel}) — {fr.rescued ? 'Saved' : 'Kidnapped'}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Full-Bleed Zoomable & Pannable Wildbound Map Stage */}
         <div
           ref={viewportRef}
           onWheel={(e) => {
@@ -486,7 +510,7 @@ export function WorldMapModal({
                   );
                 })}
 
-                {/* Heavy / Alpha Boss Pokémon Markers */}
+                {/* Heavy / Alpha Boss Beast Markers */}
                 {sortedAlphaBosses.map((boss) => {
                   const pt = worldToPct(boss.x, boss.z);
                   const sp = PAL_SPECIES[boss.speciesId];
@@ -532,7 +556,7 @@ export function WorldMapModal({
                   );
                 })}
 
-                {/* Home Camp Marker */}
+                {/* Camp Beacon Marker */}
                 {palboxPt && (
                   <button
                     type="button"
@@ -551,10 +575,10 @@ export function WorldMapModal({
                     }`}
                   >
                     <div className="w-5 h-5 rounded-md bg-sky-500 border-2 border-white shadow-lg flex items-center justify-center text-[10px] font-bold text-slate-950">
-                      H
+                      C
                     </div>
                     <span className="mt-0.5 px-1.5 rounded bg-slate-950/90 text-[9px] font-semibold text-sky-300 whitespace-nowrap">
-                      Home Camp
+                      Camp Beacon
                     </span>
                   </button>
                 )}

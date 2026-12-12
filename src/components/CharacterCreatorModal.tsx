@@ -16,38 +16,38 @@ const ARCHETYPE_PRESETS: {
 }[] = [
   {
     id: 'ranger',
-    label: 'Forest Ranger',
-    tagline: 'Emerald tunic · Crimson ponytail',
+    label: 'Jungle Survivor',
+    tagline: 'Teal tunic · Spiky brown hair',
     data: {
       presetId: 'ranger',
-      skinTone: '#fde2c4',
-      outfitColor: '#16a34a',
-      hairStyle: 'ponytail',
-      hairColor: '#e11d48',
+      skinTone: '#e8b995',
+      outfitColor: '#1b5e54',
+      hairStyle: 'spiky',
+      hairColor: '#3a2b22',
       eyeColor: '#2563eb',
     },
   },
   {
     id: 'scholar',
-    label: 'Sky Scholar',
-    tagline: 'Azure coat · Twin-tails',
+    label: 'River Scout',
+    tagline: 'Azure coat · Short cut',
     data: {
       presetId: 'scholar',
       skinTone: '#f5cfa8',
       outfitColor: '#0284c7',
-      hairStyle: 'twintails',
-      hairColor: '#f59e0b',
+      hairStyle: 'short',
+      hairColor: '#1e293b',
       eyeColor: '#10b981',
     },
   },
   {
     id: 'champion',
-    label: 'Camp Champion',
+    label: 'Camp Vanguard',
     tagline: 'Crimson cloak · Spiky hair',
     data: {
       presetId: 'champion',
       skinTone: '#c68b59',
-      outfitColor: '#dc2626',
+      outfitColor: '#b91c1c',
       hairStyle: 'spiky',
       hairColor: '#1e293b',
       eyeColor: '#f59e0b',
@@ -55,15 +55,15 @@ const ARCHETYPE_PRESETS: {
   },
 ];
 
-const SKIN_SWATCHES = ['#fde2c4', '#f5cfa8', '#e5b282', '#c68b59', '#8d5524'];
-const OUTFIT_SWATCHES = ['#16a34a', '#0284c7', '#dc2626', '#d97706', '#4f46e5', '#0f766e'];
-const HAIR_SWATCHES = ['#e11d48', '#1e293b', '#f59e0b', '#0ea5e9', '#9333ea', '#f8fafc'];
+const SKIN_SWATCHES = ['#fde2c4', '#e8b995', '#e5b282', '#c68b59', '#8d5524'];
+const OUTFIT_SWATCHES = ['#1b5e54', '#0284c7', '#b91c1c', '#d97706', '#4f46e5', '#16a34a'];
+const HAIR_SWATCHES = ['#3a2b22', '#1e293b', '#854d0e', '#e11d48', '#0ea5e9', '#f8fafc'];
 const EYE_SWATCHES = ['#2563eb', '#10b981', '#e11d48', '#f59e0b', '#7c3aed'];
 const HAIR_STYLES: { id: PlayerAppearance['hairStyle']; label: string }[] = [
+  { id: 'spiky', label: 'Spiky Cut' },
+  { id: 'short', label: 'Short Cut' },
   { id: 'ponytail', label: 'Ponytail' },
   { id: 'twintails', label: 'Twin-Tails' },
-  { id: 'short', label: 'Short Bob' },
-  { id: 'spiky', label: 'Spiky Cut' },
 ];
 
 export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorModalProps) {
@@ -86,7 +86,7 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
           <div>
             <h2 className="font-display text-xl font-bold text-white">Create Your Explorer</h2>
             <p className="text-xs text-slate-400">
-              Choose an outfit, hairstyle, and colors before landing at Emerald Meadows.
+              Choose an outfit, hairstyle, and colors before waking at the Dark Jungle river.
             </p>
           </div>
           <button
@@ -151,6 +151,10 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
                 />
               )}
 
+              {/* Backpack & Walking Staves */}
+              <rect x="64" y="128" width="12" height="58" rx="4" fill="#b48a5a" stroke="#0f172a" strokeWidth="2.5" />
+              <rect x="144" y="132" width="10" height="52" rx="4" fill="#b48a5a" stroke="#0f172a" strokeWidth="2.5" />
+
               {/* Explorer Backpack Straps & Tunic */}
               <path
                 d="M66 235 L76 162 C82 148 138 148 144 162 L154 235 Z"
@@ -158,18 +162,29 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
                 stroke="#0f172a"
                 strokeWidth="3"
               />
-              {/* Scarf Trim */}
+              {/* Teal Tunic Collar & Diagonal Leather Strap */}
               <path
                 d="M80 154 Q110 172 140 154 Q134 140 110 144 Q86 140 80 154 Z"
-                fill="#f59e0b"
+                fill="#0284c7"
                 stroke="#0f172a"
                 strokeWidth="2.5"
               />
+              <path d="M84 156 L142 230" stroke="#6b4226" strokeWidth="8" strokeLinecap="round" />
               {/* Neck */}
               <rect x="98" y="130" width="24" height="22" rx="8" fill={appearance.skinTone} stroke="#0f172a" strokeWidth="2.5" />
 
               {/* Head */}
               <ellipse cx="110" cy="98" rx="38" ry="40" fill={appearance.skinTone} stroke="#0f172a" strokeWidth="3" />
+
+              {/* Chin Beard & Jaw Stubble for Spiky/Explorer Presets */}
+              {(appearance.hairStyle === 'spiky' || appearance.presetId !== 'scholar') && (
+                <path
+                  d="M86 114 Q110 146 134 114 Q122 132 110 138 Q98 132 86 114 Z"
+                  fill={appearance.hairColor}
+                  stroke="#0f172a"
+                  strokeWidth="2"
+                />
+              )}
 
               {/* Anime Eyes */}
               <ellipse cx="94" cy="102" rx="7" ry="9" fill="#ffffff" stroke="#0f172a" strokeWidth="1.5" />
@@ -180,8 +195,8 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
               <ellipse cx="126" cy="103" rx="4.5" ry="6.5" fill={appearance.eyeColor} />
               <circle cx="124" cy="99" r="2" fill="#ffffff" />
 
-              {/* Smile */}
-              <path d="M104 120 Q110 124 116 120" fill="none" stroke="#0f172a" strokeWidth="2.2" strokeLinecap="round" />
+              {/* Mouth */}
+              <path d="M104 120 Q110 123 116 120" fill="none" stroke="#0f172a" strokeWidth="2.2" strokeLinecap="round" />
 
               {/* Front Bangs & Hair Top */}
               <path
@@ -192,7 +207,7 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
               />
               {appearance.hairStyle === 'spiky' && (
                 <path
-                  d="M74 68 L66 44 L90 58 L108 32 L124 58 L148 42 L144 68 Z"
+                  d="M72 72 L62 46 L88 58 L108 30 L126 58 L152 40 L146 72 Z"
                   fill={appearance.hairColor}
                   stroke="#0f172a"
                   strokeWidth="2.5"
@@ -202,10 +217,10 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
 
             <div className="w-full text-center border-t border-white/10 pt-3">
               <div className="text-sm font-bold text-white truncate">
-                {appearance.name.trim() || 'Sky Explorer'}
+                {appearance.name.trim() || 'Kael'}
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
-                {HAIR_STYLES.find((h) => h.id === appearance.hairStyle)?.label} · Starting Lv.1
+                {HAIR_STYLES.find((h) => h.id === appearance.hairStyle)?.label} · Injured Survivor
               </div>
             </div>
           </div>
@@ -249,7 +264,7 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
                   maxLength={20}
                   value={appearance.name}
                   onChange={(e) => setAppearance((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="Sky Explorer"
+                  placeholder="Kael"
                   className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
                 />
               </div>
@@ -372,7 +387,7 @@ export function CharacterCreatorModal({ onConfirm, onCancel }: CharacterCreatorM
                 onClick={() =>
                   onConfirm({
                     ...appearance,
-                    name: appearance.name.trim() || 'Sky Explorer',
+                    name: appearance.name.trim() || 'Kael',
                   })
                 }
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm cursor-pointer"

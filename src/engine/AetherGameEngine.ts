@@ -4,6 +4,7 @@ import {
   BiomeKind,
   BuildPieceId,
   CRAFT_GEAR,
+  CameraAngleMode,
   CraftGearId,
   CaptureWobbleUi,
   CompassMarker,
@@ -21,9 +22,11 @@ import {
   PalInstance,
   PalSpeciesId,
   PlayerAppearance,
+  PlayerPosture,
   QualityLevel,
   SPHERES,
   STRANGER_CAMPS,
+  SURVIVOR_FRIENDS,
   SphereTier,
   TECH_NODES,
   WEAPONS,
@@ -35,7 +38,7 @@ import {
   getPalAttackMultiplier,
   getPalXpRequired,
 } from '../types/aether';
-import { RendererRig } from './RendererRig';
+import { RendererRig, formatWatchTime } from './RendererRig';
 import { Archipelago } from './Archipelago';
 import { EXPLORE_CELL_SIZE, getExploreCellKey, prewarmWorldTerrainCache } from './worldTerrain';
 import { PlayerController } from './PlayerController';
@@ -57,10 +60,8 @@ import { soundFX } from '../audio/SoundFX';
 const _throwOrigin = new THREE.Vector3();
 const _throwVel = new THREE.Vector3();
 const _projDir = new THREE.Vector3();
-const _introCamPos = new THREE.Vector3();
-const _introCamLook = new THREE.Vector3();
-const _introEndPos = new THREE.Vector3();
-const _introEndLook = new THREE.Vector3();
+const _titleCamLook = new THREE.Vector3(-10, 5.5, 22);
+const _titleCamGoal = new THREE.Vector3();
 
 const WEAPON_ORDER: WeaponId[] = [
   'club',
@@ -175,8 +176,13 @@ export class AetherGameEngine {
   private nearbyIncubatorId: string | null = null;
   private nearbyJailCampId: string | null = null;
   private nearbyBossCave: BossCaveConfig | null = null;
+  private nearbyPickupId: string | null = null;
+  private nearbyPickupLabel: string | null = null;
+  private nearbyPickupKind: 'map' | 'stick' | 'flint' | 'friend_bag' | null = null;
   private interactionPrompt: string | null = null;
   private torchActive = false;
+  private watchRaiseTimer = 0;
+  private nightAmbushTimer = 18;
   private activeBossCave: BossCaveConfig | null = null;
   private bossCaveReturnPos: { x: number; y: number; z: number } | null = null;
   private pendingBossCavePrompt: BossCaveConfig | null = null;
@@ -367,18 +373,45 @@ export class AetherGameEngine {
     this.maxStamina = 100 + saved.playerStats.staminaBonus * 20;
     this.stamina = this.maxStamina;
 
-    if (!saved.ownedWeapons.includes('torch')) {
-      saved.ownedWeapons.push('torch');
-    }
+    if (!this.state.deviceId) this.state.deviceId = saved.deviceId || 'wb-local-device';
+    if (!this.state.worldSeed) this.state.worldSeed = 482913;
+    if (!this.state.survivorId) this.state.survivorId = 'kael';
+    this.state.hasMap = Boolean(this.state.hasMap);
+    this.state.isLegInjured = Boolean(this.state.isLegInjured);
+    this.state.campFireLit = Boolean(this.state.campFireLit);
+    if (!Array.isArray(this.state.rescuedFriends)) this.state.rescuedFriends = [];
+    if (!Array.isArray(this.state.collectedPickups)) this.state.collectedPickups = [];
+    if (typeof this.state.gameHourFloat !== 'number') this.state.gameHourFloat = 15.35;
+    if (!this.state.posture) this.state.posture = 'stand';
+
     const safePos =
       saved.playerPos.z > 47500 || saved.playerPos.y < -150
-        ? { x: -4, y: this.world.getGroundHeight(-4, 22) + 0.5, z: 22, yaw: saved.playerPos.yaw }
+        ? { x: -16, y: this.world.getGroundHeight(-16, 48) + 0.35, z: 48, yaw: saved.playerPos.yaw }
         : saved.playerPos;
-    this.player.position.set(safePos.x, safePos.y, safePos.z);
+    const safeGround = this.world.getGroundHeight(safePos.x, safePos.z);
+    const resolvedSpawn = this.physics.resolveMovement(
+      'player',
+      safePos.x,
+      Math.max(safePos.y, safeGround),
+      safePos.z,
+      safePos.x,
+      safePos.z,
+      0.56,
+      this.world,
+      this.baseBuilder,
+      [],
+      false
+    );
+    const finalY = Math.max(safePos.y, this.world.getGroundHeight(resolvedSpawn.x, resolvedSpawn.z));
+    this.player.position.set(resolvedSpawn.x, finalY, resolvedSpawn.z);
     this.player.cameraYaw = safePos.yaw;
     this.player.yaw = safePos.yaw + Math.PI;
     this.player.cameraPitch = 0.22;
-    this.player.setCutscenePose(false, 1);
+    this.player.setCutscenePose(false);
+    this.player.snapPosture(this.state.posture);
+    this.player.isLegInjured = this.state.isLegInjured;
+    this.player.checkingWatch = false;
+    this.player.holdingMap = false;
     this.completedFirstShrineBanner = saved.discoveredShrines.length > 0;
     this.completedFirstPalboxBanner = saved.structures.some((s) => s.pieceId === 'palbox');
     this.player.velocity.set(0, 0, 0);
@@ -388,8 +421,10 @@ export class AetherGameEngine {
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.dismissedCaveId = null;
-    this.torchActive = saved.equippedWeapon === 'torch';
-    this.player.setEquippedWeapon(saved.equippedWeapon);
+
+    const hasEquippedWeapon = saved.ownedWeapons.includes(saved.equippedWeapon);
+    this.torchActive = hasEquippedWeapon && saved.equippedWeapon === 'torch';
+    this.player.setEquippedWeapon(hasEquippedWeapon ? saved.equippedWeapon : null);
     this.player.setTorchActive(this.torchActive);
     this.player.setProGlider(saved.ownedGear.includes('glider_pro'));
     this.player.setTurboSaddle(saved.ownedGear.includes('sky_saddle'));
@@ -408,13 +443,16 @@ export class AetherGameEngine {
     this.exploredSet = new Set(this.state.exploredCells);
     this.exploredCacheLen = -1;
     this.lastExploreCellKey = '';
-    this.recordExplorationAround(saved.playerPos.x, saved.playerPos.z);
+    this.recordExplorationAround(safePos.x, safePos.z);
 
     this.state.inventory.apples = this.state.inventory.apples ?? 0;
     this.state.inventory.mushrooms = this.state.inventory.mushrooms ?? 0;
     this.state.inventory.cookedFood = this.state.inventory.cookedFood ?? 0;
     this.state.inventory.chikipiPoultry = this.state.inventory.chikipiPoultry ?? 0;
     this.state.inventory.preciousClaw = this.state.inventory.preciousClaw ?? 0;
+    this.state.inventory.sticks = this.state.inventory.sticks ?? 0;
+    this.state.inventory.flint = this.state.inventory.flint ?? 0;
+    this.state.inventory.firstAid = this.state.inventory.firstAid ?? 0;
 
     this.baseBuilder.loadStructures(saved.structures);
     this.world.shrines.forEach((s) =>
@@ -429,6 +467,7 @@ export class AetherGameEngine {
     this.world.worldEggs.forEach((eg) =>
       this.world.setEggCollected(eg.id, saved.collectedEggs.includes(eg.id))
     );
+    this.world.initSurvivalPickups(this.state.worldSeed, this.state.collectedPickups);
 
     const workers = this.state.pals.filter((p) => p.slot === 'base');
     this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
@@ -500,6 +539,11 @@ export class AetherGameEngine {
     this.completedFirstShrineBanner = false;
     this.completedFirstPalboxBanner = false;
     this.torchActive = false;
+    this.watchRaiseTimer = 0;
+    this.nightAmbushTimer = 18;
+    this.nearbyPickupId = null;
+    this.nearbyPickupLabel = null;
+    this.nearbyPickupKind = null;
     this.player.setTorchActive(false);
     this.activeBossCave = null;
     this.rig.inBossCave = false;
@@ -515,24 +559,26 @@ export class AetherGameEngine {
     SaveSystem.clear();
     this.resetRuntimeWorldState();
     const fresh = createStarterSaveState(appearance);
+    fresh.posture = 'stand';
     this.applySavedStateToWorld(fresh);
     this.palAI.spawnWakeUpCutscenePals(this.player.position, this.world);
-    this.introActive = true;
+    this.palAI.scatterWakeUpCutscenePals(this.player.position);
+    this.introActive = false;
     this.introTimer = 0;
-    this.introScattered = false;
-    this.player.setCutscenePose(true, 0);
-    this.rig.camera.position.set(
-      this.player.position.x,
-      this.player.position.y + 0.54,
-      this.player.position.z + 0.28
-    );
-    this.rig.camera.lookAt(
-      this.player.position.x,
-      this.player.position.y + 1.52,
-      this.player.position.z - 1.45
-    );
+    this.introScattered = true;
+    this.player.cameraMode = 'follow';
+    this.player.snapPosture('stand');
+    this.player.isLegInjured = true;
+    this.player.setCutscenePose(false);
+    this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     this.calmGraceTimer = 15;
     this.phase = 'playing';
+    this.showMissionBanner(
+      'mission',
+      'Dark Jungle Ambush',
+      'Find Dropped Map & Treat Injured Leg',
+      'Walk [WASD] · [F] Pick Up Map, Sticks & Flint · [H] Heal'
+    );
     this.persistState();
     this.emitHudSnapshot();
   }
@@ -543,10 +589,13 @@ export class AetherGameEngine {
       this.applySavedStateToWorld(saved);
     }
     this.introActive = false;
-    this.player.setCutscenePose(false, 1);
+    this.player.setCutscenePose(false);
+    this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     this.calmGraceTimer = 15;
     this.phase = 'playing';
-    this.summonActivePartyPal(true);
+    if (this.state.pals.some((p) => p.slot === 'party')) {
+      this.summonActivePartyPal(true);
+    }
     this.showBanner(
       `Welcome back! Exploring ${this.world.getIslandAt(this.player.position.x, this.player.position.z).name}`
     );
@@ -700,18 +749,145 @@ export class AetherGameEngine {
   }
 
   public toggleTorch() {
-    if (!this.state.ownedWeapons.includes('torch')) {
-      this.state.ownedWeapons.push('torch');
+    const canLight =
+      this.state.ownedWeapons.includes('torch') ||
+      (this.state.campFireLit && (this.state.inventory.sticks || 0) >= 1);
+    if (!canLight && !this.torchActive) {
+      soundFX.playCaptureFail();
+      this.showBanner('Spark a campfire [Y] with Sticks & Flint first, or craft a Torch [X].');
+      this.emitHudSnapshot();
+      return;
     }
     this.torchActive = !this.torchActive;
-    this.player.setTorchActive(this.torchActive || this.state.equippedWeapon === 'torch');
+    this.player.setTorchActive(
+      this.torchActive ||
+        (this.state.ownedWeapons.includes('torch') && this.state.equippedWeapon === 'torch')
+    );
     soundFX.playUiClick();
     this.showBanner(
       this.torchActive
-        ? 'Hand-held Torch Lit [T] · Illuminates dark nights & caves'
+        ? 'Hand-held Torch Lit [T] · Illuminates dark nights & wards ambushers'
         : 'Hand-held Torch Extinguished [T]'
     );
     this.emitHudSnapshot();
+  }
+
+  public cycleCameraAngle() {
+    const order: CameraAngleMode[] = ['follow', 'close_legs', 'first_person', 'side'];
+    const next = order[(order.indexOf(this.player.cameraMode) + 1) % order.length];
+    this.player.cameraMode = next;
+    soundFX.playUiClick();
+    const labels: Record<CameraAngleMode, string> = {
+      follow: 'Camera: Standard Follow',
+      close_legs: 'Camera: Leg & Injury Close-Up',
+      first_person: 'Camera: First-Person',
+      side: 'Camera: Side Profile',
+    };
+    this.showBanner(labels[next]);
+    this.emitHudSnapshot();
+  }
+
+  public cyclePosture() {
+    const order: PlayerPosture[] = ['sleep', 'sit', 'stand'];
+    const curIdx = order.indexOf(this.player.posture);
+    const next: PlayerPosture = curIdx === 0 ? 'sit' : curIdx === 1 ? 'stand' : 'sit';
+    this.player.posture = next;
+    this.state.posture = next;
+    soundFX.playUiClick();
+    const labels: Record<PlayerPosture, string> = {
+      sleep: 'Posture: Lying Down [Z]',
+      sit: 'Posture: Sitting & Resting [Z]',
+      stand: 'Posture: Standing Ready [Z]',
+    };
+    this.showBanner(labels[next]);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public checkWristwatch() {
+    this.watchRaiseTimer = 3.2;
+    this.player.checkingWatch = true;
+    soundFX.playUiClick();
+    this.showBanner(
+      `Watch: ${formatWatchTime(this.state.gameHourFloat)} · Darkness falls ~7:45 PM (20 real min = 4 hrs)`
+    );
+    this.emitHudSnapshot();
+  }
+
+  public sparkCampfire() {
+    if ((this.state.inventory.sticks || 0) < 2 || (this.state.inventory.flint || 0) < 1) {
+      soundFX.playCaptureFail();
+      this.showBanner('Need 2 Dry Sticks & 1 Flint Stone nearby [F] to spark a campfire!');
+      this.emitHudSnapshot();
+      return;
+    }
+    this.state.inventory.sticks -= 2;
+    this.state.inventory.flint -= 1;
+    this.state.campFireLit = true;
+    const fx = this.player.position.x - Math.sin(this.player.cameraYaw) * 2.2;
+    const fz = this.player.position.z - Math.cos(this.player.cameraYaw) * 2.2;
+    const fy = this.world.getGroundHeight(fx, fz);
+    this.baseBuilder.placeStructureDirect('campfire', fx, fy, fz, this.player.yaw);
+    soundFX.playBuild();
+    this.grantXp(20);
+    this.showBanner('Campfire Lit! Light wards off nocturnal predators and cooks food [F].');
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public canOpenWorldMap(): boolean {
+    if (this.state.hasMap) return true;
+    soundFX.playCaptureFail();
+    this.showBanner('Map missing! Pick up your dropped Rolled Map near the river [F].');
+    this.emitHudSnapshot();
+    return false;
+  }
+
+  public setHoldingMap(open: boolean) {
+    this.player.holdingMap = open && this.state.hasMap;
+  }
+
+  private getKidnappedFriendsMeta() {
+    const others = SURVIVOR_FRIENDS.filter((f) => f.id !== this.state.survivorId);
+    const stageMeta: { stage: 2 | 3 | 4; campId: string; locationLabel: string }[] = [
+      { stage: 2, campId: 'camp_frost', locationLabel: 'Frostcrown Fortress Jail' },
+      { stage: 3, campId: 'camp_cinder', locationLabel: 'Cinderpeak Lava Ridge Cage' },
+      { stage: 4, campId: 'camp_twilight', locationLabel: 'Hostile Tribe Citadel (Twilight)' },
+    ];
+    return others.map((f, idx) => {
+      const m = stageMeta[idx] ?? stageMeta[stageMeta.length - 1];
+      return {
+        id: f.id,
+        name: f.name,
+        stage: m.stage,
+        campId: m.campId,
+        locationLabel: m.locationLabel,
+        rescued: this.state.rescuedFriends.includes(f.id),
+      };
+    });
+  }
+
+  private getCurrentStage(): 1 | 2 | 3 | 4 {
+    const friends = this.getKidnappedFriendsMeta();
+    const unrescued = friends.find((f) => !f.rescued);
+    return unrescued ? unrescued.stage : 4;
+  }
+
+  private computeNightAmbushRisk(): boolean {
+    const hr = this.state.gameHourFloat;
+    const isNightDark = hr >= 19.6 || hr < 5.5;
+    if (!isNightDark || this.activeBossCave) return false;
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    const nearWarmLight = this.baseBuilder.structures.some(
+      (st) =>
+        (st.pieceId === 'campfire' || st.pieceId === 'furnace' || st.pieceId === 'lantern_post') &&
+        Math.hypot(st.x - px, st.z - pz) <= 18
+    );
+    const hasTorchLight =
+      this.torchActive ||
+      (this.state.ownedWeapons.includes('torch') && this.state.equippedWeapon === 'torch');
+    return !nearWarmLight && !hasTorchLight;
   }
 
   public confirmEnterBossCave(accept: boolean) {
@@ -771,6 +947,7 @@ export class AetherGameEngine {
     this.dismissedCaveId = null;
     this.player.velocity.set(0, 0, 0);
     this.player.isGliding = false;
+    this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     if (this.activeSquadUids.length > 0) {
       this.palAI.syncCompanions([], this.player.position);
       this.syncActiveSquadToAI();
@@ -1454,15 +1631,34 @@ export class AetherGameEngine {
   }
 
   public eatBerryHeal() {
+    if (this.state.isLegInjured) {
+      if ((this.state.inventory.firstAid || 0) >= 1 && this.getTotalFoodCount() >= 1) {
+        this.state.inventory.firstAid -= 1;
+        this.consumeOneFood();
+        this.state.isLegInjured = false;
+        this.player.isLegInjured = false;
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 140);
+        this.state.playerHunger = Math.min(100, this.state.playerHunger + 40);
+        soundFX.playLevelUp();
+        this.showBanner('Leg wound bandaged & nourished! Movement & sprint restored.');
+        this.persistState();
+        this.emitHudSnapshot();
+        return;
+      }
+    }
+
     if (this.getTotalFoodCount() <= 0) {
-      this.showBanner('No Food left! Pick Berries, Apples, or Mushrooms around the world.');
+      this.showBanner(
+        this.state.isLegInjured
+          ? "Leg injured! Find a Friend's Backpack [F] for First-Aid + Food, then press [H]."
+          : 'No Food left! Pick Berries, Apples, or Mushrooms around the world.'
+      );
       return;
     }
     const party = this.state.pals.filter((p) => p.slot === 'party');
     const koPet = party.find((p) => p.hp <= 0);
 
-    // If player is healthy & fed, prioritize reviving any KO pet first!
-    if (this.playerHp >= this.playerMaxHp * 0.95 && this.state.playerHunger >= 95) {
+    if (!this.state.isLegInjured && this.playerHp >= this.playerMaxHp * 0.95 && this.state.playerHunger >= 95) {
       if (koPet) {
         this.feedOrHealPal(koPet.uid);
         return;
@@ -1475,7 +1671,7 @@ export class AetherGameEngine {
       if (needyPet) {
         this.feedOrHealPal(needyPet.uid);
       } else {
-        this.showBanner('You and your party are already healthy & full!');
+        this.showBanner('You and your squad are already healthy & full!');
       }
       return;
     }
@@ -1484,7 +1680,11 @@ export class AetherGameEngine {
     this.playerHp = Math.min(this.playerMaxHp, this.playerHp + food.hpBoost);
     this.state.playerHunger = Math.min(100, this.state.playerHunger + food.satietyBoost);
     soundFX.playHarvest();
-    this.showBanner(`Ate ${food.label} (+${food.hpBoost} HP, +${food.satietyBoost} Food)`);
+    this.showBanner(
+      this.state.isLegInjured
+        ? `Ate ${food.label} (+${food.hpBoost} HP) · Still need First-Aid from Friend's Backpack [F] to heal leg!`
+        : `Ate ${food.label} (+${food.hpBoost} HP, +${food.satietyBoost} Food)`
+    );
     this.persistState();
     this.emitHudSnapshot();
   }
@@ -1539,7 +1739,7 @@ export class AetherGameEngine {
     this.state.inventory.spheresStandard += 5;
     this.syncEquippedSphere();
     soundFX.playCaptureSuccess();
-    this.showBanner('Bonus Pack: +5 Mega Balls & +5 Basic Balls!');
+    this.showBanner('Bonus Pack: +5 Mega Orbs & +5 Basic Orbs!');
     this.persistState();
     this.emitHudSnapshot();
   }
@@ -1643,6 +1843,7 @@ export class AetherGameEngine {
 
     this.player.velocity.set(0, 0, 0);
     this.player.isGliding = false;
+    this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     this.phase = 'playing';
     if (this.activeSquadUids.length > 0) this.syncActiveSquadToAI();
     soundFX.playLevelUp();
@@ -1826,32 +2027,19 @@ export class AetherGameEngine {
       }
       return;
     }
-    if (
-      this.introActive &&
-      this.introTimer > 0.45 &&
-      (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter' || SettingsManager.isActionCode('moveForward', e.code))
-    ) {
-      if (!this.introScattered) {
-        this.introScattered = true;
-        this.palAI.scatterWakeUpCutscenePals(this.player.position);
-        soundFX.playShrineDiscover();
-        this.showMissionBanner(
-          'mission',
-          'Main Mission',
-          'Activate Great Eagle Statue',
-          '[Tab] View Mission Info'
-        );
-      }
-      this.introActive = false;
-      this.player.setCutscenePose(false, 1);
-      this.emitHudSnapshot();
-      return;
-    }
     this.keys.add(e.code);
 
     if (SettingsManager.isActionCode('jumpGlide', e.code)) {
       e.preventDefault();
       this.jumpQueued = true;
+    } else if (SettingsManager.isActionCode('cycleCamera', e.code) && !e.repeat) {
+      this.cycleCameraAngle();
+    } else if (SettingsManager.isActionCode('togglePosture', e.code) && !e.repeat) {
+      this.cyclePosture();
+    } else if (SettingsManager.isActionCode('checkWatch', e.code) && !e.repeat) {
+      this.checkWristwatch();
+    } else if (SettingsManager.isActionCode('sparkFire', e.code) && !e.repeat) {
+      this.sparkCampfire();
     } else if (SettingsManager.isActionCode('toggleKeyGuide', e.code) && !e.repeat) {
       const nextMode = SettingsManager.cycleHudViewMode();
       soundFX.playUiClick();
@@ -1897,7 +2085,7 @@ export class AetherGameEngine {
       this.summonActivePartyPal(false);
     } else if (SettingsManager.isActionCode('aimThrowSphere', e.code) && !e.repeat) {
       if (this.getTotalSpheres() <= 0) {
-        this.showBanner('No Capture Balls yet! Craft Basic Balls at a Crafting Bench first.');
+        this.showBanner('No Capture Orbs yet! Craft Capture Orbs at a Workbench first.');
       } else {
         this.syncEquippedSphere();
         this.isHoldingSphereAim = true;
@@ -1975,7 +2163,7 @@ export class AetherGameEngine {
         this.emitHudSnapshot();
         return;
       }
-      const wep = WEAPONS[this.state.equippedWeapon];
+      const wep = this.getActiveWeaponStats();
       if (!this.buildMode) {
         if (wep.isRanged) {
           this.player.isAimingWeapon = true;
@@ -2013,7 +2201,7 @@ export class AetherGameEngine {
         return;
       }
 
-      const wep = WEAPONS[this.state.equippedWeapon];
+      const wep = this.getActiveWeaponStats();
       if (wep.isRanged && this.isPointerLocked) {
         this.executeWeaponAttack(false, false);
       } else {
@@ -2021,6 +2209,24 @@ export class AetherGameEngine {
         this.lmbHoldTimer = 0;
       }
     }
+  }
+
+  private getActiveWeaponStats() {
+    if (this.state.ownedWeapons.includes(this.state.equippedWeapon)) {
+      return WEAPONS[this.state.equippedWeapon];
+    }
+    return {
+      id: 'club' as WeaponId,
+      name: 'Bare Hands',
+      damage: 12,
+      stunPower: 14,
+      range: 2.6,
+      cooldown: 0.42,
+      isRanged: false,
+      element: 'Physical' as const,
+      woodBonus: 1,
+      stoneBonus: 1,
+    };
   }
 
   private handleMouseUp(e: MouseEvent) {
@@ -2031,7 +2237,7 @@ export class AetherGameEngine {
     if (e.button === 0) {
       this.isDraggingLook = false;
       if (this.isHoldingLmb) {
-        const wep = WEAPONS[this.state.equippedWeapon];
+        const wep = this.getActiveWeaponStats();
         const isHeavy = !wep.isRanged && this.lmbHoldTimer >= 0.45;
         const isDash =
           !isHeavy &&
@@ -2117,7 +2323,7 @@ export class AetherGameEngine {
 
   private executeWeaponAttack(isHeavySlam: boolean, isDashStrike: boolean) {
     if (this.attackCooldown > 0) return;
-    const wep = WEAPONS[this.state.equippedWeapon];
+    const wep = this.getActiveWeaponStats();
     this.attackCooldown = isHeavySlam ? wep.cooldown * 1.25 : wep.cooldown;
 
     const baseDmg = wep.damage + this.state.playerStats.attackBonus * 5;
@@ -2220,7 +2426,7 @@ export class AetherGameEngine {
 
   private performThrowSphere() {
     if (this.getTotalSpheres() <= 0) {
-      this.showBanner('No Capture Balls yet! Craft Basic Balls at a Crafting Bench first.');
+      this.showBanner('No Capture Orbs yet! Craft Basic Orbs at a Crafting Bench first.');
       return;
     }
     this.syncEquippedSphere();
@@ -2266,19 +2472,75 @@ export class AetherGameEngine {
       }
       return;
     }
+    if (this.nearbyPickupId) {
+      const pickup = this.world.worldPickups.find((p) => p.id === this.nearbyPickupId);
+      if (pickup && !pickup.collected) {
+        this.world.setPickupCollected(pickup.id, true);
+        if (!this.state.collectedPickups.includes(pickup.id)) {
+          this.state.collectedPickups.push(pickup.id);
+        }
+        soundFX.playHarvest();
+        if (pickup.kind === 'map') {
+          this.state.hasMap = true;
+          this.pushLoot('+1 Rolled Jungle Map');
+          this.showBanner('Found your Rolled Jungle Map! Press [M] anytime to check your map.');
+        } else if (pickup.kind === 'stick') {
+          this.state.inventory.sticks = (this.state.inventory.sticks || 0) + 1;
+          this.state.inventory.wood += 1;
+          this.pushLoot('+1 Dry Stick (+1 Wood)');
+          this.showBanner(
+            `Collected Dry Sticks (${this.state.inventory.sticks}/2 needed for Campfire [Y])`
+          );
+        } else if (pickup.kind === 'flint') {
+          this.state.inventory.flint = (this.state.inventory.flint || 0) + 1;
+          this.state.inventory.stone += 1;
+          this.pushLoot('+1 Flint Stone (+1 Stone)');
+          this.showBanner(
+            `Collected Flint Stone (${this.state.inventory.flint}/1 needed for Campfire [Y])`
+          );
+        } else {
+          this.state.inventory.firstAid = (this.state.inventory.firstAid || 0) + 1;
+          this.state.inventory.berries += 2;
+          this.state.inventory.apples += 1;
+          this.pushLoot('+1 First-Aid Kit · +2 Berries · +1 Apple');
+          this.showBanner(
+            this.state.isLegInjured
+              ? "Found Friend's Backpack! Press [H] to bandage your injured leg & eat!"
+              : "Found Friend's Supply Satchel (+1 First-Aid Kit, +3 Food)!"
+          );
+        }
+        this.grantXp(15);
+        this.persistState();
+        this.updateProximityInteractions();
+        this.emitHudSnapshot();
+      }
+      return;
+    }
     if (this.nearbyStation === 'stranger_jail' && this.nearbyJailCampId) {
       const jail = this.world.strangerJails.find((j) => j.campId === this.nearbyJailCampId);
       if (!jail || jail.opened) return;
       const guardsLeft = this.palAI.getCampGuardsAlive(jail.campId);
       if (guardsLeft > 0) {
         soundFX.playCaptureFail();
-        this.showBanner(`Defeat all ${guardsLeft} Stranger Guards first to unlock this Jail!`);
+        this.showBanner(`Defeat all ${guardsLeft} Raiders first to unlock this Cage!`);
         return;
       }
       this.world.setJailOpened(jail.campId, true);
       if (!this.state.openedJails.includes(jail.campId)) {
         this.state.openedJails.push(jail.campId);
       }
+
+      // Rescue matching kidnapped friend for Stages 2, 3, or 4
+      const kidnappedList = this.getKidnappedFriendsMeta();
+      const matchedFriend =
+        kidnappedList.find((f) => !f.rescued && f.campId === jail.campId) ??
+        kidnappedList.find((f) => !f.rescued);
+      let rescuedFriendName: string | null = null;
+      if (matchedFriend) {
+        this.state.rescuedFriends.push(matchedFriend.id);
+        rescuedFriendName = matchedFriend.name;
+      }
+
       const palSpec = PAL_SPECIES[jail.rewardSpeciesId];
       const level = jail.rewardLevel;
       const maxHp = Math.round(palSpec.baseHp * (1 + (level - 1) * 0.14));
@@ -2323,9 +2585,22 @@ export class AetherGameEngine {
         this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
       }
       soundFX.playCaptureSuccess();
-      this.showBanner(
-        `Opened Jail & Rescued Multi-Power Champion ${palSpec.name} (Lv.${level}) -> ${slot.toUpperCase()}!`
-      );
+      if (rescuedFriendName) {
+        const savedTotal = this.state.rescuedFriends.length;
+        this.showMissionBanner(
+          'completed',
+          savedTotal >= 3 ? 'All Friends Rescued!' : 'Friend Rescued!',
+          `${rescuedFriendName} Freed (${savedTotal}/3)`,
+          `${palSpec.name} also joined your squad!`
+        );
+        this.showBanner(
+          `Rescued ${rescuedFriendName}! (${savedTotal}/3 Friends Saved) · ${palSpec.name} joined!`
+        );
+      } else {
+        this.showBanner(
+          `Opened Cage & Freed Champion ${palSpec.name} (Lv.${level}) -> ${slot.toUpperCase()}!`
+        );
+      }
       this.persistState();
       this.updateProximityInteractions();
       this.emitHudSnapshot();
@@ -2448,8 +2723,8 @@ export class AetherGameEngine {
         this.syncEquippedSphere();
         this.grantXp(40);
         soundFX.playCaptureSuccess();
-        this.pushLoot('+3 Mega Balls · +2 Ingots · +5 Shards');
-        this.showBanner('Opened Treasure Chest! +3 Mega Balls, +2 Ingots, +5 Shards, +4 Leather');
+        this.pushLoot('+3 Mega Orbs · +2 Ingots · +5 Shards');
+        this.showBanner('Opened Treasure Chest! +3 Mega Orbs, +2 Ingots, +5 Shards, +4 Leather');
         this.persistState();
         this.updateProximityInteractions();
         this.emitHudSnapshot();
@@ -2588,14 +2863,19 @@ export class AetherGameEngine {
     this.elapsed += dt;
 
     if (this.phase === 'title') {
-      const ang = this.elapsed * 0.11;
-      this.rig.camera.position.set(
-        Math.sin(ang) * 44,
-        22 + Math.sin(this.elapsed * 0.22) * 3.2,
-        10 + Math.cos(ang) * 42
+      const tx = -22 + Math.sin(this.elapsed * 0.16) * 3.2;
+      const tz = 68 + Math.cos(this.elapsed * 0.12) * 1.8;
+      const ty = Math.max(18, this.world.getGroundHeight(tx, tz) + 12);
+      _titleCamGoal.set(tx, ty, tz);
+      const safeTitleCam = this.physics.resolveCameraPosition(
+        _titleCamLook,
+        _titleCamGoal,
+        this.world,
+        this.baseBuilder
       );
-      this.rig.camera.lookAt(0, 8, -58);
-      this.rig.updateAtmosphere(this.rig.camera.position, 'emerald', this.elapsed, dt);
+      this.rig.camera.position.copy(safeTitleCam);
+      this.rig.camera.lookAt(_titleCamLook);
+      this.rig.updateAtmosphere(this.rig.camera.position, 'emerald', this.elapsed, dt, 16.4);
       this.world.update(
         this.elapsed,
         dt,
@@ -2605,6 +2885,16 @@ export class AetherGameEngine {
         this.rig.sunLight.color
       );
     } else if (this.phase === 'playing') {
+      if (!this.introActive) {
+        this.state.gameHourFloat = (this.state.gameHourFloat + dt / 300) % 24;
+      }
+      if (this.watchRaiseTimer > 0) {
+        this.watchRaiseTimer -= dt;
+        if (this.watchRaiseTimer <= 0) {
+          this.watchRaiseTimer = 0;
+          this.player.checkingWatch = false;
+        }
+      }
       if (this.attackCooldown > 0) this.attackCooldown -= dt;
       if (this.comboResetTimer > 0) {
         this.comboResetTimer -= dt;
@@ -2658,39 +2948,18 @@ export class AetherGameEngine {
         this.isHoldingSphereAim
       );
 
-      if (this.introActive) {
-        this.introTimer += dt;
-        if (this.introTimer < 2.1) {
-          this.player.setCutscenePose(true, 0);
-        } else {
-          if (!this.introScattered) {
-            this.introScattered = true;
-            this.palAI.scatterWakeUpCutscenePals(this.player.position);
-            soundFX.playShrineDiscover();
-            this.showMissionBanner(
-              'mission',
-              'Main Mission',
-              'Activate Great Eagle Statue',
-              '[Tab] View Mission Info'
-            );
-          }
-          const standT = THREE.MathUtils.clamp((this.introTimer - 2.1) / 1.4, 0, 1);
-          this.player.setCutscenePose(false, standT);
-        }
-      }
-
       const dynamicEntities = this.palAI.getDynamicEntityColliders(this.player.position);
       const moveRes = this.player.update(
         dt,
         this.elapsed,
         {
-          forward: this.introActive ? 0 : THREE.MathUtils.clamp(fwd, -1, 1),
-          strafe: this.introActive ? 0 : THREE.MathUtils.clamp(strafe, -1, 1),
-          sprint: this.introActive ? false : sprint,
-          jumpPressed: this.introActive ? false : this.jumpQueued,
-          jumpHeld: this.introActive ? false : jumpHeld,
-          descendPressed: this.introActive ? false : descendPressed,
-          dodgePressed: this.introActive ? false : this.dodgeQueued,
+          forward: THREE.MathUtils.clamp(fwd, -1, 1),
+          strafe: THREE.MathUtils.clamp(strafe, -1, 1),
+          sprint,
+          jumpPressed: this.jumpQueued,
+          jumpHeld,
+          descendPressed,
+          dodgePressed: this.dodgeQueued,
         },
         this.stamina,
         this.world,
@@ -2698,42 +2967,8 @@ export class AetherGameEngine {
         this.physics,
         dynamicEntities,
         this.rig.camera,
-        this.introActive
+        false
       );
-
-      if (this.introActive) {
-        const px = this.player.position.x;
-        const py = this.player.position.y;
-        const pz = this.player.position.z;
-        if (this.introTimer < 2.1) {
-          _introCamPos.set(px, py + 0.54, pz + 0.28);
-          _introCamLook.set(px, py + 1.52, pz - 1.45);
-          this.rig.camera.position.copy(_introCamPos);
-          this.rig.camera.lookAt(_introCamLook);
-        } else if (this.introTimer < 4.6) {
-          const u = THREE.MathUtils.clamp((this.introTimer - 2.1) / 2.5, 0, 1);
-          const s = u * u * (3 - 2 * u);
-          const sinY = Math.sin(this.player.cameraYaw);
-          const cosY = Math.cos(this.player.cameraYaw);
-          const cosP = Math.cos(this.player.cameraPitch);
-          const sinP = Math.sin(this.player.cameraPitch);
-          const dist = this.player.cameraDistance;
-          _introCamPos.set(px, py + 0.58, pz + 0.35);
-          _introCamLook.set(px, py + 1.45, pz - 1.5);
-          _introEndLook.set(px + cosY * 0.72, py + 1.55, pz - sinY * 0.72);
-          _introEndPos.set(
-            _introEndLook.x + sinY * cosP * dist,
-            _introEndLook.y + sinP * dist,
-            _introEndLook.z + cosY * cosP * dist
-          );
-          this.rig.camera.position.lerpVectors(_introCamPos, _introEndPos, s);
-          _introCamLook.lerpVectors(_introCamLook, _introEndLook, s);
-          this.rig.camera.lookAt(_introCamLook);
-        } else {
-          this.introActive = false;
-          this.player.setCutscenePose(false, 1);
-        }
-      }
       this.jumpQueued = false;
       this.dodgeQueued = false;
       if (!this.activeBossCave) {
@@ -2932,7 +3167,44 @@ export class AetherGameEngine {
       );
 
       const currentIsland = this.world.getIslandAt(this.player.position.x, this.player.position.z);
-      this.rig.updateAtmosphere(this.player.position, currentIsland.biomeKind, this.elapsed, dt);
+      this.rig.updateAtmosphere(
+        this.player.position,
+        currentIsland.biomeKind,
+        this.elapsed,
+        dt,
+        this.state.gameHourFloat
+      );
+
+      if (this.computeNightAmbushRisk()) {
+        this.nightAmbushTimer -= dt;
+        if (this.nightAmbushTimer <= 0) {
+          this.nightAmbushTimer = 45;
+          if (Math.random() < 0.65) {
+            const nightSpecies: PalSpeciesId[] = ['daedream', 'nox', 'cave_bat', 'demon_eye'];
+            for (let k = 0; k < 2; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const dist = 18 + Math.random() * 6;
+              const sx = this.player.position.x + Math.cos(ang) * dist;
+              const sz = this.player.position.z + Math.sin(ang) * dist;
+              const sy = this.world.getGroundHeight(sx, sz) + 0.4;
+              const spId = nightSpecies[Math.floor(Math.random() * nightSpecies.length)];
+              const ambusher = this.palAI.spawnWildPal(
+                spId,
+                Math.max(2, this.state.playerLevel + 1),
+                sx,
+                sy,
+                sz,
+                false
+              );
+              ambusher.aiState = 'aggro';
+            }
+            soundFX.playCaptureFail();
+            this.showBanner('Darkness Ambush! Spark a Campfire [Y] or hold a Torch [T]!');
+          }
+        }
+      } else {
+        this.nightAmbushTimer = Math.min(this.nightAmbushTimer, 18);
+      }
       this.world.update(
         this.elapsed,
         dt,
@@ -3121,6 +3393,9 @@ export class AetherGameEngine {
     this.nearbyIncubatorId = null;
     this.nearbyJailCampId = null;
     this.nearbyBossCave = null;
+    this.nearbyPickupId = null;
+    this.nearbyPickupLabel = null;
+    this.nearbyPickupKind = null;
     this.interactionPrompt = null;
     this.nearbyRidePalName = null;
 
@@ -3160,6 +3435,18 @@ export class AetherGameEngine {
       }
     }
 
+    for (const pk of this.world.worldPickups) {
+      if (pk.collected) continue;
+      const d = Math.hypot(this.player.position.x - pk.x, this.player.position.z - pk.z);
+      if (d < 3.2) {
+        this.nearbyPickupId = pk.id;
+        this.nearbyPickupLabel = pk.label;
+        this.nearbyPickupKind = pk.kind;
+        this.interactionPrompt = `[F] Pick Up ${pk.label}`;
+        return;
+      }
+    }
+
     for (const jail of this.world.strangerJails) {
       if (jail.opened) continue;
       const d = Math.hypot(this.player.position.x - jail.x, this.player.position.z - jail.z);
@@ -3167,11 +3454,14 @@ export class AetherGameEngine {
         this.nearbyStation = 'stranger_jail';
         this.nearbyJailCampId = jail.campId;
         const guardsLeft = this.palAI.getCampGuardsAlive(jail.campId);
+        const friendMatch = this.getKidnappedFriendsMeta().find((f) => !f.rescued && f.campId === jail.campId);
         const championName = PAL_SPECIES[jail.rewardSpeciesId].name;
         this.interactionPrompt =
           guardsLeft > 0
-            ? `${jail.name} · Defeat ${guardsLeft} Stranger Guards first!`
-            : `[F] Open Jail & Rescue Multi-Power ${championName}!`;
+            ? `${jail.name} · Defeat ${guardsLeft} Raiders first!`
+            : friendMatch
+            ? `[F] Free ${friendMatch.name} & ${championName}!`
+            : `[F] Open Cage & Free ${championName}!`;
         return;
       }
     }
@@ -3490,27 +3780,51 @@ export class AetherGameEngine {
     const interactKey = formatKeyCode(kbState.interact);
     const buildKey = formatKeyCode(kbState.toggleBuild);
     const tabKey = formatKeyCode(kbState.inventoryTab);
+    const postureKey = formatKeyCode(kbState.togglePosture);
+    const fireKey = formatKeyCode(kbState.sparkFire);
+    const healKey = formatKeyCode(kbState.eatBerry);
+    const kidnappedFriends = this.getKidnappedFriendsMeta();
     let tutorialHint: GameHudSnapshot['tutorialHint'] = null;
     if (!this.introActive && this.phase === 'playing') {
-      if (this.state.discoveredShrines.length === 0) {
+      if (this.player.posture === 'sleep') {
+        tutorialHint = {
+          keys: [postureKey],
+          text: 'Stand up or sit down beside the river to survey the Dark Jungle.',
+        };
+      } else if (!this.state.hasMap) {
         tutorialHint = {
           keys: [interactKey],
-          text: 'Climb the ruins stairs and activate the Great Eagle Statue',
+          text: 'Pick up your dropped Rolled Map glowing nearby by the riverbank.',
+        };
+      } else if (!this.state.campFireLit) {
+        tutorialHint = {
+          keys: [fireKey],
+          text: `Collect 2 Dry Sticks & 1 Flint [${interactKey}], then spark a campfire before nightfall.`,
+        };
+      } else if (this.state.isLegInjured) {
+        tutorialHint = {
+          keys: [healKey],
+          text: `Grab a Friend's Backpack [${interactKey}] for First-Aid & Food, then bandage your leg.`,
+        };
+      } else if (this.state.discoveredShrines.length === 0) {
+        tutorialHint = {
+          keys: [interactKey],
+          text: 'Activate a River Shrine to unlock fast-travel across islands.',
         };
       } else if (!palbox) {
         tutorialHint = {
           keys: [buildKey],
-          text: 'Open the Build Menu with',
+          text: 'Build your Camp Beacon to claim a safe sanctuary.',
         };
       } else if (this.state.statPoints > 0) {
         tutorialHint = {
           keys: [tabKey],
-          text: 'to open the inventory and use Status Points to strengthen your character.',
+          text: 'Spend Status Points to prepare for rescuing your 3 kidnapped friends.',
         };
       } else if (this.getTotalSpheres() === 0 && !this.isNearWorkbench()) {
         tutorialHint = {
           keys: [buildKey],
-          text: 'Build a Crafting Bench to craft Basic Balls & tools.',
+          text: 'Build a Workbench to craft Capture Orbs & weapons.',
         };
       }
     }
@@ -3591,7 +3905,9 @@ export class AetherGameEngine {
       activeCompanionUids: this.palAI.getCompanionUids(),
       maxPartySize: getMaxPartySize(this.state.playerLevel),
       maxActiveSquad: getMaxActiveSquad(this.state.playerLevel),
-      torchActive: this.torchActive || this.state.equippedWeapon === 'torch',
+      torchActive:
+        this.torchActive ||
+        (this.state.ownedWeapons.includes('torch') && this.state.equippedWeapon === 'torch'),
       inBossCave: this.activeBossCave,
       pendingBossCavePrompt: this.pendingBossCavePrompt,
       aimCaptureTarget,
@@ -3659,6 +3975,30 @@ export class AetherGameEngine {
       quality: this.state.quality,
       touchControlsEnabled: this.touchControlsEnabled,
       hasSavedGame: SaveSystem.hasSave(),
+      deviceId: this.state.deviceId,
+      survivorId: this.state.survivorId,
+      survivorName: this.state.appearance.name,
+      kidnappedFriends: kidnappedFriends.map(({ id, name, stage, locationLabel, rescued }) => ({
+        id,
+        name,
+        stage,
+        locationLabel,
+        rescued,
+      })),
+      hasMap: this.state.hasMap,
+      isLegInjured: this.state.isLegInjured,
+      campFireLit: this.state.campFireLit,
+      cameraMode: this.player.cameraMode,
+      posture: this.player.posture,
+      checkingWatch: this.player.checkingWatch,
+      holdingMap: this.player.holdingMap,
+      gameHourFloat: this.state.gameHourFloat,
+      watchTimeFormatted: formatWatchTime(this.state.gameHourFloat),
+      nightAmbushRisk: this.computeNightAmbushRisk(),
+      isWakingIntro: this.introActive,
+      nearbyPickupLabel: this.nearbyPickupLabel,
+      nearbyPickupKind: this.nearbyPickupKind,
+      currentStage: this.getCurrentStage(),
     });
   }
 
