@@ -25,6 +25,7 @@ import {
   PlayerPosture,
   QualityLevel,
   SPHERES,
+  SHRINE_CONFIGS,
   STRANGER_CAMPS,
   SURVIVOR_FRIENDS,
   SphereTier,
@@ -35,6 +36,9 @@ import {
   BossCaveConfig,
   ActiveCraftJob,
   ActiveCookJob,
+  ISLANDS,
+  ITEM_GOLD_VALUE,
+  isIslandLocked,
   getCraftDurationSec,
   isBipedCrafterSpecies,
   getMaxActiveSquad,
@@ -188,6 +192,7 @@ export class AetherGameEngine {
   private recentLoot: { id: number; text: string; ttl: number }[] = [];
   private lootSeq = 1;
   private hudEmitTimer = 0;
+  private proximityTimer = 0;
   private saveTimer = 0;
   private floatingDamages: FloatingDamage[] = [];
   private captureWobbles: CaptureWobbleUi[] = [];
@@ -201,7 +206,7 @@ export class AetherGameEngine {
   private nearbyBossCave: BossCaveConfig | null = null;
   private nearbyPickupId: string | null = null;
   private nearbyPickupLabel: string | null = null;
-  private nearbyPickupKind: 'map' | 'stick' | 'flint' | 'friend_bag' | 'travel_ball' | 'supply_crate' | null = null;
+  private nearbyPickupKind: 'map' | 'stick' | 'flint' | 'friend_bag' | 'travel_ball' | 'supply_crate' | 'gold_pouch' | null = null;
   private nearbyGuideId: string | null = null;
   private activeGuide: GameHudSnapshot['activeGuide'] = null;
   private consultedGuides = new Set<string>();
@@ -1320,6 +1325,12 @@ export class AetherGameEngine {
         this.showBanner('You are already standing at this Fast-Travel Teleporter!');
         return;
       }
+      const cfg = SHRINE_CONFIGS.find((s) => s.id === shrineId);
+      if (cfg && isIslandLocked(cfg.islandId, this.state.defeatedBossCaves ?? [])) {
+        soundFX.playCaptureFail();
+        this.showBanner('Island Locked! Defeat Green Haven Bosses first.');
+        return;
+      }
       if (!this.state.discoveredShrines.includes(shrineId)) {
         soundFX.playCaptureFail();
         this.showBanner('Discover that travel point on foot first!');
@@ -1643,6 +1654,80 @@ export class AetherGameEngine {
     this.persistState();
     this.emitHudSnapshot();
     return true;
+  }
+
+  public buyFromMerchant(itemKey: keyof Inventory, label: string, priceGold: number, batchQty = 1) {
+    if (!this.activeGuide) return;
+    const curGold = this.state.inventory.gold || 0;
+    if (curGold < priceGold) {
+      soundFX.playCaptureFail();
+      this.showBanner(`Need ${priceGold} Gold Coins to buy ${label} (have ${curGold}).`);
+      return;
+    }
+    this.state.inventory.gold = curGold - priceGold;
+    this.state.inventory[itemKey] = (this.state.inventory[itemKey] || 0) + batchQty;
+    soundFX.playHarvest();
+    this.pushLoot(`+${batchQty} ${label} (-${priceGold} Gold)`);
+    this.showBanner(`Bought ${batchQty}x ${label} for ${priceGold} Gold!`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public sellToMerchant(itemKey: keyof Inventory, qty = 1) {
+    if (!this.activeGuide) return;
+    const avail = this.state.inventory[itemKey] || 0;
+    const count = Math.min(avail, Math.max(1, qty));
+    const unitGold = ITEM_GOLD_VALUE[itemKey] ?? 0;
+    if (count <= 0 || unitGold <= 0) {
+      soundFX.playCaptureFail();
+      return;
+    }
+    const earnGold = unitGold * count;
+    this.state.inventory[itemKey] = avail - count;
+    this.state.inventory.gold = (this.state.inventory.gold || 0) + earnGold;
+    soundFX.playHarvest();
+    this.pushLoot(`+${earnGold} Gold Coins`);
+    this.showBanner(`Sold ${count}x ${String(itemKey)} for ${earnGold} Gold!`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public barterWithMerchant(dealId: string) {
+    if (!this.activeGuide || !this.activeGuide.barterDeals) return;
+    const deal = this.activeGuide.barterDeals.find((d) => d.id === dealId);
+    if (!deal) return;
+    if (deal.giveWeaponId) {
+      if (!this.state.ownedWeapons.includes(deal.giveWeaponId)) {
+        soundFX.playCaptureFail();
+        this.showBanner(`You don't own a spare ${deal.giveLabel} to trade!`);
+        return;
+      }
+      if (this.state.ownedWeapons.length <= 1) {
+        soundFX.playCaptureFail();
+        this.showBanner('Cannot trade away your only weapon!');
+        return;
+      }
+      this.state.ownedWeapons = this.state.ownedWeapons.filter((w) => w !== deal.giveWeaponId);
+      if (this.state.equippedWeapon === deal.giveWeaponId) {
+        this.state.equippedWeapon = this.state.ownedWeapons[0] ?? 'club';
+        this.player.setEquippedWeapon(this.state.equippedWeapon);
+      }
+    } else if (deal.giveItem) {
+      const avail = this.state.inventory[deal.giveItem] || 0;
+      if (avail < deal.giveQty) {
+        soundFX.playCaptureFail();
+        this.showBanner(`Need ${deal.giveQty}x ${deal.giveLabel} (have ${avail}).`);
+        return;
+      }
+      this.state.inventory[deal.giveItem] = avail - deal.giveQty;
+    }
+    this.state.inventory[deal.receiveItem] =
+      (this.state.inventory[deal.receiveItem] || 0) + deal.receiveQty;
+    soundFX.playCaptureSuccess();
+    this.pushLoot(`+${deal.receiveQty} ${deal.receiveLabel}`);
+    this.showBanner(`Traded ${deal.giveLabel} for ${deal.receiveQty}x ${deal.receiveLabel}!`);
+    this.persistState();
+    this.emitHudSnapshot();
   }
 
   public allocateStat(stat: 'hpBonus' | 'staminaBonus' | 'attackBonus' | 'workBonus') {
@@ -2670,6 +2755,27 @@ export class AetherGameEngine {
 
   private executeWeaponAttack(isHeavySlam: boolean, isDashStrike: boolean) {
     if (this.attackCooldown > 0) return;
+
+    // Mossanda Lux Partner Skill: Grenadier Panda — Rapid dual grenade launcher while mounted!
+    if (this.mountedSpeciesId === 'mossanda_lux') {
+      const mountPal = this.state.pals.find((p) => p.uid === this.mountedPalUid);
+      this.attackCooldown = 0.34;
+      _projDir
+        .set(
+          -Math.sin(this.player.cameraYaw) * Math.cos(this.player.cameraPitch),
+          Math.max(-0.25, -Math.sin(this.player.cameraPitch) + 0.14),
+          -Math.cos(this.player.cameraYaw) * Math.cos(this.player.cameraPitch)
+        )
+        .normalize();
+      this.palAI.fireMountedGrenadierLauncher(
+        this.player.position,
+        _projDir,
+        mountPal?.level ?? this.state.playerLevel,
+        mountPal?.attack ?? 120
+      );
+      return;
+    }
+
     const wep = this.getActiveWeaponStats();
     this.attackCooldown = isHeavySlam ? wep.cooldown * 1.25 : wep.cooldown;
 
@@ -2946,6 +3052,11 @@ export class AetherGameEngine {
           }
           this.pushLoot('+2 Sulfur · +2 Coal · +1 Ingot · +2 Apples');
           this.showBanner(`Looted ${pickup.label}: +2 Sulfur, +2 Coal, +1 Ingot, +2 Apples${extraMsg}!`);
+        } else if (pickup.kind === 'gold_pouch') {
+          const goldAmt = 35 + Math.floor(Math.random() * 45);
+          this.state.inventory.gold = (this.state.inventory.gold || 0) + goldAmt;
+          this.pushLoot(`+${goldAmt} Gold Coins`);
+          this.showBanner(`Found ${pickup.label} (+${goldAmt} Gold Coins)!`);
         } else {
           this.state.inventory.firstAid = (this.state.inventory.firstAid || 0) + 1;
           this.state.inventory.berries += 2;
@@ -3231,8 +3342,12 @@ export class AetherGameEngine {
           id: npc.id,
           name: npc.name,
           role: npc.role,
+          villageName: npc.villageName,
+          personality: npc.personality,
           dialogue: npc.dialogue,
           nextGoal: npc.nextGoal,
+          shopStock: npc.shopStock ? npc.shopStock.map((s) => ({ ...s })) : undefined,
+          barterDeals: npc.barterDeals ? npc.barterDeals.map((d) => ({ ...d })) : undefined,
         };
         if (!this.consultedGuides.has(npc.id)) {
           this.consultedGuides.add(npc.id);
@@ -3361,6 +3476,16 @@ export class AetherGameEngine {
     const xpGain = pal.isAlpha ? 140 : 28 + pal.level * 3;
     this.grantXp(xpGain);
     this.grantCompanionXp(pal.isAlpha ? 110 : 24 + pal.level * 3);
+    if (pal.isBossCaveGuardian && pal.isAlpha && this.activeBossCave) {
+      const defeated = this.state.defeatedBossCaves ?? [];
+      const updated = defeated.includes(this.activeBossCave.id)
+        ? defeated
+        : [...defeated, this.activeBossCave.id];
+      this.state.defeatedBossCaves = updated;
+      if (updated.includes('cave_anubis') && updated.includes('cave_mammorest')) {
+        this.showBanner('Green Haven Bosses Defeated! New Islands Unlocked on World Map [M]!');
+      }
+    }
     if (pal.isAlpha) {
       this.showBanner(`Alpha ${PAL_SPECIES[pal.speciesId].name} Defeated! (+${xpGain} XP)`);
     }
@@ -3897,7 +4022,11 @@ export class AetherGameEngine {
         this.palAI.setCookAssistPos(null);
       }
 
-      this.updateProximityInteractions();
+      this.proximityTimer += dt;
+      if (this.proximityTimer >= 0.1) {
+        this.proximityTimer = 0;
+        this.updateProximityInteractions();
+      }
 
       this.baseBuilder.update(this.elapsed);
       for (const [structureId, inc] of Object.entries(this.state.incubatingEggs)) {
@@ -4189,7 +4318,7 @@ export class AetherGameEngine {
     this.rig.renderer.render(this.rig.scene, this.rig.camera);
 
     this.hudEmitTimer += dt;
-    const hudInterval = this.captureWobbles.length > 0 || this.buildMode ? 0.05 : 0.14;
+    const hudInterval = this.captureWobbles.length > 0 || this.buildMode ? 0.06 : 0.16;
     if (this.hudEmitTimer >= hudInterval && this.phase === 'playing') {
       this.hudEmitTimer = 0;
       this.emitHudSnapshot();
@@ -4573,6 +4702,37 @@ export class AetherGameEngine {
       }
     }
 
+    let workbenchOverlay: GameHudSnapshot['workbenchOverlay'] = null;
+    if (this.phase === 'playing' && this.activeCraftJob) {
+      const bench = this.baseBuilder.structures.find((s) => s.pieceId === 'workbench');
+      if (bench) {
+        const dist = Math.hypot(bench.x - this.player.position.x, bench.z - this.player.position.z);
+        if (dist <= 24) {
+          this._hudProjVec.set(bench.x, bench.y + 1.95, bench.z).project(this.rig.camera);
+          if (this._hudProjVec.z <= 1) {
+            const sx = this._hudProjVec.x * 0.5 + 0.5;
+            const sy = -this._hudProjVec.y * 0.5 + 0.5;
+            if (sx >= 0.05 && sx <= 0.95 && sy >= 0.08 && sy <= 0.88) {
+              const workerPal = this.activeCraftJob.assignedPalUid
+                ? this.state.pals.find((p) => p.uid === this.activeCraftJob!.assignedPalUid)
+                : null;
+              workbenchOverlay = {
+                itemLabel: this.activeCraftJob.label,
+                remainingSec: this.activeCraftJob.remainingSec,
+                totalSec: this.activeCraftJob.totalSec,
+                workerName: workerPal?.nickname ?? null,
+                x: sx,
+                y: sy,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    const defeatedBossCaves = this.state.defeatedBossCaves ?? [];
+    const unlockedIslands = ISLANDS.filter((isl) => !isIslandLocked(isl.id, defeatedBossCaves)).map((isl) => isl.id);
+
     if (this.modalOpen || this.mapMetaDirty || this.elapsed - this.cachedMapMetaAt >= 0.75) {
       this.mapMetaDirty = false;
       this.cachedMapMetaAt = this.elapsed;
@@ -4879,6 +5039,11 @@ export class AetherGameEngine {
       activeCraftJob: this.activeCraftJob ? { ...this.activeCraftJob } : null,
       activeCookJob: this.activeCookJob ? { ...this.activeCookJob } : null,
       craftBenchWorkerUid: this.craftBenchWorkerUid,
+      workbenchOverlay,
+      unlockedIslands,
+      mountStaminaPct: Math.round((this.stamina / Math.max(1, this.maxStamina)) * 100),
+      mountFlightTimer: this.player.mountedMode === 'flying' ? Math.max(0, Math.round(this.stamina / 4.2)) : undefined,
+      defeatedBossCaves,
       bossCaveGateInfo: this.pendingBossCavePrompt
         ? this.getBossCaveGateInfo(this.pendingBossCavePrompt)
         : null,

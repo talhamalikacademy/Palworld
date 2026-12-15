@@ -1131,9 +1131,9 @@ export class PlayerController {
     }
 
     if (indoorInfo.indoors && this.travelSlamTimer <= 0 && this.travelArriveTimer <= 0) {
-      dist = Math.min(dist, 2.25);
-      rightShoulder = Math.min(rightShoulder, 0.22);
-      orbitPitch = THREE.MathUtils.clamp(orbitPitch, -0.18, 0.3);
+      dist = Math.min(dist, 3.05);
+      rightShoulder = Math.min(rightShoulder, 0.28);
+      orbitPitch = THREE.MathUtils.clamp(orbitPitch, -0.16, 0.28);
     }
 
     let skyCamLift = 0;
@@ -1170,7 +1170,7 @@ export class PlayerController {
       _camTarget.z + oCosY * oCosP * dist
     );
     if (indoorInfo.indoors && skyCamLift <= 0.01) {
-      _camGoal.y = Math.min(_camGoal.y, indoorInfo.ceilingY - 0.36);
+      _camGoal.y = Math.min(_camGoal.y, indoorInfo.ceilingY - 0.42);
     }
 
     if (skyCamLift > 0.1) {
@@ -1180,17 +1180,22 @@ export class PlayerController {
     }
 
     const maxSafeCam = physics.resolveCameraRig(_spineOrigin, _camTarget, _camGoal, world, baseBuilder);
-    const maxSafeDist = _camTarget.distanceTo(maxSafeCam);
-    if (instant || maxSafeDist <= this.smoothCamDist) {
-      this.smoothCamDist = maxSafeDist;
+    const minThirdPersonDist = indoorInfo.indoors ? 1.15 : 1.55;
+    const rawSafeDist = Math.max(minThirdPersonDist, _camTarget.distanceTo(maxSafeCam));
+    const goalDist = _camTarget.distanceTo(_camGoal);
+    const clampedTargetDist = Math.min(goalDist, rawSafeDist);
+
+    if (instant) {
+      this.smoothCamDist = clampedTargetDist;
+    } else if (clampedTargetDist < this.smoothCamDist) {
+      // Smooth rapid pull-in (no jarring 1-frame snap to extreme close-up!)
+      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, clampedTargetDist, 16, dt);
     } else {
-      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, maxSafeDist, 10, dt);
+      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, clampedTargetDist, 6.5, dt);
     }
 
-    const goalDist = _camTarget.distanceTo(_camGoal);
-    const frac = goalDist > 0.001 ? THREE.MathUtils.clamp(this.smoothCamDist / goalDist, 0.02, 1) : 1;
+    const frac = goalDist > 0.001 ? THREE.MathUtils.clamp(this.smoothCamDist / goalDist, 0.16, 1) : 1;
     _camDesired.lerpVectors(_camTarget, _camGoal, frac);
-    const finalCam = physics.resolveCameraRig(_spineOrigin, _camTarget, _camDesired, world, baseBuilder);
 
     if (this.mapRaiseBlend > 0.03) {
       const mapBlend = THREE.MathUtils.smoothstep(this.mapRaiseBlend, 0.04, 0.96);
@@ -1202,10 +1207,10 @@ export class PlayerController {
       const mapFloor = physics.getSurfaceHeight(_mapCamGoal.x, _mapCamGoal.y, _mapCamGoal.z, world, baseBuilder) + 0.35;
       if (_mapCamGoal.y < mapFloor) _mapCamGoal.y = mapFloor;
       _camTarget.lerp(_mapTarget, mapBlend);
-      finalCam.lerp(_mapCamGoal, mapBlend);
+      _camDesired.lerp(_mapCamGoal, mapBlend);
     }
 
-    camera.position.copy(finalCam);
+    camera.position.copy(_camDesired);
     camera.lookAt(_camTarget);
   }
 
@@ -1313,32 +1318,52 @@ export class PlayerController {
       this.yaw += diff * Math.min(1, dt * 12);
     }
 
-    this.isGliding = this.mountedMode === 'flying' && !this.onGround;
     if (this.mountedMode === 'flying') {
-      if (input.jumpHeld || input.jumpPressed) {
-        this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, 10.5, Math.min(1, dt * 8));
+      const curGround = physics.getSurfaceHeight(
+        this.position.x,
+        this.position.y,
+        this.position.z,
+        world,
+        baseBuilder,
+        0.48
+      );
+      const maxFlightAlt = Math.max(46, curGround + 42);
+      const hasFlightStamina = stamina > 1.5;
+
+      if ((input.jumpHeld || input.jumpPressed) && hasFlightStamina && this.position.y < maxFlightAlt) {
+        this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, 9.5, Math.min(1, dt * 8));
         this.onGround = false;
+        staminaDrain += 10.5 * dt;
       } else if (input.descendPressed) {
         this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, -11.0, Math.min(1, dt * 8));
       } else if (!this.onGround) {
-        this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, 0, Math.min(1, dt * 8));
+        if (!hasFlightStamina) {
+          // Out of flight stamina: glide safely back toward the ground
+          this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, -4.6, Math.min(1, dt * 6));
+        } else {
+          this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, 0, Math.min(1, dt * 8));
+          staminaDrain += 2.8 * dt;
+        }
       }
+      this.isGliding = !this.onGround;
     } else {
+      this.isGliding = false;
       if (this.onGround || this.isSwimming) {
         this.airJumpsUsed = 0;
       }
       if (input.jumpPressed && canMoveOnFoot) {
         if (this.onGround || this.isSwimming) {
-          this.velocity.y = isRiding ? this.mountJumpVel : 11.4;
+          this.velocity.y = isRiding ? this.mountJumpVel : 10.2;
           this.onGround = false;
           this.airJumpsUsed = 0;
         } else if (isRiding && this.airJumpsUsed < this.maxMountJumps - 1) {
-          this.velocity.y = this.mountJumpVel * 0.96;
+          this.velocity.y = this.mountJumpVel * 0.94;
           this.airJumpsUsed++;
           soundFX.playGliderOpen();
         }
       }
       this.velocity.y -= 26 * dt;
+      this.velocity.y = Math.max(-36, Math.min(18, this.velocity.y));
     }
 
     if (this.sleepingInBed) {
@@ -1346,6 +1371,22 @@ export class PlayerController {
       this.onGround = true;
       this.isSwimming = false;
     } else {
+      if (!Number.isFinite(this.position.x) || !Number.isFinite(this.position.y) || !Number.isFinite(this.position.z)) {
+        const safeFallbackY = world.getGroundHeight(-8, 52);
+        this.position.set(-8, Number.isFinite(safeFallbackY) ? safeFallbackY + 0.5 : 3, 52);
+        this.velocity.set(0, 0, 0);
+      }
+
+      const preGroundY = physics.getSurfaceHeight(
+        this.position.x,
+        this.position.y,
+        this.position.z,
+        world,
+        baseBuilder,
+        isRiding ? 0.48 : 0.38
+      );
+      const nearWaterExit = this.isSwimming || (preGroundY < 0.75 && this.position.y < 0.85);
+
       const rawNextX = this.position.x + this.velocity.x * dt;
       const rawNextZ = this.position.z + this.velocity.z * dt;
       const resolved = physics.resolveMovement(
@@ -1359,13 +1400,13 @@ export class PlayerController {
         world,
         baseBuilder,
         dynamicEntities,
-        this.isSwimming
+        nearWaterExit
       );
-      this.position.x = resolved.x;
-      this.position.z = resolved.z;
+      this.position.x = Number.isFinite(resolved.x) ? resolved.x : this.position.x;
+      this.position.z = Number.isFinite(resolved.z) ? resolved.z : this.position.z;
       this.position.y += this.velocity.y * dt;
 
-      const groundY = physics.getSurfaceHeight(
+      let groundY = physics.getSurfaceHeight(
         this.position.x,
         this.position.y,
         this.position.z,
@@ -1373,18 +1414,39 @@ export class PlayerController {
         baseBuilder,
         isRiding ? 0.48 : 0.38
       );
-      const waterSurface = -0.35;
+      if (!Number.isFinite(groundY)) {
+        groundY = world.getGroundHeight(this.position.x, this.position.z);
+      }
+      if (!Number.isFinite(groundY)) groundY = 1.5;
 
-      if (this.position.y <= groundY) {
+      // Hard abyss anti-fall-through recovery (outside underground Boss Caves)
+      if (Math.abs(this.position.z - 48000) >= 350 && this.position.y < Math.min(-18, groundY - 4)) {
+        this.position.y = Math.max(groundY, -0.35) + 0.2;
+        this.velocity.y = 0;
+      }
+
+      const waterSurface = -0.32;
+
+      if (this.position.y <= groundY + 0.04 && this.velocity.y <= 0.5 && groundY >= -0.45) {
+        this.position.y = groundY;
+        this.velocity.y = 0;
+        this.onGround = true;
+        this.isSwimming = false;
+      } else if (groundY < -0.45 && this.position.y <= waterSurface + 0.28) {
+        // Smooth buoyant swimming; walking onto rising shore seamlessly lifts onto beach
+        if (this.position.y < groundY) {
+          this.position.y = groundY;
+        } else {
+          this.position.y = THREE.MathUtils.lerp(this.position.y, Math.max(groundY, waterSurface), Math.min(1, dt * 12));
+        }
+        this.velocity.y = Math.max(0, this.velocity.y);
+        this.onGround = false;
+        this.isSwimming = true;
+      } else if (this.position.y <= groundY) {
         this.position.y = groundY;
         this.velocity.y = 0;
         this.onGround = true;
         this.isSwimming = groundY < -0.5;
-      } else if (groundY < -0.5 && this.position.y <= waterSurface) {
-        this.position.y = waterSurface;
-        this.velocity.y = Math.max(0, this.velocity.y);
-        this.onGround = false;
-        this.isSwimming = true;
       } else {
         this.onGround = false;
         this.isSwimming = false;
@@ -1493,10 +1555,20 @@ export class PlayerController {
       this.rightLeg.rotation.set(-0.78, 0, -0.22);
       this.leftShinGroup.rotation.x = 0.65;
       this.rightShinGroup.rotation.x = 0.65;
+    } else if (this.isSwimming) {
+      // Active Swimming Pose: tilted horizontal, animated flutter-kicking legs & feet!
+      const swimFreq = horizSpeed > 0.4 ? 10.5 : 4.5;
+      const kick = Math.sin(elapsed * swimFreq);
+      this.bodyPivot.position.set(0, -0.32 + Math.sin(elapsed * 3.2) * 0.04, 0);
+      this.bodyPivot.rotation.set(0.82, 0, Math.sin(elapsed * swimFreq * 0.5) * 0.08);
+      this.leftLeg.rotation.set(0.35 + kick * 0.55, 0, 0.12);
+      this.rightLeg.rotation.set(0.35 - kick * 0.55, 0, -0.12);
+      this.leftShinGroup.rotation.x = 0.3 + Math.max(0, -kick) * 0.48;
+      this.rightShinGroup.rotation.x = 0.3 + Math.max(0, kick) * 0.48;
     } else {
       const sleepY = 0.22;
       const sitY = -0.46;
-      const standY = !isRiding && this.onGround && horizSpeed > 0.45 ? Math.abs(Math.sin(elapsed * strideFreq)) * 0.035 : 0;
+      const standY = !isRiding && this.onGround && horizSpeed > 0.45 ? Math.abs(Math.sin(elapsed * strideFreq)) * 0.045 : 0;
       this.bodyPivot.position.y =
         sleepWeight * sleepY + sitWeight * sitY + standWeight * standY;
       this.bodyPivot.position.z = sleepWeight * -0.45;
@@ -1504,15 +1576,15 @@ export class PlayerController {
       this.bodyPivot.rotation.x = sleepWeight * -Math.PI * 0.46 + dodgePitch;
       this.bodyPivot.rotation.z = 0;
 
-      const leftSwing = rawStride * 0.68;
-      const rightSwing = -rawStride * 0.68;
+      const leftSwing = rawStride * 0.78;
+      const rightSwing = -rawStride * 0.78;
       this.leftLeg.rotation.x = sitWeight * -1.35 + sleepWeight * -0.18 + standWeight * leftSwing;
       this.rightLeg.rotation.x = sitWeight * -1.28 + sleepWeight * -0.42 + standWeight * rightSwing;
       this.leftLeg.rotation.z = sitWeight * 0.14;
       this.rightLeg.rotation.z = sitWeight * -0.14;
 
-      const leftKneeBend = Math.max(0, -leftSwing) * 0.65;
-      const rightKneeBend = Math.max(0, -rightSwing) * 0.65;
+      const leftKneeBend = Math.max(0, -leftSwing) * 0.75;
+      const rightKneeBend = Math.max(0, -rightSwing) * 0.75;
       this.leftShinGroup.rotation.x = sitWeight * 1.25 + sleepWeight * 0.25 + standWeight * leftKneeBend;
       this.rightShinGroup.rotation.x = sitWeight * 1.18 + sleepWeight * 0.55 + standWeight * rightKneeBend;
     }
@@ -1576,6 +1648,14 @@ export class PlayerController {
     } else if (isRiding) {
       this.leftArm.rotation.x = -0.75;
       this.rightArm.rotation.x = -0.75;
+    } else if (this.isSwimming) {
+      const strokeFreq = horizSpeed > 0.4 ? 7.2 : 3.4;
+      const armPhase = elapsed * strokeFreq;
+      this.leftArm.rotation.x = -1.6 + Math.sin(armPhase) * 0.95;
+      this.rightArm.rotation.x = -1.6 - Math.sin(armPhase) * 0.95;
+      this.leftArm.rotation.z = -0.35 - Math.cos(armPhase) * 0.25;
+      this.rightArm.rotation.z = 0.35 + Math.cos(armPhase) * 0.25;
+      this.headPivot.rotation.x = -0.42;
     } else {
       const walkLeft = this.torchActive || this.hasHeldSpheres ? -0.38 - rawStride * 0.25 : -rawStride * 0.55;
       const walkRight = rawStride * 0.55;

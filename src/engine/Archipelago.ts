@@ -1224,6 +1224,15 @@ export class Archipelago {
 
     const tmpCol = new THREE.Color();
     const biomeCol = new THREE.Color();
+    const marshCol = new THREE.Color(0x4b917c);
+    const cEmerald = new THREE.Color();
+    const cZephyr = new THREE.Color();
+    const cCinder = new THREE.Color();
+    const cFrost = new THREE.Color();
+    const cDesert = new THREE.Color();
+    const cJade = new THREE.Color();
+    const cTwilight = new THREE.Color();
+    const rockCol = new THREE.Color();
     const slopeStep = recordGrid ? 3.0 : outHeights ? 4.5 : 8.0;
 
     for (let i = 0; i < pos.count; i++) {
@@ -1296,17 +1305,20 @@ export class Archipelago {
         const n2 = fbm2D(wx * 0.11 + 17.3, wz * 0.11 - 9.1);
         const soilPatch = Math.max(0, fbm2D(wx * 0.07 - 12.4, wz * 0.07 + 21.8) - 0.54) * 1.65;
 
-        const cEmerald = colGrass
-          .clone()
+        cEmerald
+          .copy(colGrass)
           .lerp(colLush, n)
           .lerp(colDryMeadow, Math.max(0, n2 - 0.48) * 1.25)
           .lerp(colSoilPatch, THREE.MathUtils.clamp(soilPatch, 0, 0.58));
-        const cZephyr = colZephyr.clone().lerp(colSlate, wy > 14 ? 0.58 : 0.18).lerp(colSoilPatch, THREE.MathUtils.clamp(soilPatch * 0.55, 0, 0.35));
-        const cCinder = colEmber.clone().lerp(colBasalt, THREE.MathUtils.clamp(wy / 24, 0.25, 1));
-        const cFrost = wy < 4.5 ? colIce.clone() : colSnow.clone();
-        const cDesert = colDesertGold.clone().lerp(colDesertDune, n);
-        const cJade = colJade.clone().lerp(colJadeDeep, n);
-        const cTwilight = colTwilight.clone().lerp(colTwilightMoss, n);
+        cZephyr
+          .copy(colZephyr)
+          .lerp(colSlate, wy > 14 ? 0.58 : 0.18)
+          .lerp(colSoilPatch, THREE.MathUtils.clamp(soilPatch * 0.55, 0, 0.35));
+        cCinder.copy(colEmber).lerp(colBasalt, THREE.MathUtils.clamp(wy / 24, 0.25, 1));
+        cFrost.copy(wy < 4.5 ? colIce : colSnow);
+        cDesert.copy(colDesertGold).lerp(colDesertDune, n);
+        cJade.copy(colJade).lerp(colJadeDeep, n);
+        cTwilight.copy(colTwilight).lerp(colTwilightMoss, n);
 
         biomeCol.setRGB(
           cEmerald.r * w.emerald +
@@ -1334,7 +1346,7 @@ export class Archipelago {
         tmpCol.copy(biomeCol);
 
         if (marshM > 0.15) {
-          tmpCol.lerp(new THREE.Color(0x4b917c), marshM * 0.68);
+          tmpCol.lerp(marshCol, marshM * 0.68);
         }
 
         if (sakura > 0.22) {
@@ -1350,7 +1362,7 @@ export class Archipelago {
         } else if (slope > 0.48) {
           const cliffAmt = THREE.MathUtils.clamp((slope - 0.46) * 1.45, 0, 0.88);
           const strata = Math.sin(wy * 1.45 + wx * 0.08) * 0.04;
-          const rockCol = colSlate.clone().offsetHSL(0, 0, strata);
+          rockCol.copy(colSlate).offsetHSL(0, 0, strata);
           tmpCol.lerp(rockCol, cliffAmt);
         }
 
@@ -1562,11 +1574,11 @@ export class Archipelago {
       }
     }
 
-    // 2. Biome Trees, Crystal Spires & Solid Boulders
-    const treeCount = 18;
+    // 2. Biome Trees, Crystal Spires & Solid Boulders (dense cohesive groves)
+    const treeCount = 28;
     for (let i = 0; i < treeCount; i++) {
       const clusterAngle = hash2D(cx * 9.1, cz * 4.3) * Math.PI * 2;
-      const usePocket = i < 7;
+      const usePocket = i < 12;
       const pocketCx = worldCx + Math.cos(clusterAngle) * scSize * 0.22;
       const pocketCz = worldCz + Math.sin(clusterAngle) * scSize * 0.22;
       const rx = usePocket
@@ -1579,7 +1591,7 @@ export class Archipelago {
       if (ry < 1.55 || ry > 36 || isBlocked(rx, rz)) continue;
       const bw = getBiomeWeights(rx, rz);
 
-      const isBoulder = i >= 13;
+      const isBoulder = i >= 21;
       if (isBoulder) {
         const sc = 1.15 + hash2D(rx, rz) * 1.15;
         const boulderGroup = new THREE.Group();
@@ -2516,7 +2528,7 @@ export class Archipelago {
       'Welcome traveler! I pay fair value for spare weapons and stock fresh Travel Balls, Mega Spheres, and Medicine.',
       'Need Leather or Travel Balls? Check my trade counter anytime.',
       {
-        villageName: 'Sakura Torii Village',
+        villageName: 'Sakura Shrine Village',
         personality: 'merchant',
         shopStock: [
           { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
@@ -2526,8 +2538,8 @@ export class Archipelago {
         ],
         barterDeals: [
           { id: 'mei_bow_leather', giveLabel: 'Hunting Bow', giveWeaponId: 'bow', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 6 },
-          { id: 'mei_spear_ball', giveLabel: 'Stone Spear + 35G', giveWeaponId: 'spear', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 3 },
-          { id: 'mei_shards_ball', giveLabel: '3x Aether Shards', giveItem: 'aetherShard', giveQty: 3, receiveItem: 'spheresTravel', receiveLabel: 'Travel Ball', receiveQty: 1 },
+          { id: 'mei_spear_ball', giveLabel: 'Stone Spear', giveWeaponId: 'spear', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 2 },
+          { id: 'mei_shards_ball', giveLabel: '3x Crystal Shards', giveItem: 'aetherShard', giveQty: 3, receiveItem: 'spheresTravel', receiveLabel: 'Travel Ball', receiveQty: 1 },
         ],
       }
     );
@@ -2868,7 +2880,7 @@ export class Archipelago {
         barterDeals: [
           { id: 'vance_axe_leather', giveLabel: 'Stone Axe', giveWeaponId: 'axe', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 2 },
           { id: 'vance_firebow_ingot', giveLabel: 'Fire Bow', giveWeaponId: 'fire_bow', giveQty: 1, receiveItem: 'ingot', receiveLabel: 'Metal Ingots', receiveQty: 7 },
-          { id: 'vance_wood_gold', giveLabel: '8x Wood Timber', giveItem: 'wood', giveQty: 8, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 1 },
+          { id: 'vance_wood_gold', giveLabel: '10x Wood Timber', giveItem: 'wood', giveQty: 10, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 1 },
         ],
       }
     );
@@ -3582,18 +3594,18 @@ export class Archipelago {
     timberMat: THREE.Material,
     style: 'cottage' | 'japanese' = 'cottage'
   ) {
-    // Grand Hall-Sized Enterable House (supports Multi-Tier Pagoda Japanese Manors & Timber Halls)
-    const hallW = Math.max(12.0, w * 1.92);
-    const hallD = Math.max(11.0, d * 1.92);
-    const hallWallH = Math.max(5.0, wallH * 1.38);
+    // Grand Hall-Sized Enterable House (high clearance so player & third-person camera glide indoors effortlessly)
+    const hallW = Math.max(13.2, w * 2.05);
+    const hallD = Math.max(12.2, d * 2.05);
+    const hallWallH = Math.max(5.8, wallH * 1.48);
 
     const house = new THREE.Group();
     house.position.set(cx, gy, cz);
     house.rotation.y = rotY;
 
     const wallThick = 0.44;
-    const doorW = Math.min(4.2, hallW * 0.36);
-    const doorH = Math.min(hallWallH - 0.55, 3.9);
+    const doorW = Math.min(4.6, hallW * 0.38);
+    const doorH = Math.min(hallWallH - 0.5, 4.4);
     const floorThick = style === 'japanese' ? 0.92 : 0.48;
 
     // Raised stone & timber floor plinth so terrain never clips inside hall
@@ -4191,12 +4203,12 @@ export class Archipelago {
         'Fair trades only! Sell spare Clubs, Spears, or Bows for Leather & Ingots, or buy Travel Balls and Capture Spheres.',
         'Find Gold Coin Stashes in abandoned villages to stock up on Travel Balls!',
         {
-          villageName: 'Emerald Crossroads Village',
+          villageName: 'Green Village',
           personality: 'merchant',
           shopStock: [
-            { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
             { itemKey: 'spheresStandard', label: 'Capture Sphere', priceGold: 22, batchQty: 1 },
             { itemKey: 'spheresMega', label: 'Mega Sphere', priceGold: 58, batchQty: 1 },
+            { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
             { itemKey: 'leather', label: 'Leather Hide', priceGold: 18, batchQty: 1 },
             { itemKey: 'cookedFood', label: 'Cooked Meal', priceGold: 14, batchQty: 1 },
             { itemKey: 'firstAid', label: 'First-Aid Pack', priceGold: 35, batchQty: 1 },
@@ -4205,7 +4217,7 @@ export class Archipelago {
             { id: 'pip_club_leather', giveLabel: 'Wooden Club', giveWeaponId: 'club', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 1 },
             { id: 'pip_spear_leather', giveLabel: 'Stone Spear', giveWeaponId: 'spear', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 3 },
             { id: 'pip_bow_leather', giveLabel: 'Hunting Bow', giveWeaponId: 'bow', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 6 },
-            { id: 'pip_wood_food', giveLabel: '4x Wood', giveItem: 'wood', giveQty: 4, receiveItem: 'cookedFood', receiveLabel: 'Cooked Meal', receiveQty: 1 },
+            { id: 'pip_wood_food', giveLabel: '6x Wood', giveItem: 'wood', giveQty: 6, receiveItem: 'cookedFood', receiveLabel: 'Cooked Meal', receiveQty: 1 },
           ],
         }
       );
@@ -5017,12 +5029,71 @@ export class Archipelago {
       }
       group.add(barsGroup);
 
-      // Syndicate watch banner next to jail
+      // Syndicate watch banner + full fortified Poacher Compound (palisade walls, watchtower, tent, supply crates)
       const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6), postMat);
       flagPole.position.set(-2.9, 2.6, -1.6);
       const flagCloth = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 0.08), bannerMat);
       flagCloth.position.set(-2.2, 4.6, -1.6);
       group.add(flagPole, flagCloth);
+
+      // Palisade compound perimeter with front gate opening along +Z
+      const palisadeWallGeo = new THREE.BoxGeometry(16.6, 2.9, 0.55);
+      const backPalisade = new THREE.Mesh(palisadeWallGeo, postMat);
+      backPalisade.position.set(0, 1.45, -8.3);
+      const leftPalisade = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.9, 16.6), postMat);
+      leftPalisade.position.set(-8.3, 1.45, 0);
+      const rightPalisade = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.9, 16.6), postMat);
+      rightPalisade.position.set(8.3, 1.45, 0);
+      const frontLeftPalisade = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.9, 0.55), postMat);
+      frontLeftPalisade.position.set(-5.5, 1.45, 8.3);
+      const frontRightPalisade = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.9, 0.55), postMat);
+      frontRightPalisade.position.set(5.5, 1.45, 8.3);
+      const gateBeam = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.45, 0.55), postMat);
+      gateBeam.position.set(0, 3.85, 8.3);
+      [-2.75, 2.75].forEach((gx) => {
+        const gPost = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 4.1, 8), postMat);
+        gPost.position.set(gx, 2.05, 8.3);
+        const torch = new THREE.Mesh(
+          new THREE.SphereGeometry(0.22, 8, 6),
+          new THREE.MeshBasicMaterial({ color: 0xf97316 })
+        );
+        torch.position.set(gx, 4.2, 8.3);
+        group.add(gPost, torch);
+      });
+      group.add(backPalisade, leftPalisade, rightPalisade, frontLeftPalisade, frontRightPalisade, gateBeam);
+
+      // Guard Watchtower in northwest corner
+      const towerDeck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 3.2), postMat);
+      towerDeck.position.set(-5.8, 3.9, -5.8);
+      const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(2.7, 1.8, 4), bannerMat);
+      towerRoof.rotation.y = Math.PI / 4;
+      towerRoof.position.set(-5.8, 6.4, -5.8);
+      group.add(towerDeck, towerRoof);
+      [-1.3, 1.3].forEach((tx) => {
+        [-1.3, 1.3].forEach((tz) => {
+          const tLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 5.6, 6), postMat);
+          tLeg.position.set(-5.8 + tx, 2.8, -5.8 + tz);
+          group.add(tLeg);
+        });
+      });
+
+      // Syndicate Barracks Tent & Stacked Supply Crates
+      const tentMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.85 });
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.9, 4), tentMat);
+      tent.rotation.y = Math.PI / 4;
+      tent.position.set(5.4, 1.45, -5.2);
+      group.add(tent);
+      const crateGeo = new THREE.BoxGeometry(1.1, 1.0, 1.1);
+      [
+        [-5.2, 0.5, 4.8],
+        [-4.1, 0.5, 5.1],
+        [-4.7, 1.45, 4.95],
+        [5.2, 0.5, 4.4],
+      ].forEach(([cx, cy, cz]) => {
+        const crate = new THREE.Mesh(crateGeo, postMat);
+        crate.position.set(cx, cy, cz);
+        group.add(crate);
+      });
 
       const beaconMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), lockedBeaconMat.clone());
       beaconMesh.position.set(0, 4.75, 0);

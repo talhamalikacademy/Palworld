@@ -64,6 +64,9 @@ interface GameHudProps {
   onSparkFire?: () => void;
   onSkipIntro?: () => void;
   onDismissGuide?: () => void;
+  onBuyMerchant?: (itemKey: keyof GameHudSnapshot['inventory'], label: string, priceGold: number, batchQty: number) => void;
+  onSellMerchant?: (itemKey: keyof GameHudSnapshot['inventory'], qty: number) => void;
+  onBarterMerchant?: (dealId: string) => void;
   onConfirmBossCave: (accept: boolean) => void;
   onTouchMove: (nx: number, ny: number) => void;
   onTouchLook: (dx: number, dy: number) => void;
@@ -126,6 +129,9 @@ export function GameHud({
   onSparkFire,
   onSkipIntro,
   onDismissGuide,
+  onBuyMerchant,
+  onSellMerchant,
+  onBarterMerchant,
   onConfirmBossCave,
   onTouchMove,
   onTouchLook,
@@ -1144,6 +1150,49 @@ export function GameHud({
         </div>
       </div>
 
+      {/* Projected 3D Workbench Active Craft Timer Card */}
+      {hud.workbenchOverlay && (
+        <div
+          style={{ left: `${hud.workbenchOverlay.x * 100}%`, top: `${hud.workbenchOverlay.y * 100}%` }}
+          className="absolute -translate-x-1/2 -translate-y-full pb-2 pointer-events-none"
+        >
+          <div className="bg-slate-950/92 border border-amber-400/50 rounded-xl px-3 py-2 min-w-[215px] shadow-2xl space-y-1.5">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-amber-200 truncate">
+                  {hud.workbenchOverlay.itemLabel}
+                </div>
+                <div className="text-[10px] text-cyan-300 font-medium truncate">
+                  {hud.workbenchOverlay.workerName
+                    ? `${hud.workbenchOverlay.workerName} Crafting`
+                    : 'Crafting at Workbench'}
+                </div>
+              </div>
+              <span className="font-mono-num text-sm font-bold text-white shrink-0">
+                {String(Math.floor(Math.ceil(hud.workbenchOverlay.remainingSec) / 60)).padStart(2, '0')}:
+                {String(Math.ceil(hud.workbenchOverlay.remainingSec) % 60).padStart(2, '0')}
+              </span>
+            </div>
+            <div className="w-full h-2 bg-slate-800 rounded-sm overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-amber-400 to-cyan-400 transition-all"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      ((hud.workbenchOverlay.totalSec - hud.workbenchOverlay.remainingSec) /
+                        Math.max(1, hud.workbenchOverlay.totalSec)) *
+                        100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Projected 3D Egg Incubator Timer Cards */}
       {hud.incubatorOverlays.map((inc) => {
         const rem = Math.ceil(inc.remainingSec);
@@ -2032,35 +2081,155 @@ export function GameHud({
         </div>
       )}
 
-      {/* Town / Castle Guide NPC Dialogue Card */}
+      {/* Town / Castle Guide & Village Merchant Dialogue Card */}
       {hud.activeGuide && (
-        <div className="absolute bottom-36 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg px-3 pointer-events-auto">
-          <div className="bg-slate-950/95 border-2 border-amber-400/55 rounded-2xl p-4 shadow-2xl space-y-2.5">
+        <div className="absolute bottom-36 left-1/2 -translate-x-1/2 z-30 w-full max-w-xl px-3 pointer-events-auto">
+          <div className="bg-slate-950/95 border-2 border-amber-400/55 rounded-2xl p-4 shadow-2xl space-y-2.5 max-h-[64vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                  {hud.activeGuide.role}
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                  <span>{hud.activeGuide.role}</span>
+                  {hud.activeGuide.villageName && (
+                    <span className="text-emerald-300">· {hud.activeGuide.villageName}</span>
+                  )}
                 </div>
                 <h3 className="font-display text-lg font-bold text-amber-200 leading-tight">
                   {hud.activeGuide.name}
                 </h3>
               </div>
-              {onDismissGuide && (
-                <button
-                  type="button"
-                  onClick={onDismissGuide}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-white/15 cursor-pointer"
-                >
-                  Close [Esc]
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-xs font-mono-num font-bold text-amber-200">
+                  Gold: {hud.inventory.gold || 0}
+                </span>
+                {onDismissGuide && (
+                  <button
+                    type="button"
+                    onClick={onDismissGuide}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-white/15 cursor-pointer"
+                  >
+                    Close [Esc]
+                  </button>
+                )}
+              </div>
             </div>
             <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
               “{hud.activeGuide.dialogue}”
             </p>
-            <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 font-semibold">
+            <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 font-semibold">
               Next Tip: {hud.activeGuide.nextGoal}
             </div>
+
+            {hud.activeGuide.shopStock && hud.activeGuide.shopStock.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  Village Merchant Shop
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {hud.activeGuide.shopStock.map((item) => {
+                    const canAfford = (hud.inventory.gold || 0) >= item.priceGold;
+                    return (
+                      <button
+                        key={String(item.itemKey)}
+                        type="button"
+                        disabled={!canAfford || !onBuyMerchant}
+                        onClick={() => onBuyMerchant?.(item.itemKey, item.label, item.priceGold, item.batchQty)}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-colors ${
+                          canAfford
+                            ? 'bg-slate-900 hover:bg-emerald-950/70 border-emerald-400/40 text-slate-100 cursor-pointer'
+                            : 'bg-slate-900/50 border-white/10 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <span className="font-semibold truncate">
+                          +{item.batchQty} {item.label}
+                        </span>
+                        <span className="font-mono-num font-bold text-amber-300 shrink-0">
+                          {item.priceGold}G
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {hud.activeGuide.barterDeals && hud.activeGuide.barterDeals.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                  Fair Barter Trades
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {hud.activeGuide.barterDeals.map((deal) => (
+                    <button
+                      key={deal.id}
+                      type="button"
+                      onClick={() => onBarterMerchant?.(deal.id)}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-cyan-950/60 border border-cyan-400/35 text-xs text-slate-100 cursor-pointer"
+                    >
+                      <span className="truncate">{deal.giveLabel}</span>
+                      <span className="font-bold text-cyan-300 shrink-0">
+                        → +{deal.receiveQty} {deal.receiveLabel}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {onSellMerchant && (hud.activeGuide.shopStock || hud.activeGuide.barterDeals) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                <span className="text-[10.5px] font-semibold text-slate-400 mr-1">Sell Material:</span>
+                {(
+                  [
+                    ['wood', 'Wood (2G)'],
+                    ['stone', 'Stone (2G)'],
+                    ['leather', 'Leather (10G)'],
+                    ['wool', 'Wool (8G)'],
+                    ['coal', 'Coal (10G)'],
+                  ] as [keyof GameHudSnapshot['inventory'], string][]
+                ).map(([key, label]) => {
+                  const qty = hud.inventory[key] || 0;
+                  return (
+                    <button
+                      key={String(key)}
+                      type="button"
+                      disabled={qty < 1}
+                      onClick={() => onSellMerchant(key, 1)}
+                      className={`px-2 py-0.5 rounded border text-[10.5px] ${
+                        qty >= 1
+                          ? 'bg-slate-800 hover:bg-amber-900/50 border-amber-400/35 text-amber-200 cursor-pointer'
+                          : 'bg-slate-900/40 border-white/5 text-slate-600 cursor-not-allowed'
+                      }`}
+                    >
+                      {label} [{qty}]
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Mounted Pal Stamina / Grenadier / Flight Timer Gauge */}
+      {hud.mountedSpeciesId && !hud.activeGuide && (
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-950/85 border border-cyan-400/40 shadow-lg text-[11px] font-semibold text-slate-100">
+            <span className="text-amber-300 font-bold">
+              {hud.mountedSpeciesId === 'mossanda_lux'
+                ? 'Grenadier Panda · [LMB] Fire Grenades'
+                : hud.isRidingFlight
+                ? `Flying${typeof hud.mountFlightTimer === 'number' ? ` · ~${hud.mountFlightTimer}s` : ''}`
+                : 'Mounted'}
+            </span>
+            <div className="w-24 h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  (hud.mountStaminaPct ?? 100) < 25 ? 'bg-rose-400' : 'bg-cyan-400'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, hud.mountStaminaPct ?? 100))}%` }}
+              />
+            </div>
+            <span className="font-mono-num text-cyan-200">{hud.mountStaminaPct ?? 100}%</span>
           </div>
         </div>
       )}

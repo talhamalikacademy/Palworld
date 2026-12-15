@@ -323,6 +323,7 @@ export function getAnimeEyeTexture(
     lapure: { top: '#047857', mid: '#10b981', bot: '#6ee7b7', slit: false },
     anubis: { top: '#0369a1', mid: '#38bdf8', bot: '#e0f2fe', slit: true },
     grizzbolt: { top: '#334155', mid: '#f8fafc', bot: '#cbd5e1', slit: true },
+    mossanda_lux: { top: '#0369a1', mid: '#38bdf8', bot: '#fef08a', slit: false },
     mammorest: { top: '#92400e', mid: '#f59e0b', bot: '#fde68a', slit: false },
     explorer: customHex
       ? { top: '#0f172a', mid: customHex, bot: '#e2e8f0', slit: false }

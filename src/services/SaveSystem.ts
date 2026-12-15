@@ -127,6 +127,7 @@ export interface SavedGameState {
   openedJails: string[];
   openedChests: string[];
   collectedEggs: string[];
+  defeatedBossCaves?: string[];
   exploredCells: string[];
   unlockedTech: string[];
   paldeckCaught: Record<PalSpeciesId, number>;

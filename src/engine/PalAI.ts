@@ -119,6 +119,9 @@ export interface ActiveWorldPal {
   fleeTimer?: number;
   dizzyTimer?: number;
   shockTimer?: number;
+  freezeTimer?: number;
+  burnTimer?: number;
+  burnTickTimer?: number;
   hurtTimer?: number;
   activeSkillVfxName?: string;
   activeSkillVfxTimer?: number;
@@ -844,8 +847,16 @@ export class PalAIManager {
     });
   }
 
-  private ensureNearbyBiomePals(playerPos: THREE.Vector3, world: Archipelago, isNight: boolean) {
+  private ensureNearbyBiomePals(
+    playerPos: THREE.Vector3,
+    world: Archipelago,
+    isNight: boolean,
+    basePalboxPos: { x: number; z: number } | null = null
+  ) {
     if (Math.abs(playerPos.z - 48000) < 350) return;
+
+    const isInsidePlayerBase = (x: number, z: number) =>
+      Boolean(basePalboxPos && Math.hypot(x - basePalboxPos.x, z - basePalboxPos.z) < 46);
 
     // 1. Prune distant dynamic-streamed Pals cleanly
     for (let i = this.worldPals.length - 1; i >= 0; i--) {
@@ -876,7 +887,7 @@ export class PalAIManager {
         const dx = playerPos.x + Math.cos(ang) * dist;
         const dz = playerPos.z + Math.sin(ang) * dist;
         const gy = world.getGroundHeight(dx, dz);
-        if (gy >= 1.2 && gy <= 40 && Math.hypot(dx, dz - 42) > 18) {
+        if (gy >= 1.2 && gy <= 40 && Math.hypot(dx, dz - 42) > 18 && !isInsidePlayerBase(dx, dz)) {
           const bwNight = getBiomeWeights(dx, dz);
           const nearShore = gy <= 4.2 || bwNight.zephyr > 0.35 || bwNight.jade > 0.35;
           const nightChoice: PalSpeciesId = nearShore
@@ -923,19 +934,19 @@ export class PalAIManager {
       emerald: {
         small: isNight
           ? ['lamball', 'chikipi', 'cattiva', 'cremis', 'daedream', 'shadow_cat', 'gloopie', 'vixy', 'green_slime', 'lifmunk']
-          : ['lamball', 'chikipi', 'cattiva', 'cremis', 'vixy', 'green_slime', 'lifmunk'],
+          : ['lamball', 'chikipi', 'cattiva', 'cremis', 'vixy', 'green_slime', 'lifmunk', 'celaray'],
         medium: isNight
-          ? ['melpaca', 'eikthyrdeer', 'dinossom', 'selyne', 'foxparks', 'daedream', 'shadow_cat', 'gloopie', 'tanzee', 'beakon']
-          : ['melpaca', 'eikthyrdeer', 'dinossom', 'lifmunk', 'foxparks', 'tanzee', 'beakon'],
-        boss: ['mammorest', 'dinossom', 'knocklem', 'kingpaca'],
+          ? ['melpaca', 'eikthyrdeer', 'dinossom', 'selyne', 'foxparks', 'daedream', 'shadow_cat', 'gloopie', 'tanzee', 'beakon', 'mossanda_lux']
+          : ['melpaca', 'eikthyrdeer', 'dinossom', 'lifmunk', 'foxparks', 'tanzee', 'beakon', 'vanwyrm', 'ragnahawk', 'mossanda_lux'],
+        boss: ['mammorest', 'dinossom', 'knocklem', 'kingpaca', 'mossanda_lux'],
       },
       zephyr: {
         small: isNight
           ? ['fuack', 'pengullet', 'teafant', 'celaray', 'blue_slime', 'gloopie']
           : ['fuack', 'pengullet', 'teafant', 'celaray', 'blue_slime'],
         medium: isNight
-          ? ['croajiro', 'celaray_lux', 'fenglope', 'ragnahawk', 'beakon', 'gloopie']
-          : ['croajiro', 'celaray_lux', 'fenglope', 'ragnahawk', 'beakon'],
+          ? ['croajiro', 'celaray_lux', 'fenglope', 'ragnahawk', 'beakon', 'gloopie', 'mossanda_lux']
+          : ['croajiro', 'celaray_lux', 'fenglope', 'ragnahawk', 'beakon', 'vanwyrm', 'mossanda_lux'],
         boss: ['penking', 'penking_lux', 'fenglope'],
       },
       jade: {
@@ -985,7 +996,7 @@ export class PalAIManager {
         spawnedThisPass++;
         continue;
       }
-      if (Math.hypot(sx, sz - 42) < 18) {
+      if (Math.hypot(sx, sz - 42) < 18 || isInsidePlayerBase(sx, sz)) {
         spawnedThisPass++;
         continue;
       }
@@ -1173,6 +1184,11 @@ export class PalAIManager {
     this.spawnHerdCluster(world, 'selyne', 2, -370, -470, 11, 15, 10, true);
     this.spawnHerdCluster(world, 'knocklem', 2, 230, -260, 16, 22, 12, true);
     this.spawnHerdCluster(world, 'gorirat', 2, 106, -68, 10, 14, 9, true);
+    this.spawnHerdCluster(world, 'mossanda_lux', 2, -195, -340, 16, 22, 11, true);
+    // Winged Beakons, Vanwyrms & Ragnahawks soaring across Island 1
+    this.spawnAmbientFlyer(world, 'beakon', 12, -240, -180, 38, 18, 0.7);
+    this.spawnAmbientFlyer(world, 'ragnahawk', 14, 240, 160, 42, 20, 2.1);
+    this.spawnAmbientFlyer(world, 'vanwyrm', 15, -310, 210, 36, 21, 3.8);
     // Nocturnal Night-Only Guardians (hidden cleanly in daylight, glowing at night!)
     this.spawnHerdCluster(world, 'shadow_cat', 2, 76, -98, 7, 11, 9);
     this.spawnHerdCluster(world, 'gloopie', 2, JADE_POND_X - 18, JADE_POND_Z - 22, 7, 11, 8);
@@ -1384,19 +1400,24 @@ export class PalAIManager {
       pushTask(() => this.spawnHerdCluster(world, 'eikthyrdeer', 3, -95, -420, 14, 18, 14));
       pushTask(() => this.spawnHerdCluster(world, 'gorirat', 3, 72, -560, 18, 24, 14, true));
       pushTask(() => this.spawnHerdCluster(world, 'grizzbolt', 2, -45, -820, 22, 28, 12, true));
+      pushTask(() => this.spawnHerdCluster(world, 'mossanda_lux', 2, 65, -720, 24, 32, 12, true));
       // Goldenpine Anubis Peaks & Woodland Pine Trails (Images 1, 2 & 3!)
       pushTask(() => this.spawnHerdCluster(world, 'anubis', 3, -1320, -1080, 22, 29, 14, true));
       pushTask(() => this.spawnHerdCluster(world, 'lifmunk', 5, -1180, -960, 10, 15, 18));
       pushTask(() => this.spawnHerdCluster(world, 'melpaca', 3, 340, -340, 10, 15, 12));
       pushTask(() => this.spawnHerdCluster(world, 'jormuntide', 1, 1220, -720, 26, 34, 12, true));
-      // Flying Vanwyrms & Beakons soaring over Gorge Fortress, Red Canyon & Eastern Citadel (Images 4, 9 & 10!)
+      // Flying Vanwyrms, Ragnahawks, Sky Dragons & Beakons soaring over Gorge Fortress, Red Canyon, Sakura Shrine & Eastern Citadel
       pushTask(() => {
         this.spawnAmbientFlyer(world, 'vanwyrm', 20, -1650, 880, 42, 20, 0.3);
         this.spawnAmbientFlyer(world, 'vanwyrm', 21, -1620, 910, 34, 24, 3.1);
+        this.spawnAmbientFlyer(world, 'ragnahawk', 21, -980, -1550, 46, 22, 1.2);
+        this.spawnAmbientFlyer(world, 'beakon', 19, -980, -1550, 38, 18, 4.4);
+        this.spawnAmbientFlyer(world, 'sky_dragon', 24, 620, 480, 48, 24, 2.5);
         this.spawnAmbientFlyer(world, 'vanwyrm', 19, 1380, 980, 44, 22, 1.4);
         this.spawnAmbientFlyer(world, 'beakon', 22, 1380, 980, 40, 25, 4.1);
         this.spawnAmbientFlyer(world, 'beakon', 18, 360, -340, 36, 19, 0.9);
         this.spawnAmbientFlyer(world, 'beakon', 20, 1250, -750, 40, 20, 2.2);
+        this.spawnAmbientFlyer(world, 'ragnahawk', 22, 1250, -750, 44, 23, 5.1);
       });
       // Hostile Syndicate Outposts inside Emerald Continent
       pushTask(() => this.spawnBanditVillageGuards(world, 'crimson_outpost', -1650, 880, 4, 15));
@@ -2561,7 +2582,28 @@ export class PalAIManager {
       return;
     }
 
-    // 0f. Electric Shockwave / Spark Blast / Lightning Streak
+    // 0f. Electric Blast Punch / Shockwave / Spark Blast / Lightning Streak / Thunder Rail
+    if (lowerName.includes('blast punch')) {
+      caster.flurryTimer = 0.58;
+      caster.flurryHitsDone = 0;
+      caster.rollDirX = dx / dist;
+      caster.rollDirZ = dz / dist;
+      this.spawnProjectile(origin, dir, 38, Math.round(powerDmg * 1.15), 'Electric', isCasterComp, 30, false, caster.level, atkTier, {
+        shape: 'power_bomb',
+        radius: 0.55,
+        spinRate: 12,
+        aoeRadius: 4.4,
+        aoeColorHex: '#38bdf8',
+        shockSec: 2.8,
+        life: 0.9,
+        isAlpha: caster.isAlpha,
+      });
+      this.spawnShockwaveRing(caster.pos, '#facc15', 1.15, 0.42, 13);
+      this.spawnBurst(origin, '#38bdf8', 14);
+      soundFX.playAttack(true);
+      return;
+    }
+
     if (lowerName.includes('shockwave') || lowerName.includes('spark blast') || lowerName.includes('lightning streak')) {
       const isStreak = lowerName.includes('lightning streak');
       const spreads = isStreak ? [-0.14, 0, 0.14] : [0];
@@ -3363,6 +3405,33 @@ export class PalAIManager {
     return { chance, isBackThrow, isStunned };
   }
 
+  public fireMountedGrenadierLauncher(
+    originPos: THREE.Vector3,
+    aimDir: THREE.Vector3,
+    casterLevel: number,
+    casterAttack: number
+  ) {
+    const dir = aimDir.clone().normalize();
+    const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+    const dmg = Math.max(18, Math.round(casterAttack * 1.45));
+    [-0.45, 0.45].forEach((sideOffset) => {
+      const origin = originPos.clone().addScaledVector(right, sideOffset);
+      origin.y += 1.35;
+      this.spawnProjectile(origin, dir, 34, dmg, 'Electric', true, 24, false, casterLevel, 3, {
+        shape: 'power_bomb',
+        radius: 0.34,
+        spinRate: 10,
+        gravity: 14,
+        aoeRadius: 4.2,
+        aoeColorHex: '#38bdf8',
+        shockSec: 1.8,
+        life: 2.2,
+      });
+    });
+    this.spawnBurst(originPos.clone().add(new THREE.Vector3(0, 1.4, 0)), '#facc15', 10);
+    soundFX.playAttack(true);
+  }
+
   public playerMeleeAttack(
     playerPos: THREE.Vector3,
     playerYaw: number,
@@ -3598,11 +3667,32 @@ export class PalAIManager {
       }
     }
 
-    // Apply Stun buildup (Titans immune to stagger)
+    // Apply Stun buildup + Elemental Effects (Freeze on Ice, Burn on Fire, Shock on Electric)
     if (!defStats.staggerImmune && pal.hp > 0 && stunPower >= (pal.isAlpha ? 45 : 30)) {
       pal.stunTimer = pal.isAlpha ? 2.5 : 4.5;
       tag = tag ?? 'STUNNED!';
       col = '#fde047';
+    }
+    if (pal.hp > 0) {
+      if (element === 'Ice') {
+        const prevFreeze = pal.freezeTimer ?? 0;
+        pal.freezeTimer = pal.isAlpha ? 2.8 : 4.6;
+        if (prevFreeze <= 0.1) {
+          this.addDamagePopup(pal.pos, 'FROZEN!', '#67e8f9', 1.08);
+          this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), '#a5f3fc', 10);
+        }
+      } else if (element === 'Fire') {
+        const prevBurn = pal.burnTimer ?? 0;
+        pal.burnTimer = pal.isAlpha ? 3.6 : 5.2;
+        if (prevBurn <= 0.1) {
+          pal.burnTickTimer = 0.75;
+          this.addDamagePopup(pal.pos, 'BURN!', '#fb923c', 1.06);
+          this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), '#f97316', 10);
+        }
+      } else if (element === 'Electric' && (pal.shockTimer ?? 0) <= 0.1 && (rawDmg >= 14 || fromPlayerTeam)) {
+        pal.shockTimer = pal.isAlpha ? 1.3 : 2.1;
+        this.addDamagePopup(pal.pos, 'SHOCK!', '#facc15', 1.0);
+      }
     }
 
     soundFX.playHit(tag === 'SUPER!' || tag === 'HEADSHOT!');
@@ -3992,7 +4082,7 @@ export class PalAIManager {
     this.streamCheckTick++;
     if (this.streamCheckTick >= 28) {
       this.streamCheckTick = 0;
-      this.ensureNearbyBiomePals(playerPos, world, isNight);
+      this.ensureNearbyBiomePals(playerPos, world, isNight, basePalboxPos);
     }
     if (this.lastPlayerTargetNodeTimer > 0) {
       this.lastPlayerTargetNodeTimer = Math.max(0, this.lastPlayerTargetNodeTimer - dt);
@@ -4242,6 +4332,33 @@ export class PalAIManager {
         continue;
       }
 
+      // Tick Burn DoT & Ice Freeze slow cleanly
+      if (p.burnTimer && p.burnTimer > 0) {
+        p.burnTimer -= dt;
+        p.burnTickTimer = (p.burnTickTimer ?? 0.75) - dt;
+        if (p.burnTickTimer <= 0) {
+          p.burnTickTimer = 0.85;
+          const burnDmg = Math.max(3, Math.round(p.maxHp * (p.isAlpha ? 0.025 : 0.045)));
+          p.hp = Math.max(0, p.hp - burnDmg);
+          this.spawnBurst(_tmpVec.set(p.pos.x, p.pos.y + 0.85, p.pos.z), '#f97316', 5);
+          this.addDamagePopup(p.pos, `-${burnDmg}`, '#fb923c', 0.92, 'BURN');
+          if (p.hp <= 0) {
+            p.isDead = true;
+            p.deathFadeTimer = p.isStranger ? 3.0 : 8.0;
+            p.respawnTimer = p.isStranger ? 999999 : p.isAlpha ? 60 : 12;
+            continue;
+          }
+        }
+      }
+      let freezeSpeedMult = 1.0;
+      if (p.freezeTimer && p.freezeTimer > 0) {
+        p.freezeTimer -= dt;
+        freezeSpeedMult = 0.14;
+        if ((idx + this.aiTick) % 3 === 0) {
+          this.spawnBurst(_tmpVec.set(p.pos.x, p.pos.y + 0.75, p.pos.z), '#a5f3fc', 2);
+        }
+      }
+
       if ((p.hurtTimer ?? 0) > 0) p.hurtTimer = Math.max(0, p.hurtTimer! - dt);
       if ((p.activeSkillVfxTimer ?? 0) > 0) p.activeSkillVfxTimer = Math.max(0, p.activeSkillVfxTimer! - dt);
 
@@ -4349,6 +4466,15 @@ export class PalAIManager {
 
       const spec = PAL_SPECIES[p.speciesId];
 
+      // Strictly hide nocturnal night-only Pals in daytime so Day/Night spawns feel alive
+      if (!isNight && spec.nightOnly && !p.isAlpha && !p.isBossCaveGuardian && p.aiState === 'wander') {
+        p.rig.root.visible = false;
+        continue;
+      }
+      if (!p.rig.root.visible && !p.hiddenForCapture) {
+        p.rig.root.visible = true;
+      }
+
       // Wild Pals & overworld Alphas stay neutral until attacked; Strangers, Raiders & Cave Guardians are hostile
       if (p.isBossCaveGuardian) {
         if (distToPlayer < 44) p.aiState = 'aggro';
@@ -4434,22 +4560,29 @@ export class PalAIManager {
         const strafeZ = dirX * strafeSign;
 
         if (dist > band.desiredDist) {
-          moveSpeed = spec.speed * (p.isRaider || p.isBossCaveGuardian ? 0.92 : 0.78);
+          moveSpeed = spec.speed * (p.isRaider || p.isBossCaveGuardian ? 0.92 : 0.78) * freezeSpeedMult;
           nextX += (dirX + strafeX * 0.28) * moveSpeed * dt;
           nextZ += (dirZ + strafeZ * 0.28) * moveSpeed * dt;
         } else if (dist < band.minDist) {
-          // Ranged standoff backpedal + lateral circle so fighters do NOT clump body-to-body
-          moveSpeed = spec.speed * 0.65;
-          nextX += (-dirX * 0.82 + strafeX * 0.55) * moveSpeed * dt;
-          nextZ += (-dirZ * 0.82 + strafeZ * 0.55) * moveSpeed * dt;
+          const canBackpedal = p.isAlpha || p.level > 12 || getPalSizeTier(p.speciesId, p.isAlpha, p.level) >= 3;
+          if (canBackpedal) {
+            moveSpeed = spec.speed * 0.65 * freezeSpeedMult;
+            nextX += (-dirX * 0.82 + strafeX * 0.55) * moveSpeed * dt;
+            nextZ += (-dirZ * 0.82 + strafeZ * 0.55) * moveSpeed * dt;
+          } else {
+            // Low-level / small Pals hold melee stance instead of backpedaling out of stick reach
+            moveSpeed = spec.speed * 0.28 * freezeSpeedMult;
+            nextX += strafeX * 0.45 * moveSpeed * dt;
+            nextZ += strafeZ * 0.45 * moveSpeed * dt;
+          }
         } else {
           // Comfortable skill firing orbit
-          moveSpeed = spec.speed * 0.42;
+          moveSpeed = spec.speed * 0.42 * freezeSpeedMult;
           nextX += strafeX * moveSpeed * dt;
           nextZ += strafeZ * moveSpeed * dt;
         }
 
-        p.attackCooldown -= dt;
+        p.attackCooldown -= dt * freezeSpeedMult;
         if (p.attackCooldown <= 0 && dist < band.maxCastDist) {
           p.attackCooldown = p.isAlpha ? 1.65 : 2.15;
           if ((spec.activeSkills?.length ?? 0) > 0) {
@@ -4472,6 +4605,24 @@ export class PalAIManager {
           }
         }
       } else {
+        // Keep passive wild Pals outside the player's base perimeter
+        if (
+          basePalboxPos &&
+          !p.isRaider &&
+          !p.isStranger &&
+          !p.isBossCaveGuardian &&
+          !p.isIntroPal
+        ) {
+          const bdx = p.pos.x - basePalboxPos.x;
+          const bdz = p.pos.z - basePalboxPos.z;
+          const bDist = Math.hypot(bdx, bdz);
+          if (bDist < 42) {
+            const awayX = bDist > 0.1 ? bdx / bDist : 1;
+            const awayZ = bDist > 0.1 ? bdz / bDist : 0;
+            p.wanderTarget.set(basePalboxPos.x + awayX * 54, p.homePos.y, basePalboxPos.z + awayZ * 54);
+            p.wanderTimer = 3.5;
+          }
+        }
         p.wanderTimer -= stepDt;
         if (p.wanderTimer <= 0) {
           const rollIdle = Math.random();
@@ -4522,7 +4673,7 @@ export class PalAIManager {
         const dz = p.wanderTarget.z - p.pos.z;
         const d = Math.hypot(dx, dz);
         if (d > 0.9) {
-          moveSpeed = spec.speed * 0.36;
+          moveSpeed = spec.speed * 0.36 * freezeSpeedMult;
           p.yaw = Math.atan2(dx, dz);
           nextX += (dx / d) * moveSpeed * stepDt;
           nextZ += (dz / d) * moveSpeed * stepDt;
@@ -4852,13 +5003,18 @@ export class PalAIManager {
           }
         }
       } else {
-        // Out of combat: assist hammering nearby incomplete blueprints OR help break nearby resource nodes
+        // Out of combat: assist Workbench Crafting OR hammering blueprints OR breaking resource nodes
+        const isCompBenchWorker = Boolean(
+          this.workbenchCraftWorkerUid &&
+            c.linkedPalUid === this.workbenchCraftWorkerUid &&
+            this.workbenchCraftPos
+        );
         const nearbyBp =
-          this.commandMode !== 'passive' && distToPlayer <= 20
+          !isCompBenchWorker && this.commandMode !== 'passive' && distToPlayer <= 20
             ? baseBuilder.getIncompleteBlueprintsNear(playerPos.x, playerPos.z, 14)[0] ?? null
             : null;
         const assistNode =
-          !nearbyBp && this.commandMode !== 'passive' && distToPlayer <= 20
+          !isCompBenchWorker && !nearbyBp && this.commandMode !== 'passive' && distToPlayer <= 20
             ? this.findBestHarvestNode(
                 playerPos.x,
                 playerPos.z,
@@ -4869,7 +5025,19 @@ export class PalAIManager {
               )
             : null;
 
-        if (nearbyBp) {
+        if (isCompBenchWorker && this.workbenchCraftPos) {
+          const dx = this.workbenchCraftPos.x - c.pos.x;
+          const dz = this.workbenchCraftPos.z - c.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          c.yaw = Math.atan2(dx, dz);
+          if (d > 1.85) {
+            moveSpeed = spec.speed * 0.92;
+            nextCX += (dx / d) * moveSpeed * dt;
+            nextCZ += (dz / d) * moveSpeed * dt;
+          } else {
+            isCompHelping = true;
+          }
+        } else if (nearbyBp) {
           const dx = nearbyBp.x - c.pos.x;
           const dz = nearbyBp.z - c.pos.z;
           const d = Math.hypot(dx, dz) || 1;
@@ -4991,6 +5159,12 @@ export class PalAIManager {
           : 'idle';
       animatePalRig(c.rig, moveSpeed, compAttack, isCompHelping, elapsed + cIdx * 0.7, {
         isCritical: compCrit,
+        isCrafting: Boolean(
+          this.workbenchCraftWorkerUid &&
+            c.linkedPalUid === this.workbenchCraftWorkerUid &&
+            this.workbenchCraftPos &&
+            Math.hypot(c.pos.x - this.workbenchCraftPos.x, c.pos.z - this.workbenchCraftPos.z) <= 2.1
+        ),
         isEating: (c.eatingTimer ?? 0) > 0,
         activeSkillName: (c.activeSkillVfxTimer ?? 0) > 0 ? c.activeSkillVfxName : undefined,
         level: c.level,
@@ -5061,15 +5235,18 @@ export class PalAIManager {
       let nextWX = w.pos.x;
       let nextWZ = w.pos.z;
 
-      // 1. Defend camp automatically only if active Raiders/hostiles threaten camp perimeter
-      const nearbyRaider = this.worldPals.find(
-        (r) =>
-          !r.isDead &&
-          r.hp > 0 &&
-          r.aiState === 'aggro' &&
-          (r.isRaider || r.isStranger || Math.hypot(r.pos.x - w.homePos.x, r.pos.z - w.homePos.z) < 18) &&
-          Math.hypot(r.pos.x - w.homePos.x, r.pos.z - w.homePos.z) < 32
-      );
+      // 1. Defend camp automatically if Raiders, Strangers, aggro hostiles, or trespassing wild Pals enter base perimeter
+      const nearbyRaider = this.worldPals.find((r) => {
+        if (r.isDead || r.hp <= 0 || r.hiddenForCapture || r.isBossCaveGuardian || r.isIntroPal || r.isSkyFlyer) {
+          return false;
+        }
+        const distFromHome = Math.hypot(r.pos.x - w.homePos.x, r.pos.z - w.homePos.z);
+        return (
+          (r.aiState === 'aggro' && distFromHome < 38) ||
+          ((r.isRaider || r.isStranger) && distFromHome < 36) ||
+          distFromHome < 24
+        );
+      });
       if (nearbyRaider) {
         w.workStatus = 'Defending';
         const dx = nearbyRaider.pos.x - w.pos.x;
@@ -5851,6 +6028,11 @@ export class PalAIManager {
             if (wp.pos.distanceTo(pt.pos) <= pt.aoeRadius) {
               this.damageWildPal(wp, pt.damage, pt.element, true, 40, false, pt.attackerLevel, pt.attackerTier, pt.pos);
               if (pt.element === 'Electric' && wp.hp > 0) wp.shockTimer = 2.6;
+              if (pt.element === 'Ice' && wp.hp > 0) wp.freezeTimer = wp.isAlpha ? 2.8 : 4.5;
+              if (pt.element === 'Fire' && wp.hp > 0) {
+                wp.burnTimer = wp.isAlpha ? 3.5 : 5.0;
+                wp.burnTickTimer = 0.7;
+              }
             }
           }
         } else if (playerPos.distanceTo(pt.pos) <= pt.aoeRadius) {

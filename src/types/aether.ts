@@ -187,6 +187,8 @@ export interface IslandConfig {
   levelRange: [number, number];
   mapColor: string;
   accentColor: string;
+  lockedByDefault?: boolean;
+  unlockHint?: string;
 }
 
 export interface ClusterHub {
@@ -231,12 +233,12 @@ export function normalizeIslandId(id: string): IslandId {
   return 'emerald_ruins';
 }
 
-// Four monumental Wildbound islands: a massive Emerald Sanctuary starter continent + Frostcrown + Cinderpeak + Sunspire Archipelago
+// Four Wildbound Islands: Island 1 (Green Haven) is fully open; Islands 2-4 remain locked until Island 1 Bosses fall
 export const ISLANDS: IslandConfig[] = [
   {
     id: 'emerald_ruins',
-    name: 'Emerald Sanctuary',
-    subtitle: 'Lv 1-35 Vast Archipelago Continent (Beaches, Pine Forests, Cascades & Canyons)',
+    name: 'Green Haven',
+    subtitle: 'Island 1 • Lv 1-35 Open World (Villages, Beaches, Waterfalls, Hills & Bosses)',
     biomeKind: 'emerald',
     col: 1,
     row: 1,
@@ -249,11 +251,12 @@ export const ISLANDS: IslandConfig[] = [
     levelRange: [1, 35],
     mapColor: '#4ade80',
     accentColor: '#34d399',
+    lockedByDefault: false,
   },
   {
     id: 'frostcrown',
-    name: 'Astral Frostlands',
-    subtitle: 'Lv 24-50 Frozen Tundra & Alpine Glaciers',
+    name: 'Frost Peak',
+    subtitle: 'Island 2 • LOCKED (Defeat Green Haven Bosses to unlock)',
     biomeKind: 'frost',
     col: 1,
     row: 0,
@@ -266,11 +269,13 @@ export const ISLANDS: IslandConfig[] = [
     levelRange: [24, 50],
     mapColor: '#e2e8f0',
     accentColor: '#67e8f9',
+    lockedByDefault: true,
+    unlockHint: 'Defeat Forest Giant & Sand Guard on Green Haven',
   },
   {
     id: 'cinderpeak',
-    name: 'Mount Obsidian',
-    subtitle: 'Lv 28-55 Volcanic Caldera & Ember Ridges',
+    name: 'Fire Volcano',
+    subtitle: 'Island 3 • LOCKED (Defeat Green Haven Bosses to unlock)',
     biomeKind: 'cinder',
     col: 0,
     row: 2,
@@ -283,11 +288,13 @@ export const ISLANDS: IslandConfig[] = [
     levelRange: [28, 55],
     mapColor: '#f87171',
     accentColor: '#fb7185',
+    lockedByDefault: true,
+    unlockHint: 'Defeat Forest Giant & Sand Guard on Green Haven',
   },
   {
     id: 'sunspire_desert',
-    name: 'Sunspire Archipelago',
-    subtitle: 'Lv 20-48 Golden Dunes & Crystal Oases',
+    name: 'Golden Sand',
+    subtitle: 'Island 4 • LOCKED (Defeat Green Haven Bosses to unlock)',
     biomeKind: 'desert',
     col: 2,
     row: 1,
@@ -300,8 +307,19 @@ export const ISLANDS: IslandConfig[] = [
     levelRange: [20, 48],
     mapColor: '#f59e0b',
     accentColor: '#fde047',
+    lockedByDefault: true,
+    unlockHint: 'Defeat Forest Giant & Sand Guard on Green Haven',
   },
 ];
+
+export function isIslandLocked(islandId: IslandId, defeatedBossCaves: string[] = []): boolean {
+  const norm = normalizeIslandId(islandId);
+  if (norm === 'emerald_ruins') return false;
+  return !(
+    defeatedBossCaves.includes('cave_anubis') &&
+    defeatedBossCaves.includes('cave_mammorest')
+  );
+}
 
 export const CLUSTER_HUBS: ClusterHub[] = ISLANDS.map((isl) => ({
   clusterId: isl.clusterId,
@@ -347,126 +365,126 @@ export interface ShrineConfig {
 export const SHRINE_CONFIGS: ShrineConfig[] = [
   {
     id: 'ruins_plaza',
-    name: 'Emerald Beach Ruins',
+    name: 'Starter Beach',
     islandId: 'emerald_ruins',
     x: 14,
     z: 12,
   },
   {
     id: 'shrine_emerald_village',
-    name: 'Emerald Crossroads Village',
+    name: 'Green Village',
     islandId: 'emerald_ruins',
     x: -120,
     z: -140,
   },
   {
     id: 'shrine_emerald_castle',
-    name: 'Eastern Stone Citadel',
+    name: 'Stone Fort',
     islandId: 'emerald_ruins',
     x: 360,
     z: -340,
   },
   {
     id: 'shrine_coral_resort',
-    name: 'Coral Tide Resort Cove',
+    name: 'Coral Harbor',
     islandId: 'emerald_ruins',
     x: 1250,
     z: -750,
   },
   {
     id: 'shrine_cascade_fortress',
-    name: 'Cascade Gorge Fortress',
+    name: 'Waterfall Camp',
     islandId: 'emerald_ruins',
     x: 1380,
     z: 980,
   },
   {
     id: 'shrine_goldenpine_peaks',
-    name: 'Goldenpine Anubis Peaks',
+    name: 'Pine Hills',
     islandId: 'emerald_ruins',
     x: -1320,
     z: -1080,
   },
   {
     id: 'shrine_emerald_west',
-    name: 'Sakura Torii Village',
+    name: 'Sakura Shrine',
     islandId: 'emerald_ruins',
     x: -980,
     z: -1550,
   },
   {
     id: 'shrine_emerald_jade',
-    name: 'Turquoise Marsh Lagoon',
+    name: 'Blue Lake',
     islandId: 'emerald_ruins',
     x: 620,
     z: 480,
   },
   {
     id: 'shrine_crimson_canyon',
-    name: 'Crimson Canyon Outpost',
+    name: 'Red Canyon',
     islandId: 'emerald_ruins',
     x: -1650,
     z: 880,
   },
   {
     id: 'shrine_emerald_southwest',
-    name: 'Western Pink-Sand Cove',
+    name: 'Pink Beach',
     islandId: 'emerald_ruins',
     x: -1480,
     z: -320,
   },
   {
     id: 'shrine_emerald_vault',
-    name: 'Sovereign World-Tree Overlook',
+    name: 'Giant Tree',
     islandId: 'emerald_ruins',
     x: 80,
     z: -2450,
   },
   {
     id: 'shrine_frostcrown',
-    name: 'Astral Frostlands',
+    name: 'Frost Peak',
     islandId: 'frostcrown',
     x: 600,
     z: -7800,
   },
   {
     id: 'shrine_frost_citadel',
-    name: 'Frostcrown Alpine Citadel',
+    name: 'Ice Fort',
     islandId: 'frostcrown',
     x: 920,
     z: -8080,
   },
   {
     id: 'shrine_cinderpeak',
-    name: 'Mount Obsidian',
+    name: 'Fire Mountain',
     islandId: 'cinderpeak',
     x: -7600,
     z: 6200,
   },
   {
     id: 'shrine_cinder_keep',
-    name: 'Obsidian Ashgate Stronghold',
+    name: 'Lava Keep',
     islandId: 'cinderpeak',
     x: -7950,
     z: 6460,
   },
   {
     id: 'shrine_sunspire_desert',
-    name: 'Sunspire Crystal Oasis',
+    name: 'Desert Oasis',
     islandId: 'sunspire_desert',
     x: 8200,
     z: -2200,
   },
   {
     id: 'shrine_sunspire_town',
-    name: 'Sunspire Grand Bazaar',
+    name: 'Sand Bazaar',
     islandId: 'sunspire_desert',
     x: 8520,
     z: -2420,
   },
   {
     id: 'shrine_sunspire_fortress',
-    name: 'Sandstone Canyon Keep',
+    name: 'Dune Keep',
     islandId: 'sunspire_desert',
     x: 7880,
     z: -1960,
@@ -491,40 +509,40 @@ const DESERT_C = getCoreIslandCoords('sunspire_desert', 8200, -2200);
 export const STRANGER_CAMPS: StrangerCampConfig[] = [
   {
     id: 'camp_emerald_east',
-    name: 'East Forest Stranger Jail',
+    name: 'East Forest Poacher Compound',
     x: 118,
     z: 42,
-    guardCount: 3,
+    guardCount: 5,
     guardLevel: 6,
     rewardSpeciesId: 'foxparks',
     rewardLevel: 12,
   },
   {
     id: 'camp_emerald_west',
-    name: 'West Meadow Stranger Jail',
+    name: 'West Meadow Poacher Base',
     x: -145,
     z: -62,
-    guardCount: 3,
+    guardCount: 5,
     guardLevel: 10,
     rewardSpeciesId: 'tanzee',
     rewardLevel: 18,
   },
   {
     id: 'camp_emerald_north_ruins',
-    name: 'Northern Ruins Heavy Cage',
+    name: 'North Fortress Poacher Base',
     x: -210,
     z: -520,
-    guardCount: 4,
+    guardCount: 6,
     guardLevel: 20,
     rewardSpeciesId: 'anubis',
     rewardLevel: 26,
   },
   {
     id: 'camp_emerald_south',
-    name: 'Southern Grove Gorilla Jail',
+    name: 'South Grove Poacher Base',
     x: 260,
     z: 490,
-    guardCount: 4,
+    guardCount: 6,
     guardLevel: 22,
     rewardSpeciesId: 'gorirat',
     rewardLevel: 28,
@@ -873,7 +891,7 @@ export const PAL_SPECIES_LIST: PalSpeciesSpec[] = Object.values(PAL_SPECIES);
 export function isBipedCrafterSpecies(speciesId: PalSpeciesId): boolean {
   const sp = PAL_SPECIES[speciesId];
   if (!sp) return false;
-  return sp.bodyArchetype === 'biped' && (sp.workSuitability.handiwork ?? 0) > 0;
+  return sp.bodyArchetype === 'biped';
 }
 
 export interface CalculatedPalStats {
@@ -2045,27 +2063,31 @@ export interface ActiveCookJob {
 }
 
 export function getCraftDurationSec(kind: ActiveCraftJob['kind'], itemId: string, count = 1): number {
-  let base = 4;
+  let base = 6;
   if (kind === 'sphere') {
-    if (itemId === 'standard') base = 4;
-    else if (itemId === 'mega') base = 9;
-    else if (itemId === 'giga') base = 14;
-    else if (itemId === 'ultra') base = 22;
-    else if (itemId === 'dark') base = 16;
-    else if (itemId === 'travel') base = 12;
+    if (itemId === 'standard') base = 12;
+    else if (itemId === 'mega') base = 16;
+    else if (itemId === 'giga') base = 24;
+    else if (itemId === 'ultra') base = 32;
+    else if (itemId === 'dark') base = 26;
+    else if (itemId === 'travel') base = 18;
   } else if (kind === 'weapon') {
-    if (itemId === 'club' || itemId === 'torch') base = 4;
-    else if (itemId === 'axe' || itemId === 'pickaxe' || itemId === 'spear') base = 8;
-    else if (itemId === 'bow' || itemId === 'fire_bow' || itemId === 'shock_baton') base = 12;
-    else base = 20;
+    if (itemId === 'club' || itemId === 'torch') base = 6;
+    else if (itemId === 'axe' || itemId === 'pickaxe' || itemId === 'spear') base = 12;
+    else if (itemId === 'bow' || itemId === 'fire_bow' || itemId === 'shock_baton') base = 18;
+    else if (itemId === 'musket') base = 28;
+    else if (itemId === 'handgun') base = 38;
+    else if (itemId === 'assault_rifle') base = 52;
+    else base = 24;
   } else if (kind === 'gear') {
-    if (itemId === 'cloth_armor' || itemId === 'ground_saddle') base = 10;
-    else if (itemId === 'pelt_armor' || itemId === 'glider_pro') base = 15;
-    else base = 22;
+    if (itemId === 'cloth_armor' || itemId === 'ground_saddle') base = 24;
+    else if (itemId === 'pelt_armor' || itemId === 'glider_pro') base = 32;
+    else if (itemId === 'sky_saddle' || itemId === 'metal_armor') base = 42;
+    else base = 30;
   } else {
-    base = itemId === 'gunpowder' ? 7 : 5;
+    base = itemId === 'gunpowder' ? 10 : 7;
   }
-  return Math.max(3, Math.round(base * Math.max(1, count)));
+  return Math.max(4, Math.round(base * Math.max(1, count)));
 }
 
 export interface PalInstance {
@@ -2389,6 +2411,18 @@ export interface GameHudSnapshot {
   activeCraftJob?: ActiveCraftJob | null;
   activeCookJob?: ActiveCookJob | null;
   craftBenchWorkerUid?: string | null;
+  workbenchOverlay?: {
+    itemLabel: string;
+    remainingSec: number;
+    totalSec: number;
+    workerName: string | null;
+    x: number;
+    y: number;
+  } | null;
+  unlockedIslands?: IslandId[];
+  mountStaminaPct?: number;
+  mountFlightTimer?: number;
+  defeatedBossCaves?: string[];
   bossCaveGateInfo?: {
     allowed: boolean;
     reason: string | null;

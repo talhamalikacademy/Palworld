@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, Home, LocateFixed, Lock, RotateCcw, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { GameHudSnapshot, ISLANDS, PalSpeciesId, SHRINE_CONFIGS } from '../types/aether';
+import { GameHudSnapshot, ISLANDS, PalSpeciesId, SHRINE_CONFIGS, isIslandLocked } from '../types/aether';
 import {
   SAKURA_MAP_BOUNDS,
   WORLD_MAP_BOUNDS,
@@ -19,10 +19,10 @@ interface WorldMapModalProps {
   onClose: () => void;
 }
 
-const MAP_W = 1120;
-const MAP_H = 880;
+const MAP_W = 1680;
+const MAP_H = 1320;
 const ASPECT_H_OVER_W = MAP_H / MAP_W;
-const MIN_SPAN_X = 680;
+const MIN_SPAN_X = 520;
 const MAX_SPAN_X = WORLD_MAP_BOUNDS.spanX; // 13600 full archipelago
 
 const CORE_ISLAND_IDS = new Set([
@@ -151,9 +151,15 @@ export function WorldMapModal({
     spanX: Number(SAKURA_MAP_BOUNDS.spanX),
   });
   const [isDragging, setIsDragging] = useState(false);
+  const [unrolled, setUnrolled] = useState(false);
   const [travelWarning, setTravelWarning] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(() => isWorldMapBaked());
   const [bakePct, setBakePct] = useState(() => getWorldMapBakeProgress());
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setUnrolled(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
 
   const travelBalls = hud.inventory.spheresTravel || 0;
   const exploredSet = useMemo(() => new Set(hud.exploredCells), [hud.exploredCells]);
@@ -245,25 +251,43 @@ export function WorldMapModal({
     [clampCamera]
   );
 
-  const handleFocusSakura = () => {
+  const handleFocusSakura = useCallback(() => {
     setCam({
       x: Number(SAKURA_MAP_BOUNDS.centerX),
       z: Number(SAKURA_MAP_BOUNDS.centerZ),
       spanX: Number(SAKURA_MAP_BOUNDS.spanX),
     });
-  };
+  }, []);
 
-  const handleFocusFullWorld = () => {
+  const handleFocusFullWorld = useCallback(() => {
     setCam({
       x: Number(WORLD_MAP_BOUNDS.centerX),
       z: Number(WORLD_MAP_BOUNDS.centerZ),
       spanX: Number(WORLD_MAP_BOUNDS.spanX),
     });
-  };
+  }, []);
 
-  const handleFocusPlayer = () => {
-    setCam((prev) => clampCamera(hud.playerX, hud.playerZ, Math.min(prev.spanX, 1800)));
-  };
+  const handleFocusPlayer = useCallback(() => {
+    setCam((prev) => clampCamera(hud.playerX, hud.playerZ, Math.min(prev.spanX, 1500)));
+  }, [clampCamera, hud.playerX, hud.playerZ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === '1') {
+        handleFocusPlayer();
+      } else if (e.key === '2') {
+        handleFocusSakura();
+      } else if (e.key === '3') {
+        handleFocusFullWorld();
+      } else if (e.key === '+' || e.key === '=') {
+        applyZoomFactor(0.75);
+      } else if (e.key === '-' || e.key === '_') {
+        applyZoomFactor(1.32);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [applyZoomFactor, handleFocusFullWorld, handleFocusPlayer, handleFocusSakura]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-map-interactive="true"]')) return;
@@ -325,110 +349,13 @@ export function WorldMapModal({
   );
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[3px] px-2 sm:px-6 py-3 select-none overflow-hidden">
-      {/* Floating Sleek Glass Top Control Bar (Outside Map Sheet so Map stays pure & unobstructed) */}
-      <div className="relative z-40 w-full max-w-[1160px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 mb-2 rounded-2xl bg-slate-950/85 border border-amber-200/20 shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-md">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <h2 className="font-display text-sm sm:text-base font-extrabold tracking-wide text-amber-200 whitespace-nowrap">
-            Explorer&apos;s World Map
-          </h2>
-          <div className="hidden md:flex items-center gap-2 text-xs text-slate-300 font-mono-num">
-            <span className="font-bold text-amber-300">{hud.currentIsland.name}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {Math.round(hud.playerX)}, {Math.round(hud.playerZ)}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold text-cyan-300">
-              Teleporters {hud.discoveredShrines.length}/{SHRINE_CONFIGS.length}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={travelBalls > 0 ? 'font-bold text-emerald-300' : 'font-bold text-rose-300'}>
-              Travel Balls {travelBalls}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {travelBalls <= 0 ? (
-            <span className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300/90 whitespace-nowrap mr-1">
-              <Lock className="w-3 h-3" />
-              Craft Travel Ball [X] to Fast-Travel
-            </span>
-          ) : (
-            <span className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 whitespace-nowrap mr-1">
-              <Sparkles className="w-3 h-3" />
-              {canFastTravel ? 'Click Teleporter or Base to Warp' : 'Click Unlocked Teleporter to Warp'}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={handleFocusPlayer}
-            title="Center on Player"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-medium text-amber-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-          >
-            <LocateFixed className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden sm:inline">Me</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleFocusSakura}
-            title="Default Sakurajima Island View"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-medium text-amber-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-pink-300" />
-            <span className="hidden sm:inline">Sakurajima</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleFocusFullWorld}
-            title="Zoom Out to Full Archipelago"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-medium text-amber-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Globe className="w-3.5 h-3.5 text-cyan-300" />
-            <span className="hidden sm:inline">Full World</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => applyZoomFactor(1.32)}
-            title="Zoom Out"
-            aria-label="Zoom Out"
-            className="flex items-center px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-amber-100 text-xs font-semibold cursor-pointer"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-
-          <span className="w-11 text-center text-xs font-mono-num font-bold text-amber-200 tabular-nums">
-            {zoomRatio.toFixed(1)}x
-          </span>
-
-          <button
-            type="button"
-            onClick={() => applyZoomFactor(0.75)}
-            title="Zoom In"
-            aria-label="Zoom In"
-            className="flex items-center px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-amber-100 text-xs font-semibold cursor-pointer"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Map"
-            className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white cursor-pointer ml-1 transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* First-Person Held-in-Both-Hands Map Stage */}
-      <div className="relative flex-1 w-full max-w-[1260px] flex items-center justify-center min-h-0">
+    <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/35 backdrop-blur-[2px] px-1 sm:px-4 py-2 select-none overflow-hidden">
+      {/* First-Person Held-in-Both-Hands Animated Unfolding Map Stage (zero external box) */}
+      <div
+        className={`relative flex-1 w-full max-w-[1340px] flex items-center justify-center min-h-0 transition-all duration-300 ease-out origin-bottom ${
+          unrolled ? 'opacity-100 scale-100 scale-x-100 translate-y-0' : 'opacity-0 scale-75 scale-x-50 translate-y-16'
+        }`}
+      >
         {/* Left Hand & Forearm Gripping Left Map Edge */}
         <div className="pointer-events-none absolute -left-2 sm:left-0 lg:left-2 bottom-0 z-30 flex items-end">
           <ExplorerHandGrip side="left" />
@@ -440,20 +367,20 @@ export function WorldMapModal({
         </div>
 
         {/* Center Unfolded Ultra-HD Map Sheet */}
-        <div className="relative z-10 h-full max-h-[82vh] w-full max-w-[1080px] flex items-center justify-center px-6 sm:px-14 md:px-20">
+        <div className="relative z-10 h-full max-h-[92vh] w-full max-w-[1220px] flex items-center justify-center px-5 sm:px-14 md:px-20">
           <div className="relative w-full h-full flex items-center justify-center">
             <div
               ref={viewportRef}
               onWheel={(e) => {
                 e.preventDefault();
-                const factor = e.deltaY < 0 ? 0.8 : 1.25;
+                const factor = e.deltaY < 0 ? 0.78 : 1.28;
                 applyZoomFactor(factor, e.clientX, e.clientY);
               }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className={`relative h-full max-h-full aspect-[1120/880] max-w-full rounded-md border-[5px] border-[#d6be8a] ring-1 ring-amber-950/70 shadow-[0_28px_80px_rgba(0,0,0,0.85)] touch-none overflow-hidden bg-[#0c3b5c] ${
+              className={`relative h-full max-h-full aspect-[1680/1320] max-w-full rounded-md border-[6px] border-[#d6be8a] ring-1 ring-amber-950/75 shadow-[0_28px_80px_rgba(0,0,0,0.85)] touch-none overflow-hidden bg-[#0c3b5c] ${
                 isDragging ? 'cursor-grabbing' : 'cursor-grab'
               }`}
             >
@@ -476,45 +403,57 @@ export function WorldMapModal({
               {/* Clean Marker Layer */}
               {mapLoaded && (
                 <div className="absolute inset-0 pointer-events-none">
-                  {/* Region Names */}
+                  {/* Region Names & Locked Island Padlocks */}
                   {ISLANDS.map((isl) => {
                     const isCore = CORE_ISLAND_IDS.has(isl.id);
                     if (!isCore && zoomRatio < 1.35) return null;
                     const pt = projectMarker(isl.centerX, isl.centerZ);
                     if (!pt.visible) return null;
                     const isCur = isl.id === hud.currentIsland.id;
+                    const islLocked = isIslandLocked(isl.id, hud.defeatedBossCaves ?? []);
                     return (
                       <div
                         key={isl.id}
                         style={{ left: `${pt.leftPct}%`, top: `${pt.topPct}%` }}
-                        className="absolute -translate-x-1/2 -translate-y-1/2 text-center whitespace-nowrap"
+                        className="absolute -translate-x-1/2 -translate-y-1/2 text-center whitespace-nowrap flex flex-col items-center gap-0.5"
                       >
                         <span
                           className={`font-display font-bold tracking-wide drop-shadow-[0_2px_4px_rgba(2,6,23,0.95)] ${
-                            isCur
-                              ? 'text-xs text-amber-200'
+                            islLocked
+                              ? 'text-xs text-rose-200/90'
+                              : isCur
+                              ? 'text-sm text-amber-200'
                               : isCore
-                              ? 'text-[11px] text-white/90'
+                              ? 'text-xs text-white/95'
                               : 'text-[10px] text-slate-200/80'
                           }`}
                         >
                           {isl.name}
                         </span>
+                        {islLocked && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/85 border border-rose-400/50 text-[9.5px] font-bold text-rose-200 shadow">
+                            <Lock className="w-2.5 h-2.5 text-rose-300" />
+                            LOCKED (Island Bosses)
+                          </span>
+                        )}
                       </div>
                     );
                   })}
 
-                  {/* Fast-Travel Teleporters ONLY */}
+                  {/* Fast-Travel Teleporters */}
                   {SHRINE_CONFIGS.map((s) => {
                     const pt = projectMarker(s.x, s.z);
                     if (!pt.visible) return null;
-                    const unlocked = hud.discoveredShrines.includes(s.id);
+                    const islLocked = isIslandLocked(s.islandId, hud.defeatedBossCaves ?? []);
+                    const unlocked = !islLocked && hud.discoveredShrines.includes(s.id);
                     const isCurrentHere =
                       hud.nearbyShrineId === s.id ||
                       Math.hypot(s.x - hud.playerX, s.z - hud.playerZ) < 16;
 
-                    const iconColor = isCurrentHere
-                      ? '#facc15'
+                    const iconColor = islLocked
+                      ? '#475569'
+                      : isCurrentHere
+                      ? '#34d399'
                       : unlocked
                       ? '#38bdf8'
                       : '#94a3b8';
@@ -526,12 +465,16 @@ export function WorldMapModal({
                         data-map-interactive="true"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (islLocked) {
+                            setTravelWarning(`${s.name} is on a LOCKED island! Defeat Green Haven bosses first.`);
+                            return;
+                          }
                           if (isCurrentHere) {
-                            setTravelWarning('You are already standing at this Teleporter!');
+                            setTravelWarning('You are currently standing at this Teleporter!');
                             return;
                           }
                           if (!unlocked) {
-                            setTravelWarning(`${s.name} is still locked — walk near it first to unlock.`);
+                            setTravelWarning(`${s.name} is undiscovered — walk near it first to unlock.`);
                             return;
                           }
                           if (hud.discoveredShrines.length < 2) {
@@ -545,43 +488,55 @@ export function WorldMapModal({
                           onFastTravel(s.id);
                         }}
                         title={
-                          isCurrentHere
-                            ? `${s.name} (Current Location)`
+                          islLocked
+                            ? `${s.name} (Island Locked)`
+                            : isCurrentHere
+                            ? `${s.name} (YOU ARE HERE)`
                             : unlocked
                             ? `${s.name} (Click to Fast-Travel)`
                             : `${s.name} (Undiscovered)`
                         }
                         style={{ left: `${pt.leftPct}%`, top: `${pt.topPct}%` }}
                         className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto flex flex-col items-center group ${
-                          isCurrentHere
-                            ? 'cursor-not-allowed z-20'
+                          islLocked
+                            ? 'cursor-not-allowed opacity-55'
+                            : isCurrentHere
+                            ? 'cursor-not-allowed z-25'
                             : unlocked
-                            ? 'cursor-pointer z-10'
+                            ? 'cursor-pointer z-15'
                             : 'cursor-default opacity-80'
                         }`}
                       >
                         <div
                           className={`relative flex items-center justify-center transition-transform ${
                             isCurrentHere
-                              ? 'scale-125 ring-2 ring-amber-300 bg-amber-500/25 rounded-full p-1'
+                              ? 'scale-125 ring-2 ring-emerald-300 bg-emerald-500/35 rounded-full p-1 animate-pulse'
                               : unlocked
                               ? 'group-hover:scale-125'
                               : ''
                           }`}
                         >
-                          <EagleTeleporterIcon color={iconColor} />
+                          {islLocked ? (
+                            <div className="w-5 h-5 rounded-full bg-slate-900/90 border border-rose-400/50 flex items-center justify-center">
+                              <Lock className="w-2.5 h-2.5 text-rose-300" />
+                            </div>
+                          ) : (
+                            <EagleTeleporterIcon color={iconColor} />
+                          )}
                         </div>
                         <span
                           className={`mt-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap border shadow-md ${
                             isCurrentHere
-                              ? 'bg-amber-950/95 border-amber-300 text-amber-200'
+                              ? 'bg-emerald-950/95 border-emerald-300 text-emerald-200 font-extrabold'
+                              : islLocked
+                              ? 'bg-slate-950/80 border-rose-500/40 text-rose-200/80'
                               : unlocked
                               ? 'bg-slate-950/90 border-cyan-400/55 text-cyan-200'
                               : 'bg-slate-950/85 border-slate-600/60 text-slate-300'
                           }`}
                         >
                           {s.name}
-                          {isCurrentHere ? ' · Here' : !unlocked ? ' · Locked' : ''}
+                          {isCurrentHere ? ' ★ YOU ARE HERE' : islLocked ? ' · Locked' : !unlocked ? ' · Explore' : ''}
                         </span>
                       </button>
                     );
@@ -684,20 +639,115 @@ export function WorldMapModal({
               </div>
             )}
 
-            {/* Compact Map Legend */}
-            <div className="hidden sm:flex items-center gap-3.5 absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-slate-950/85 border border-amber-200/25 text-[11px] text-amber-100 shadow-lg pointer-events-none backdrop-blur-sm">
-              <span className="flex items-center gap-1.5">
+            {/* On-Map Corner Info Badge (Top-Left directly on Parchment) */}
+            <div
+              data-map-interactive="true"
+              className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-amber-200/30 text-[11px] text-amber-100 backdrop-blur-sm shadow-lg"
+            >
+              <span className="font-bold text-amber-300">{hud.currentIsland.name}</span>
+              <span className="text-slate-400">·</span>
+              <span className="font-mono-num text-slate-200">
+                {Math.round(hud.playerX)}, {Math.round(hud.playerZ)}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="font-semibold text-cyan-300">
+                Shrines {hud.discoveredShrines.length}/{SHRINE_CONFIGS.length}
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className={travelBalls > 0 ? 'font-bold text-emerald-300' : 'font-bold text-rose-300'}>
+                Travel Balls {travelBalls}
+              </span>
+            </div>
+
+            {/* On-Map Shortcut Controls Directly on Top-Right Corner */}
+            <div
+              data-map-interactive="true"
+              className="absolute top-2.5 right-2.5 z-20 flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/75 border border-amber-200/30 backdrop-blur-sm shadow-lg"
+            >
+              <button
+                type="button"
+                onClick={handleFocusPlayer}
+                title="Center on Player [1]"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-amber-100 cursor-pointer"
+              >
+                <LocateFixed className="w-3 h-3 text-amber-300" />
+                <span>[1] Me</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleFocusSakura}
+                title="Green Haven Island [2]"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-amber-100 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3 text-emerald-300" />
+                <span>[2] Haven</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleFocusFullWorld}
+                title="Full World [3]"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-amber-100 cursor-pointer"
+              >
+                <Globe className="w-3 h-3 text-cyan-300" />
+                <span>[3] World</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyZoomFactor(1.32)}
+                title="Zoom Out [-]"
+                aria-label="Zoom Out"
+                className="px-1.5 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-amber-100 text-[11px] font-semibold cursor-pointer"
+              >
+                <ZoomOut className="w-3 h-3" />
+              </button>
+              <span className="w-9 text-center text-[11px] font-mono-num font-bold text-amber-200 tabular-nums">
+                {zoomRatio.toFixed(1)}x
+              </span>
+              <button
+                type="button"
+                onClick={() => applyZoomFactor(0.75)}
+                title="Zoom In [+]"
+                aria-label="Zoom In"
+                className="px-1.5 py-1 rounded bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-amber-100 text-[11px] font-semibold cursor-pointer"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                title="Close Map [M / Esc]"
+                aria-label="Close Map"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer ml-0.5"
+              >
+                <X className="w-3 h-3" />
+                <span className="hidden sm:inline">[M]</span>
+              </button>
+            </div>
+
+            {/* Compact Map Legend & Key Shortcuts Bar directly on Parchment */}
+            <div className="hidden sm:flex items-center gap-3 absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-slate-950/80 border border-amber-200/30 text-[10.5px] text-amber-100 shadow-lg pointer-events-none backdrop-blur-sm whitespace-nowrap">
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                Current Shrine
+              </span>
+              <span className="flex items-center gap-1">
                 <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                Unlocked Teleporter
+                Unlocked
               </span>
-              <span className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" />
-                Current Teleporter
+              <span className="flex items-center gap-1">
+                <Lock className="w-2.5 h-2.5 text-rose-300" />
+                Locked Island
               </span>
-              <span className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 rotate-45 bg-emerald-400" />
-                Home Base
+              <span className="text-slate-400">|</span>
+              <span className="text-amber-200/90">
+                Scroll: Zoom · Drag: Pan · [+/-] Zoom · [M]: Close
               </span>
+              {travelBalls > 0 && canFastTravel && (
+                <span className="flex items-center gap-1 text-cyan-300 font-semibold">
+                  <Sparkles className="w-3 h-3" />
+                  Click Shrine to Warp
+                </span>
+              )}
             </div>
 
             {travelWarning && (

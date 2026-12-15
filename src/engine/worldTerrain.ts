@@ -1477,13 +1477,13 @@ export function renderWorldTerrainHdZoomAsync(
   viewSpanX: number,
   exploredSet?: Set<string> | null
 ): () => void {
-  if (viewSpanX >= 5400) return () => {};
-  const hdW = viewSpanX < 1800 ? 1040 : viewSpanX < 3400 ? 840 : 680;
+  if (viewSpanX >= 6800) return () => {};
+  const hdW = viewSpanX < 1800 ? 1560 : viewSpanX < 3600 ? 1280 : 960;
   const hdH = Math.round(hdW * (height / Math.max(1, width)));
   const viewSpanZ = viewSpanX * (height / Math.max(1, width));
   const viewMinX = centerX - viewSpanX * 0.5;
   const viewMinZ = centerZ - viewSpanZ * 0.5;
-  const shadeStep = Math.max(1.8, viewSpanX / 520);
+  const shadeStep = Math.max(1.2, viewSpanX / 720);
 
   const off = document.createElement('canvas');
   off.width = hdW;

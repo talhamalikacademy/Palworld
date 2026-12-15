@@ -49,6 +49,7 @@ const BESPOKE_SPECIES = new Set<string>([
   'vanwyrm',
   'beakon',
   'lifmunk',
+  'mossanda_lux',
 ]);
 
 function GenericCreatureArtwork({ speciesId }: { speciesId: PalSpeciesId }) {
@@ -1096,6 +1097,36 @@ export function CreaturePortrait({ speciesId, size = 48, className = '', express
           <circle cx="26.8" cy="28.3" r="0.9" fill="#ffffff" />
           <circle cx="36.4" cy="28.3" r="0.9" fill="#ffffff" />
           <path d="M30 33.5 Q32 35 34 33.5" stroke="#365314" strokeWidth="1.2" fill="none" strokeLinecap="round" />
+        </g>
+      )}
+
+      {speciesId === 'mossanda_lux' && (
+        <g>
+          {/* Spiky Golden Electric Panda Ears & Crown Tuft */}
+          <ellipse cx="19" cy="18" rx="5.5" ry="6" fill="#0f172a" stroke="#facc15" strokeWidth="1.2" />
+          <ellipse cx="45" cy="18" rx="5.5" ry="6" fill="#0f172a" stroke="#facc15" strokeWidth="1.2" />
+          <polygon points="32,4 26,16 38,16" fill="#facc15" stroke="#ca8a04" strokeWidth="1" />
+          <polygon points="24,8 27,18 32,14" fill="#fde047" />
+          <polygon points="40,8 37,18 32,14" fill="#fde047" />
+          {/* Chubby Panda Torso & Shoulder Grenade Pods */}
+          <ellipse cx="32" cy="44" rx="14.5" ry="13" fill="#facc15" stroke="#0f172a" strokeWidth="1.2" />
+          <ellipse cx="32" cy="45" rx="9" ry="8" fill="#fefce8" />
+          <circle cx="17" cy="39" r="4.5" fill="#1e293b" stroke="#38bdf8" strokeWidth="1" />
+          <circle cx="47" cy="39" r="4.5" fill="#1e293b" stroke="#38bdf8" strokeWidth="1" />
+          {/* Pale Gold/Cream Panda Face & Dark Eye Patches */}
+          <ellipse cx="32" cy="27" rx="13.5" ry="11.5" fill="#facc15" stroke="#0f172a" strokeWidth="1.2" />
+          <ellipse cx="32" cy="29.5" rx="10.5" ry="8" fill="#fef9c3" />
+          <ellipse cx="26.5" cy="27.5" rx="3.8" ry="4.5" transform="rotate(-14 26.5 27.5)" fill="#0f172a" />
+          <ellipse cx="37.5" cy="27.5" rx="3.8" ry="4.5" transform="rotate(14 37.5 27.5)" fill="#0f172a" />
+          <circle cx="26.8" cy="27.2" r="1.7" fill="#38bdf8" />
+          <circle cx="37.2" cy="27.2" r="1.7" fill="#38bdf8" />
+          <circle cx="26.2" cy="26.5" r="0.7" fill="#ffffff" />
+          <circle cx="36.6" cy="26.5" r="0.7" fill="#ffffff" />
+          {/* Spark Cheeks & Smile */}
+          <circle cx="21" cy="32" r="2.2" fill="#fde047" stroke="#eab308" strokeWidth="0.7" />
+          <circle cx="43" cy="32" r="2.2" fill="#fde047" stroke="#eab308" strokeWidth="0.7" />
+          <ellipse cx="32" cy="31" rx="2" ry="1.3" fill="#0f172a" />
+          <path d="M29 33.8 Q32 36 35 33.8" stroke="#0f172a" strokeWidth="1.2" fill="none" strokeLinecap="round" />
         </g>
       )}
 

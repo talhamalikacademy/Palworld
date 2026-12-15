@@ -153,6 +153,7 @@ const INITIAL_HUD: GameHudSnapshot = {
     ancientCivParts: 0,
     preciousPelt: 0,
     preciousClaw: 0,
+    gold: 0,
     eggsCommon: 0,
     eggsWind: 0,
     eggsRocky: 0,
@@ -522,6 +523,11 @@ export default function App() {
           onSparkFire={() => engineRef.current?.sparkCampfire()}
           onSkipIntro={() => engineRef.current?.skipIntro()}
           onDismissGuide={() => engineRef.current?.dismissGuide()}
+          onBuyMerchant={(itemKey, label, priceGold, batchQty) =>
+            engineRef.current?.buyFromMerchant(itemKey, label, priceGold, batchQty)
+          }
+          onSellMerchant={(itemKey, qty) => engineRef.current?.sellToMerchant(itemKey, qty)}
+          onBarterMerchant={(dealId) => engineRef.current?.barterWithMerchant(dealId)}
           onConfirmBossCave={(accept) => engineRef.current?.confirmEnterBossCave(accept)}
           onTouchMove={(nx, ny) => engineRef.current?.setTouchMove(nx, ny)}
           onTouchLook={(dx, dy) => engineRef.current?.setTouchLook(dx, dy)}

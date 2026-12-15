@@ -575,6 +575,13 @@ export class BaseBuilder {
           ? holoMatRef
           : new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.3, metalness: 0.7 });
 
+        // Deep leveling plinth so terrain slopes never leave the Palbox console floating
+        const anchorPlinth = new THREE.Mesh(
+          new THREE.BoxGeometry(3.38, 1.8, 1.38),
+          isPreview ? this.previewMat : matDarkPanel
+        );
+        anchorPlinth.position.y = -0.88;
+
         // Glowing blue bottom trim
         const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.14, 1.25), matBaseBlue);
         baseTrim.position.y = 0.07;
@@ -650,6 +657,7 @@ export class BaseBuilder {
         lowDataBar.position.set(0.25, 2.05, -0.05);
 
         g.add(
+          anchorPlinth,
           baseTrim,
           body,
           crossTraceL,
@@ -693,8 +701,13 @@ export class BaseBuilder {
         ].forEach(([cx, cz]) => {
           const cap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.22), timberFrame);
           cap.position.set(cx, 0.22, cz);
-          g.add(cap);
+          const stilt = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.2, 0.22), timberFrame);
+          stilt.position.set(cx, -1.08, cz);
+          g.add(cap, stilt);
         });
+        const skirtWood = new THREE.Mesh(new THREE.BoxGeometry(2.96, 1.15, 2.96), timberFrame);
+        skirtWood.position.y = -0.56;
+        g.add(skirtWood);
         break;
       }
       case 'stone_foundation': {
@@ -703,7 +716,9 @@ export class BaseBuilder {
           : new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
         const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.42, 3.0), matStone);
         deck.position.y = 0.21;
-        g.add(deck);
+        const skirtStone = new THREE.Mesh(new THREE.BoxGeometry(2.96, 1.4, 2.96), curbMat);
+        skirtStone.position.y = -0.68;
+        g.add(deck, skirtStone);
         [-1.43, 1.43].forEach((offset) => {
           const curbX = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.12, 0.16), curbMat);
           curbX.position.set(0, 0.42, offset);
@@ -2062,7 +2077,7 @@ export class BaseBuilder {
         if (sh < minH) minH = sh;
         if (sh > maxH) maxH = sh;
       }
-      if (slopeOk && maxH - minH > 1.35) {
+      if (slopeOk && maxH - minH > 2.45) {
         slopeOk = false;
       }
 

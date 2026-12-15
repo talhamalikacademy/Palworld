@@ -36,7 +36,7 @@ export interface PalVisualRig {
   };
   currentExpr?: PalExpression;
   speciesId: PalSpeciesId;
-  rigKind?: 'slime' | 'eye' | 'sword' | 'fox' | 'monkey_rifle' | 'lamball' | 'fenglope' | 'penguin' | 'hedgehog' | 'sibelyx' | 'fuack' | 'sky_dragon' | 'daedream';
+  rigKind?: 'slime' | 'eye' | 'sword' | 'fox' | 'monkey_rifle' | 'lamball' | 'fenglope' | 'penguin' | 'hedgehog' | 'sibelyx' | 'fuack' | 'sky_dragon' | 'daedream' | 'mossanda_lux';
   baseScale: number;
   level?: number;
   isAlpha: boolean;
@@ -1912,6 +1912,75 @@ function buildGrizzbolt(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha:
   return { leftArm, rightArm, legs, eyeMat, currentExpr: 'idle' };
 }
 
+function buildMossandaLux(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matGold = makeToon('#facc15', '#eab308', 0.18);
+  const matCream = makeToon('#fef9c3');
+  const matSlate = makeToon('#1e293b');
+  const matVolt = makeToon('#38bdf8', '#0ea5e9', 0.55);
+
+  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.6, 16, 14), matGold);
+  torso.position.set(0, 0.78, 0);
+  torso.scale.set(1.08, 1.08, 0.98);
+
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.46, 14, 10), matCream);
+  belly.position.set(0, 0.72, 0.28);
+  belly.scale.set(0.92, 0.98, 0.65);
+
+  // Dark bandolier & shoulder grenade launcher pods (Grenadier Panda)
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.075, 8, 16), matSlate);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 1.18, 0.02);
+  bodyPivot.add(collar);
+
+  [-0.52, 0.52].forEach((sx) => {
+    const pod = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.14, 0.15, 0.34, 10), matSlate);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(sx, 1.24, 0.08);
+    const podRim = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 6, 12), matVolt);
+    podRim.position.set(sx, 1.24, 0.25);
+    bodyPivot.add(podRim);
+  });
+
+  const leftArm = addWithOutline(bodyPivot, new THREE.CapsuleGeometry(0.15, 0.38, 5, 8), matSlate);
+  leftArm.position.set(-0.68, 0.9, 0.08);
+  leftArm.rotation.z = 0.45;
+  const rightArm = addWithOutline(bodyPivot, new THREE.CapsuleGeometry(0.15, 0.38, 5, 8), matSlate);
+  rightArm.position.set(0.68, 0.9, 0.08);
+  rightArm.rotation.z = -0.45;
+
+  const legs = [-0.28, 0.28].map((lx) => {
+    const leg = new THREE.Group();
+    leg.position.set(lx, 0.34, 0);
+    addWithOutline(leg, new THREE.CapsuleGeometry(0.16, 0.24, 5, 8), matSlate).position.y = -0.15;
+    bodyPivot.add(leg);
+    return leg;
+  });
+
+  headPivot.position.set(0, 1.44, 0.06);
+  addWithOutline(headPivot, new THREE.SphereGeometry(0.4, 16, 12), matGold);
+  const faceMask = addWithOutline(headPivot, new THREE.SphereGeometry(0.32, 12, 10), matCream);
+  faceMask.position.set(0, -0.04, 0.16);
+  faceMask.scale.set(0.95, 0.82, 0.65);
+
+  // Round panda ears + jagged electric crown tufts
+  [-1, 1].forEach((side) => {
+    const ear = addWithOutline(headPivot, new THREE.SphereGeometry(0.14, 10, 8), matSlate);
+    ear.position.set(side * 0.3, 0.33, -0.02);
+    const sparkCheek = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), matVolt);
+    sparkCheek.position.set(side * 0.27, -0.08, 0.27);
+    headPivot.add(sparkCheek);
+
+    const sideTuft = addWithOutline(headPivot, new THREE.ConeGeometry(0.08, 0.28, 6), matGold);
+    sideTuft.position.set(side * 0.15, 0.43, 0.04);
+    sideTuft.rotation.z = side * -0.38;
+  });
+  const mainTuft = addWithOutline(headPivot, new THREE.ConeGeometry(0.1, 0.36, 6), matGold);
+  mainTuft.position.set(0, 0.48, 0.05);
+
+  const eyeMat = attachAnimeEyes(headPivot, 'mossanda_lux', isAlpha, 0.38, 0.15, 0.04, 0.36, 0.11);
+  return { leftArm, rightArm, legs, eyeMat, currentExpr: 'idle', rigKind: 'mossanda_lux' };
+}
+
 function buildMammorest(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
   const matBrown = makeToon('#5c4d3c');
   const matMoss = makeToon('#22c55e', '#16a34a', 0.08);
@@ -3436,6 +3505,9 @@ export function createPalVisualRig(
     case 'grizzbolt':
       built = buildGrizzbolt(bodyPivot, headPivot, isAlpha);
       break;
+    case 'mossanda_lux':
+      built = buildMossandaLux(bodyPivot, headPivot, isAlpha);
+      break;
     case 'mammorest':
       built = buildMammorest(bodyPivot, headPivot, isAlpha);
       break;
@@ -3617,17 +3689,17 @@ export function animatePalRig(
     effectiveLv >= 50 ? 6 : effectiveLv >= 40 ? 5 : effectiveLv >= 30 ? 4 : effectiveLv >= 22 ? 3 : effectiveLv >= 15 ? 2 : effectiveLv >= 7 ? 1 : 0;
   const lowerActiveSk = (options?.activeSkillName ?? '').toLowerCase();
   const activeCastTier =
-    lowerActiveSk.includes('geyser') || lowerActiveSk.includes('laser')
+    lowerActiveSk.includes('geyser') || lowerActiveSk.includes('laser') || lowerActiveSk.includes('thunder rail')
       ? 6
-      : lowerActiveSk.includes('aqua burst')
+      : lowerActiveSk.includes('aqua burst') || lowerActiveSk.includes('lightning bolt')
       ? 5
-      : lowerActiveSk.includes('bubble')
+      : lowerActiveSk.includes('bubble') || lowerActiveSk.includes('lightning strike')
       ? 4
-      : lowerActiveSk.includes('ice missile')
+      : lowerActiveSk.includes('ice missile') || lowerActiveSk.includes('blast punch') || lowerActiveSk.includes('tri-lightning')
       ? 3
-      : lowerActiveSk.includes('hydro jet')
+      : lowerActiveSk.includes('hydro jet') || lowerActiveSk.includes('lightning streak')
       ? 2
-      : lowerActiveSk.includes('power shot')
+      : lowerActiveSk.includes('power shot') || lowerActiveSk.includes('shockwave')
       ? 1
       : 0;
   const visibleTier = Math.max(unlockedTier, activeCastTier);
@@ -3989,7 +4061,14 @@ export function animatePalRig(
         rig.rightArm.rotation.x = -Math.sin(time * 10) * 0.45 - 0.4;
       }
     } else if (isAttacking) {
-      if (rig.speciesId === 'gorirat') {
+      if (rig.speciesId === 'mossanda_lux' || lowerActiveSk.includes('blast punch')) {
+        // Right-arm haymaker windup + thunder punch thrust
+        const windup = Math.sin(time * 14);
+        rig.leftArm.rotation.x = -0.65;
+        rig.rightArm.rotation.x = -1.78 + windup * 0.95;
+        rig.rightArm.rotation.y = -0.25;
+        rig.bodyPivot.rotation.y = windup * 0.24;
+      } else if (rig.speciesId === 'gorirat') {
         const slam = -1.35 + Math.abs(Math.sin(time * 14)) * 1.15;
         rig.leftArm.rotation.x = slam;
         rig.rightArm.rotation.x = slam;
@@ -3997,9 +4076,14 @@ export function animatePalRig(
         const recoil = Math.sin(time * 28) * 0.14;
         rig.leftArm.rotation.x = -0.95 + recoil;
         rig.rightArm.rotation.x = -1.05 + recoil;
+      } else if (rig.speciesId === 'anubis' || rig.speciesId === 'grizzbolt') {
+        const strike = -1.05 + Math.sin(time * 12) * 0.65;
+        rig.leftArm.rotation.x = strike;
+        rig.rightArm.rotation.x = -1.05 - Math.sin(time * 12) * 0.65;
       } else {
-        rig.leftArm.rotation.x = -0.8;
-        rig.rightArm.rotation.x = -0.8;
+        const jab = Math.sin(time * 11) * 0.45;
+        rig.leftArm.rotation.x = -0.85 + jab;
+        rig.rightArm.rotation.x = -0.85 - jab;
       }
     } else {
       rig.leftArm.rotation.y = 0;
