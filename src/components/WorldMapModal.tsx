@@ -1,0 +1,721 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Globe, Home, LocateFixed, Lock, RotateCcw, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { GameHudSnapshot, ISLANDS, PalSpeciesId, SHRINE_CONFIGS } from '../types/aether';
+import {
+  SAKURA_MAP_BOUNDS,
+  WORLD_MAP_BOUNDS,
+  ensureWorldMapBakedAsync,
+  getWorldMapBakeProgress,
+  isWorldMapBaked,
+  renderWorldTerrainHdZoomAsync,
+  renderWorldTerrainViewport,
+} from '../engine/worldTerrain';
+
+interface WorldMapModalProps {
+  hud: GameHudSnapshot;
+  canFastTravel?: boolean;
+  initialSpeciesId?: PalSpeciesId | null;
+  onFastTravel: (shrineId: string) => void;
+  onClose: () => void;
+}
+
+const MAP_W = 1120;
+const MAP_H = 880;
+const ASPECT_H_OVER_W = MAP_H / MAP_W;
+const MIN_SPAN_X = 680;
+const MAX_SPAN_X = WORLD_MAP_BOUNDS.spanX; // 13600 full archipelago
+
+const CORE_ISLAND_IDS = new Set([
+  'emerald_ruins',
+  'zephyr_coast',
+  'jade_bamboo',
+  'sunspire_desert',
+  'sky_spires',
+  'twilight_marsh',
+  'cinderpeak',
+  'frostcrown',
+  'verdant_brook',
+  'marsh_island',
+  'sea_breeze',
+  'ice_wind_island',
+  'sakurajima',
+  'feybreak',
+]);
+
+function EagleTeleporterIcon({ color, stroke = '#0f172a' }: { color: string; stroke?: string }) {
+  return (
+    <svg width="24" height="20" viewBox="0 0 28 24" className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
+      <path
+        d="M14 2 L16.2 7.2 L26 5.2 L20.5 11.4 L24.5 15 L17 14.5 L14 21.5 L11 14.5 L3.5 15 L7.5 11.4 L2 5.2 L11.8 7.2 Z"
+        fill={color}
+        stroke={stroke}
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ExplorerHandGrip({ side }: { side: 'left' | 'right' }) {
+  const isRight = side === 'right';
+  return (
+    <svg
+      viewBox="0 0 180 340"
+      aria-hidden="true"
+      className={`pointer-events-none select-none w-24 sm:w-36 md:w-44 h-auto drop-shadow-[0_14px_24px_rgba(0,0,0,0.65)] ${
+        isRight ? '-scale-x-100' : ''
+      }`}
+    >
+      <defs>
+        <linearGradient id={`sleeveGrad-${side}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#9a3412" />
+          <stop offset="55%" stopColor="#7c2d12" />
+          <stop offset="100%" stopColor="#431407" />
+        </linearGradient>
+        <linearGradient id={`skinGrad-${side}`} x1="0" y1="0" x2="1" y2="0.6">
+          <stop offset="0%" stopColor="#f3c6a5" />
+          <stop offset="65%" stopColor="#e5a982" />
+          <stop offset="100%" stopColor="#c9845c" />
+        </linearGradient>
+        <linearGradient id={`thumbGrad-${side}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#f7cfb2" />
+          <stop offset="100%" stopColor="#d9956c" />
+        </linearGradient>
+      </defs>
+
+      {/* Forearm & Adventurer Jacket Sleeve coming from bottom-left */}
+      <path
+        d="M-10 345 L32 236 L98 258 L62 345 Z"
+        fill={`url(#sleeveGrad-${side})`}
+        stroke="#2a0e05"
+        strokeWidth="3"
+        strokeLinejoin="round"
+      />
+      {/* Leather Cuff Band */}
+      <path
+        d="M28 234 L101 257 L93 279 L20 256 Z"
+        fill="#292524"
+        stroke="#0c0a09"
+        strokeWidth="2.5"
+      />
+      <path d="M32 243 L94 263" stroke="#d97706" strokeWidth="2" strokeOpacity="0.65" />
+
+      {/* Back-of-hand / Wrist & Palm gripping behind the map edge */}
+      <path
+        d="M38 236 C45 198 62 162 84 146 C100 135 122 142 128 162 C136 188 124 228 96 254 Z"
+        fill={`url(#skinGrad-${side})`}
+        stroke="#5c3118"
+        strokeWidth="2.6"
+        strokeLinejoin="round"
+      />
+
+      {/* Curled Fingers gripping the outer edge of the map */}
+      <rect x="108" y="148" width="42" height="19" rx="9.5" fill={`url(#skinGrad-${side})`} stroke="#5c3118" strokeWidth="2.4" />
+      <rect x="112" y="169" width="44" height="19" rx="9.5" fill={`url(#skinGrad-${side})`} stroke="#5c3118" strokeWidth="2.4" />
+      <rect x="110" y="190" width="42" height="18" rx="9" fill={`url(#skinGrad-${side})`} stroke="#5c3118" strokeWidth="2.4" />
+      <rect x="102" y="210" width="38" height="17" rx="8.5" fill={`url(#skinGrad-${side})`} stroke="#5c3118" strokeWidth="2.4" />
+
+      {/* Thumb resting firmly over the front face of the map */}
+      <path
+        d="M84 152 C104 128 144 122 162 134 C172 141 168 158 152 162 C132 166 106 168 88 164 Z"
+        fill={`url(#thumbGrad-${side})`}
+        stroke="#5c3118"
+        strokeWidth="2.6"
+        strokeLinejoin="round"
+      />
+      {/* Thumbnail detail */}
+      <path
+        d="M144 134 C153 133 160 137 160 143 C159 149 152 151 144 149 Z"
+        fill="#fde2ce"
+        fillOpacity="0.65"
+        stroke="#b4714c"
+        strokeWidth="1.2"
+      />
+    </svg>
+  );
+}
+
+export function WorldMapModal({
+  hud,
+  canFastTravel = false,
+  onFastTravel,
+  onClose,
+}: WorldMapModalProps) {
+  const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  // Default camera matches Sakurajima starter island framing
+  const [cam, setCam] = useState({
+    x: Number(SAKURA_MAP_BOUNDS.centerX),
+    z: Number(SAKURA_MAP_BOUNDS.centerZ),
+    spanX: Number(SAKURA_MAP_BOUNDS.spanX),
+  });
+  const [isDragging, setIsDragging] = useState(false);
+  const [travelWarning, setTravelWarning] = useState<string | null>(null);
+  const [mapLoaded, setMapLoaded] = useState(() => isWorldMapBaked());
+  const [bakePct, setBakePct] = useState(() => getWorldMapBakeProgress());
+
+  const travelBalls = hud.inventory.spheresTravel || 0;
+  const exploredSet = useMemo(() => new Set(hud.exploredCells), [hud.exploredCells]);
+
+  const dragRef = useRef<{
+    clientX: number;
+    clientY: number;
+    startCamX: number;
+    startCamZ: number;
+    moved: boolean;
+  } | null>(null);
+
+  const clampCamera = useCallback((nx: number, nz: number, nextSpanX: number) => {
+    const spanX = Math.max(MIN_SPAN_X, Math.min(MAX_SPAN_X, nextSpanX));
+    const spanZ = spanX * ASPECT_H_OVER_W;
+    const halfW = spanX * 0.5;
+    const halfH = spanZ * 0.5;
+    const minCx = Math.min(WORLD_MAP_BOUNDS.centerX, WORLD_MAP_BOUNDS.minX + halfW * 0.5);
+    const maxCx = Math.max(WORLD_MAP_BOUNDS.centerX, WORLD_MAP_BOUNDS.maxX - halfW * 0.5);
+    const minCz = Math.min(WORLD_MAP_BOUNDS.centerZ, WORLD_MAP_BOUNDS.minZ + halfH * 0.5);
+    const maxCz = Math.max(WORLD_MAP_BOUNDS.centerZ, WORLD_MAP_BOUNDS.maxZ - halfH * 0.5);
+    return {
+      x: Math.max(minCx, Math.min(maxCx, nx)),
+      z: Math.max(minCz, Math.min(maxCz, nz)),
+      spanX,
+    };
+  }, []);
+
+  // Frame-budgeted async terrain bake with full-scroll loader so pressing [M] never freezes the browser
+  useEffect(() => {
+    if (isWorldMapBaked()) {
+      setBakePct(100);
+      setMapLoaded(true);
+      return;
+    }
+    const cancel = ensureWorldMapBakedAsync(
+      (pct) => setBakePct(pct),
+      () => setMapLoaded(true)
+    );
+    return cancel;
+  }, []);
+
+  // Instant <1ms GPU blit + debounced progressive HD zoom sharpening when zoomed in
+  useEffect(() => {
+    if (!mapLoaded || !mapCanvasRef.current) return;
+    renderWorldTerrainViewport(
+      mapCanvasRef.current,
+      MAP_W,
+      MAP_H,
+      cam.x,
+      cam.z,
+      cam.spanX,
+      exploredSet
+    );
+    if (isDragging) return;
+    return renderWorldTerrainHdZoomAsync(
+      mapCanvasRef.current,
+      MAP_W,
+      MAP_H,
+      cam.x,
+      cam.z,
+      cam.spanX,
+      exploredSet
+    );
+  }, [mapLoaded, cam.x, cam.z, cam.spanX, exploredSet, isDragging]);
+
+  const applyZoomFactor = useCallback(
+    (factor: number, clientX?: number, clientY?: number) => {
+      setCam((prev) => {
+        const nextSpanX = Math.max(MIN_SPAN_X, Math.min(MAX_SPAN_X, prev.spanX * factor));
+        if (Math.abs(nextSpanX - prev.spanX) < 1) return prev;
+
+        const el = viewportRef.current;
+        if (el && clientX !== undefined && clientY !== undefined) {
+          const rect = el.getBoundingClientRect();
+          const u = (clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+          const v = (clientY - rect.top) / Math.max(1, rect.height) - 0.5;
+          const prevSpanZ = prev.spanX * ASPECT_H_OVER_W;
+          const nextSpanZ = nextSpanX * ASPECT_H_OVER_W;
+          const anchorWX = prev.x + u * prev.spanX;
+          const anchorWZ = prev.z + v * prevSpanZ;
+          const nx = anchorWX - u * nextSpanX;
+          const nz = anchorWZ - v * nextSpanZ;
+          return clampCamera(nx, nz, nextSpanX);
+        }
+        return clampCamera(prev.x, prev.z, nextSpanX);
+      });
+    },
+    [clampCamera]
+  );
+
+  const handleFocusSakura = () => {
+    setCam({
+      x: Number(SAKURA_MAP_BOUNDS.centerX),
+      z: Number(SAKURA_MAP_BOUNDS.centerZ),
+      spanX: Number(SAKURA_MAP_BOUNDS.spanX),
+    });
+  };
+
+  const handleFocusFullWorld = () => {
+    setCam({
+      x: Number(WORLD_MAP_BOUNDS.centerX),
+      z: Number(WORLD_MAP_BOUNDS.centerZ),
+      spanX: Number(WORLD_MAP_BOUNDS.spanX),
+    });
+  };
+
+  const handleFocusPlayer = () => {
+    setCam((prev) => clampCamera(hud.playerX, hud.playerZ, Math.min(prev.spanX, 1800)));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('[data-map-interactive="true"]')) return;
+    setIsDragging(true);
+    dragRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startCamX: cam.x,
+      startCamZ: cam.z,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    const el = viewportRef.current;
+    if (!drag || !el) return;
+    const dx = e.clientX - drag.clientX;
+    const dy = e.clientY - drag.clientY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      drag.moved = true;
+    }
+    const worldPerPxX = cam.spanX / Math.max(1, el.clientWidth);
+    const worldPerPxZ = (cam.spanX * ASPECT_H_OVER_W) / Math.max(1, el.clientHeight);
+    setCam((prev) =>
+      clampCamera(
+        drag.startCamX - dx * worldPerPxX,
+        drag.startCamZ - dy * worldPerPxZ,
+        prev.spanX
+      )
+    );
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragRef.current = null;
+    setIsDragging(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const viewSpanZ = cam.spanX * ASPECT_H_OVER_W;
+  const viewMinX = cam.x - cam.spanX * 0.5;
+  const viewMinZ = cam.z - viewSpanZ * 0.5;
+  const zoomRatio = SAKURA_MAP_BOUNDS.spanX / cam.spanX;
+
+  const projectMarker = (wx: number, wz: number) => {
+    const leftPct = ((wx - viewMinX) / cam.spanX) * 100;
+    const topPct = ((wz - viewMinZ) / viewSpanZ) * 100;
+    const visible = leftPct >= -8 && leftPct <= 108 && topPct >= -8 && topPct <= 108;
+    return { leftPct, topPct, visible };
+  };
+
+  const playerPt = projectMarker(hud.playerX, hud.playerZ);
+  const palboxPt = hud.palboxPos ? projectMarker(hud.palboxPos.x, hud.palboxPos.z) : null;
+  const isAtPalbox = Boolean(
+    hud.palboxPos && Math.hypot(hud.palboxPos.x - hud.playerX, hud.palboxPos.z - hud.playerZ) < 20
+  );
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/55 backdrop-blur-[3px] px-2 sm:px-6 py-3 select-none overflow-hidden">
+      {/* Floating Sleek Glass Top Control Bar (Outside Map Sheet so Map stays pure & unobstructed) */}
+      <div className="relative z-40 w-full max-w-[1160px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 mb-2 rounded-2xl bg-slate-950/85 border border-amber-200/20 shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-md">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="font-display text-sm sm:text-base font-extrabold tracking-wide text-amber-200 whitespace-nowrap">
+            Explorer&apos;s World Map
+          </h2>
+          <div className="hidden md:flex items-center gap-2 text-xs text-slate-300 font-mono-num">
+            <span className="font-bold text-amber-300">{hud.currentIsland.name}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {Math.round(hud.playerX)}, {Math.round(hud.playerZ)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-semibold text-cyan-300">
+              Teleporters {hud.discoveredShrines.length}/{SHRINE_CONFIGS.length}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className={travelBalls > 0 ? 'font-bold text-emerald-300' : 'font-bold text-rose-300'}>
+              Travel Balls {travelBalls}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {travelBalls <= 0 ? (
+            <span className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300/90 whitespace-nowrap mr-1">
+              <Lock className="w-3 h-3" />
+              Craft Travel Ball [X] to Fast-Travel
+            </span>
+          ) : (
+            <span className="hidden xl:inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 whitespace-nowrap mr-1">
+              <Sparkles className="w-3 h-3" />
+              {canFastTravel ? 'Click Teleporter or Base to Warp' : 'Click Unlocked Teleporter to Warp'}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={handleFocusPlayer}
+            title="Center on Player"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-medium text-amber-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+          >
+            <LocateFixed className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline">Me</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleFocusSakura}
+            title="Default Sakurajima Island View"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-medium text-amber-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-pink-300" />
+            <span className="hidden sm:inline">Sakurajima</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleFocusFullWorld}
+            title="Zoom Out to Full Archipelago"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-medium text-amber-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Globe className="w-3.5 h-3.5 text-cyan-300" />
+            <span className="hidden sm:inline">Full World</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyZoomFactor(1.32)}
+            title="Zoom Out"
+            aria-label="Zoom Out"
+            className="flex items-center px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-amber-100 text-xs font-semibold cursor-pointer"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+
+          <span className="w-11 text-center text-xs font-mono-num font-bold text-amber-200 tabular-nums">
+            {zoomRatio.toFixed(1)}x
+          </span>
+
+          <button
+            type="button"
+            onClick={() => applyZoomFactor(0.75)}
+            title="Zoom In"
+            aria-label="Zoom In"
+            className="flex items-center px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-amber-100 text-xs font-semibold cursor-pointer"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Map"
+            className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white cursor-pointer ml-1 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* First-Person Held-in-Both-Hands Map Stage */}
+      <div className="relative flex-1 w-full max-w-[1260px] flex items-center justify-center min-h-0">
+        {/* Left Hand & Forearm Gripping Left Map Edge */}
+        <div className="pointer-events-none absolute -left-2 sm:left-0 lg:left-2 bottom-0 z-30 flex items-end">
+          <ExplorerHandGrip side="left" />
+        </div>
+
+        {/* Right Hand & Forearm Gripping Right Map Edge */}
+        <div className="pointer-events-none absolute -right-2 sm:right-0 lg:right-2 bottom-0 z-30 flex items-end">
+          <ExplorerHandGrip side="right" />
+        </div>
+
+        {/* Center Unfolded Ultra-HD Map Sheet */}
+        <div className="relative z-10 h-full max-h-[82vh] w-full max-w-[1080px] flex items-center justify-center px-6 sm:px-14 md:px-20">
+          <div className="relative w-full h-full flex items-center justify-center">
+            <div
+              ref={viewportRef}
+              onWheel={(e) => {
+                e.preventDefault();
+                const factor = e.deltaY < 0 ? 0.8 : 1.25;
+                applyZoomFactor(factor, e.clientX, e.clientY);
+              }}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className={`relative h-full max-h-full aspect-[1120/880] max-w-full rounded-md border-[5px] border-[#d6be8a] ring-1 ring-amber-950/70 shadow-[0_28px_80px_rgba(0,0,0,0.85)] touch-none overflow-hidden bg-[#0c3b5c] ${
+                isDragging ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
+            >
+              <canvas ref={mapCanvasRef} width={MAP_W} height={MAP_H} className="w-full h-full block" />
+
+              {/* Subtle Paper Fold Creases & Edge Vignette */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 pointer-events-none shadow-[inset_0_0_26px_rgba(48,28,8,0.32)]"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-gradient-to-b from-amber-950/20 via-amber-950/10 to-amber-950/20 pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-gradient-to-r from-amber-950/15 via-amber-950/10 to-amber-950/15 pointer-events-none"
+              />
+
+              {/* Clean Marker Layer */}
+              {mapLoaded && (
+                <div className="absolute inset-0 pointer-events-none">
+                  {/* Region Names */}
+                  {ISLANDS.map((isl) => {
+                    const isCore = CORE_ISLAND_IDS.has(isl.id);
+                    if (!isCore && zoomRatio < 1.35) return null;
+                    const pt = projectMarker(isl.centerX, isl.centerZ);
+                    if (!pt.visible) return null;
+                    const isCur = isl.id === hud.currentIsland.id;
+                    return (
+                      <div
+                        key={isl.id}
+                        style={{ left: `${pt.leftPct}%`, top: `${pt.topPct}%` }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 text-center whitespace-nowrap"
+                      >
+                        <span
+                          className={`font-display font-bold tracking-wide drop-shadow-[0_2px_4px_rgba(2,6,23,0.95)] ${
+                            isCur
+                              ? 'text-xs text-amber-200'
+                              : isCore
+                              ? 'text-[11px] text-white/90'
+                              : 'text-[10px] text-slate-200/80'
+                          }`}
+                        >
+                          {isl.name}
+                        </span>
+                      </div>
+                    );
+                  })}
+
+                  {/* Fast-Travel Teleporters ONLY */}
+                  {SHRINE_CONFIGS.map((s) => {
+                    const pt = projectMarker(s.x, s.z);
+                    if (!pt.visible) return null;
+                    const unlocked = hud.discoveredShrines.includes(s.id);
+                    const isCurrentHere =
+                      hud.nearbyShrineId === s.id ||
+                      Math.hypot(s.x - hud.playerX, s.z - hud.playerZ) < 16;
+
+                    const iconColor = isCurrentHere
+                      ? '#facc15'
+                      : unlocked
+                      ? '#38bdf8'
+                      : '#94a3b8';
+
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        data-map-interactive="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isCurrentHere) {
+                            setTravelWarning('You are already standing at this Teleporter!');
+                            return;
+                          }
+                          if (!unlocked) {
+                            setTravelWarning(`${s.name} is still locked — walk near it first to unlock.`);
+                            return;
+                          }
+                          if (hud.discoveredShrines.length < 2) {
+                            setTravelWarning('Unlock at least 2 Teleporters before fast-traveling!');
+                            return;
+                          }
+                          if (travelBalls <= 0) {
+                            setTravelWarning('Craft a Travel Ball [X] to Fast-Travel!');
+                            return;
+                          }
+                          onFastTravel(s.id);
+                        }}
+                        title={
+                          isCurrentHere
+                            ? `${s.name} (Current Location)`
+                            : unlocked
+                            ? `${s.name} (Click to Fast-Travel)`
+                            : `${s.name} (Undiscovered)`
+                        }
+                        style={{ left: `${pt.leftPct}%`, top: `${pt.topPct}%` }}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto flex flex-col items-center group ${
+                          isCurrentHere
+                            ? 'cursor-not-allowed z-20'
+                            : unlocked
+                            ? 'cursor-pointer z-10'
+                            : 'cursor-default opacity-80'
+                        }`}
+                      >
+                        <div
+                          className={`relative flex items-center justify-center transition-transform ${
+                            isCurrentHere
+                              ? 'scale-125 ring-2 ring-amber-300 bg-amber-500/25 rounded-full p-1'
+                              : unlocked
+                              ? 'group-hover:scale-125'
+                              : ''
+                          }`}
+                        >
+                          <EagleTeleporterIcon color={iconColor} />
+                        </div>
+                        <span
+                          className={`mt-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap border shadow-md ${
+                            isCurrentHere
+                              ? 'bg-amber-950/95 border-amber-300 text-amber-200'
+                              : unlocked
+                              ? 'bg-slate-950/90 border-cyan-400/55 text-cyan-200'
+                              : 'bg-slate-950/85 border-slate-600/60 text-slate-300'
+                          }`}
+                        >
+                          {s.name}
+                          {isCurrentHere ? ' · Here' : !unlocked ? ' · Locked' : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Home Base (Palbox) Diamond Marker */}
+                  {palboxPt && palboxPt.visible && (
+                    <button
+                      type="button"
+                      data-map-interactive="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isAtPalbox) {
+                          setTravelWarning('You are already at your Base!');
+                          return;
+                        }
+                        if (travelBalls <= 0) {
+                          setTravelWarning('Craft a Travel Ball [X] to Fast-Travel to your Base!');
+                          return;
+                        }
+                        onFastTravel('palbox');
+                      }}
+                      title={isAtPalbox ? 'Your Base (Here)' : 'Your Base (Click to Fast-Travel Home)'}
+                      style={{ left: `${palboxPt.leftPct}%`, top: `${palboxPt.topPct}%` }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto flex flex-col items-center z-15 ${
+                        isAtPalbox ? 'cursor-not-allowed' : 'cursor-pointer group'
+                      }`}
+                    >
+                      <div
+                        className={`w-6 h-6 rotate-45 rounded-sm border-2 flex items-center justify-center shadow-lg transition-transform ${
+                          isAtPalbox
+                            ? 'bg-amber-400 border-white text-slate-950 ring-2 ring-amber-200'
+                            : 'bg-emerald-500 border-white text-slate-950 group-hover:scale-115'
+                        }`}
+                      >
+                        <Home className="w-3.5 h-3.5 -rotate-45" />
+                      </div>
+                      <span className="mt-1 px-1.5 py-0.5 rounded bg-slate-950/95 border border-emerald-400/50 text-[9.5px] font-bold text-emerald-200 whitespace-nowrap shadow">
+                        {isAtPalbox ? 'Home Base · Here' : 'Home Base'}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Dropped Bag Pin */}
+                  {hud.deathBeacon && (() => {
+                    const bagPt = projectMarker(hud.deathBeacon.x, hud.deathBeacon.z);
+                    if (!bagPt.visible) return null;
+                    return (
+                      <div
+                        style={{ left: `${bagPt.leftPct}%`, top: `${bagPt.topPct}%` }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                      >
+                        <div className="w-3.5 h-3.5 rounded-full bg-yellow-400 border-2 border-slate-950 shadow" />
+                        <span className="mt-0.5 px-1 rounded bg-slate-950/90 text-[9px] font-bold text-yellow-300 whitespace-nowrap">
+                          Dropped Bag
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Player Live Directional Arrow */}
+                  {playerPt.visible && (
+                    <div
+                      style={{
+                        left: `${playerPt.leftPct}%`,
+                        top: `${playerPt.topPct}%`,
+                        transform: `translate(-50%, -50%) rotate(${hud.playerYawDeg}deg)`,
+                      }}
+                      className="absolute z-30"
+                    >
+                      <svg width="26" height="26" viewBox="-12 -12 24 24" className="drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                        <polygon
+                          points="0,-10 7,8 0,4 -7,8"
+                          fill="#facc15"
+                          stroke="#0f172a"
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Full-Scroll Non-Blocking Cartography Screen Loader */}
+            {!mapLoaded && (
+              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3.5 bg-[#d9bf88]/95 text-[#2b1b0a]">
+                <div className="w-11 h-11 rounded-full border-4 border-[#785324]/25 border-t-[#7c2d12] animate-spin" />
+                <div className="font-display text-base font-bold tracking-wide text-[#2b1b0a]">
+                  Unrolling Island Map... {bakePct}%
+                </div>
+                <div className="w-64 h-2 rounded-full bg-[#b89758] border border-[#785324]/40 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#92400e] to-[#0e7490] transition-all duration-150"
+                    style={{ width: `${Math.max(4, bakePct)}%` }}
+                  />
+                </div>
+                <p className="text-xs text-[#4a3116]">Charting coastlines, mountain trails &amp; shrines</p>
+              </div>
+            )}
+
+            {/* Compact Map Legend */}
+            <div className="hidden sm:flex items-center gap-3.5 absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-slate-950/85 border border-amber-200/25 text-[11px] text-amber-100 shadow-lg pointer-events-none backdrop-blur-sm">
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400" />
+                Unlocked Teleporter
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400" />
+                Current Teleporter
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block w-2.5 h-2.5 rotate-45 bg-emerald-400" />
+                Home Base
+              </span>
+            </div>
+
+            {travelWarning && (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full bg-slate-950/95 border border-amber-400/55 text-amber-100 text-xs font-semibold shadow-xl flex items-center gap-2">
+                <span>{travelWarning}</span>
+                <button
+                  type="button"
+                  onClick={() => setTravelWarning(null)}
+                  className="text-amber-300 hover:text-white cursor-pointer"
+                  aria-label="Dismiss Notice"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,893 @@
+Palworld-Style 3D Survival & Creature Collection Master Architecture — Part 01
+Master System Blueprint & Initial Infrastructure Specifications for Google AI Studio (Gemini 4 Hydrogen)
+
+1. Master Series Roadmap (Parts 01–50 Overview)
+This 50-part architectural series provides a complete execution framework for building a full-scale, web-first 3D creature collection and survival game via Google AI Studio (powered by Gemini 4 Hydrogen). The series transitions from core UI, spatial management, and base establishment into procedural creature synthesis, AI state graphs, combat physics, and networked synchronization.
+
++-----------------------------------------------------------------------------------------+
+
+|                                    SERIES ROADMAP                                       |
+|---|
+| PHASE 1: Core Systems & Base Foundations (Parts 01–05)                                 |
+|   -> Part 01: Core UI/HUD, Palbox Architecture, Base Zones, & Building Foundation      |
+|   -> Part 02: Advanced Snapping Building System & Structural Stability Math            |
+|   -> Part 03: Inventory Engine, Item Weight System, & Shared Base Container Logistics  |
+|   -> Part 04: Player Controller Framework: Locomotion, Stamina, & Gathering Mechanics   |
+|   -> Part 05: Base Worker AI State Machine & Task Assignment Dispatcher                 |
+|                                                                                         |
+| PHASE 2: Procedural World & Creature Rendering Pipeline (Parts 06–15)                   |
+|   -> Part 06: WebGL Cel-Shading Engine & Custom Toon/Fresnel Material Pipelines         |
+|   -> Part 07: Procedural Visual Synthesis for Avian, Jackal, & Fire-Type Creatures     |
+|   -> Part 08: Instanced Grass, Dynamic Weather Systems, & Day/Night Celestial Cycles   |
+|   ...                                                                                   |
+| PHASE 3: Wild AI, Combat Dynamics, & Sphere Mechanics (Parts 16–30)                     |
+| PHASE 4: Creature Breeding, Genetics, & Tech Trees (Parts 31–40)                       |
+| PHASE 5: Multiplayer Architecture, Persistence, & Performance Polish (Parts 41–50)    |
++-----------------------------------------------------------------------------------------+
+
+Phase Block
+Module Coverage
+Core Architectural Deliverables
+Parts 01–05
+Core UI, HUD, Base Zones & Foundation
+Real-time DOM HUD overlay, Three.js spatial sync, 3-column Palbox UI, Level-Gated deployment, 35m Base Zone boundary ring, modular 2x2m snap grid, tree/ore destruction physics.
+Parts 06–15
+Graphics Pipeline & Creature Synthesis
+Custom GLSL cel-shaders, outline pass, 3D parametric creature geometry generators (Avian, Jackal, Vulpine, Quadruped, Woolly), LOD terrain chunking.
+Parts 16–30
+Combat Engine & Ballistic Capture Math
+Behavior Tree AI (Aggressive/Neutral/Flee), element interaction matrices, sphere ballistic arc physics, 3-stage capture probability check, real-time damage hitboxes.
+Parts 31–40
+Genetics, Base Logistics & Tech Progression
+Inheritance stat graphs (Passives, IVs), automated base work-assignment loops (Harvesting, Kindling, Transporting), Tech Tree unlocking node structure.
+Parts 41–50
+Netcode Persistence & Engine Optimization
+WebSockets/WebRTC state replication, IndexedDB local save serializing, WebGPU fallback pipelines, occlusion culling, and spatial hashing optimizations.
+
+
+
+2. Visual Reference & 3D Asset Mimicry Specification
+To achieve visual fidelity matching the reference targets within Google AI Studio using Three.js and WebGL procedural generation, the rendering engine must adhere to precise geometric, colorimetric, and material specifications.
+
+                     +-----------------------------------+
+                     |      GLSL Cel-Shader Pipeline     |
+                     +-----------------------------------+
+                                       |
+       +-------------------------------+-------------------------------+
+       |                               |                               |
+       v                               v                               v
++--------------+               +---------------+               +---------------+
+| 3-Tone Light |               |  Fresnel Rim  |               | Silhouette    |
+| Ramp Shader  |               | Shader (Glow) |               | Outline Pass  |
++--------------+               +---------------+               +---------------+
+       |                               |                               |
+       +-------------------------------+-------------------------------+
+                                       |
+                                       v
+                     +-----------------------------------+
+                     | WebGL Material (Roughness: 0.65)  |
+                     +-----------------------------------+
+2.1 Creature Parametric Visual Specifications
+Creature 1: Avian-Humanoid Archer (Robinquill Style)
+Anatomy & Mesh Topography: Bipedal slender bird-humanoid structure. Elongated thighs, digitigrade bird legs ending in dark slate talons. Distinct feathered cape draping over arms.
+Palette Tokens: Primary Emerald Green (#00A86B), Secondary Cream (#FFFDD0), Accent Burnt Orange (#FF5722), Base Slate (#2F3E46).
+Material Properties: Matte feather texture. Cel-shader light band: 3-step hard ramp.
+VFX/Embellishments: Crest featuring forward-curved orange feathers; sharp anime-shaded eyes with orange iris glow.
+Creature 2: Jackal Guardian (Anubis Style)
+Anatomy & Mesh Topography: Athletic, tall bipedal canine. Oversized, pointed jackal ears oriented vertically. High-chest Egyptian golden collar (Nemis-inspired).
+Palette Tokens: Primary Deep Onyx (#121212), Secondary Egyptian Gold (#D4AF37), Accent Cyan Glow (#00E5FF), Under-chest Tan (#C2B280).
+Material Properties: High-contrast specular on metallic gold collar (Metalness: 0.85, Roughness: 0.20). Body uses pure diffuse toon shading.
+VFX/Embellishments: Glowing cyan diamond gem embedded in center forehead mesh; continuous radial energy particle emitter around ankles.
+Creature 3: Fire Fox (Foxsparks Style)
+Anatomy & Mesh Topography: Quadrupedal vulpine frame. Compact body, oversized bushy tail (1.5x body volume), thick neck ruff.
+Palette Tokens: Primary Fiery Orange (#FF4500), Secondary Milk White (#F8F9FA), Inner Ear/Eye Emissive Ember (#FFD700).
+Material Properties: Soft-fur procedural noise bump map applied via shader normal channel. Roughness: 0.8.
+VFX/Embellishments: Tail tip continuously emits flame particles (additive alpha blending); floating world-space billboard UI tag showing [Fire Icon] Foxsparks, level badge, HP bar, and active work pips (Kindling Level 1).
+Creature 4: Starter Duo (Pengullet & Cattiva Style)
+Pengullet Spec: Spherical cobalt blue (#0047AB) body, cream face oval, bright yellow (#FFD700) conical beak, red (#DC143C) crest mark. High gloss stomach shader (Roughness: 0.3).
+Cattiva Spec: Bipedal pink feline (#FF69B4), light blue pupils, cream stomach oval, twin cheek tuft extensions. Playful stance curve.
+Creature 5: Woolly Sheep (Lamball Style)
+Anatomy & Mesh Topography: Low-poly sphere displacement fleece body. Tiny dark lavender (#362B48) face mesh and stubby limbs protruding from fleece.
+Palette Tokens: Pure Wool White (#F5F5F5), Face Lavender (#362B48), Horn Gold (#E6C200).
+Material Properties: Fleece uses a custom vertex-displacement noise to simulate woolly bumps without excessive polygon density.
+VFX/Embellishments: Twin small golden curved horns; two diamond-shaped gold studs on chest.
+Creature 6: Moustache Yeti (Sweepa Style)
+Anatomy & Mesh Topography: Massive domed fur mass functioning as body and head combined. Giant curled white handlebar moustache spanning 80% of width.
+Palette Tokens: Off-White Fur (#EAEAEA), Ear/Hem Blue-Grey (#4A6572), Eye Black (#0A0A0A).
+Material Properties: Hem of body features fringed fur geometry using alpha cutouts.
+Creature 7: Pink Lagomorph (Lovander Style)
+Anatomy & Mesh Topography: Tall, slim reptilian-rabbit biped. Long upright ears, plush fluff rings around wrists/ankles.
+Palette Tokens: Main Magenta (#E91E63), Soft Blush (#F8BBD0), Accent Heart White (#FFFFFF).
+VFX/Embellishments: Heart motif built into center chest mesh; ambient pink heart particles floating upward in local space.
+Structure 8: Palbox Terminal Hardware
+Anatomy & Mesh Topography: Metallic square base platform (3x3m world footprint) anchored by four carved stone corner pillars. Center features an elevated circular core.
+Palette Tokens: Dark Iron Metal (#212121), Ancient Granite (#424242), Emissive Hologram Cyan (#00FFFF).
+VFX/Embellishments: Encircling blue laser border; an angled translucent holographic screen projecting interactive node schematics above the core.
+UI Reference 9: Full Palbox & Gameplay HUD Layout
+HUD Overlay: Translucent dark grey backgrounds (#0F172A, 80% opacity), rounded borders (6px), crisp white typography (Inter, sans-serif), vivid accent colors (HP Green #22C55E, Hunger Orange #F97316, Sanity Cyan #06B6D4).
+
+
+2.2 Three.js / WebGL Custom Shader Specification
+To enforce cel-shading, rim lighting, crisp outlines, and world-space UI tags, all 3D creature models use the unified custom GLSL shader framework defined below:
+
+// Cel-Shading, Outline, and Fresnel Material Generator for Three.js
+import * as THREE from 'three';
+
+export function createPaltoonMaterial(params) {
+  const uniforms = {
+    uBaseColor: { value: new THREE.Color(params.color) },
+    uLightDirection: { value: new THREE.Vector3(1, 1, 1).normalize() },
+    uRampTiers: { value: 3.0 },
+    uRimColor: { value: new THREE.Color(params.rimColor || 0xffffff) },
+    uRimPower: { value: params.rimPower || 3.0 },
+    uOutlineColor: { value: new THREE.Color(0x000000) },
+    uOutlineThickness: { value: params.outlineThickness || 0.03 }
+  };
+
+  const vertexShader = `
+    varying vec3 vNormal;
+    varying vec3 vViewPosition;
+    varying vec2 vUv;
+    
+    void main() {
+      vUv = uv;
+      vNormal = normalize(normalMatrix * normal);
+      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      vViewPosition = -mvPosition.xyz;
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  `;
+
+  const fragmentShader = `
+    uniform vec3 uBaseColor;
+    uniform vec3 uLightDirection;
+    uniform float uRampTiers;
+    uniform vec3 uRimColor;
+    uniform float uRimPower;
+    
+    varying vec3 vNormal;
+    varying vec3 vViewPosition;
+    varying vec2 vUv;
+
+    void main() {
+      vec3 normal = normalize(vNormal);
+      vec3 viewDir = normalize(vViewPosition);
+      
+      // Discrete Light Ramp (Cel-Shading)
+      float NdotL = max(0.0, dot(normal, uLightDirection));
+      float ramp = floor(NdotL * uRampTiers) / uRampTiers;
+      ramp = max(0.2, ramp); // Ambient floor
+
+      // Fresnel Rim Light
+      float rim = 1.0 - max(0.0, dot(viewDir, normal));
+      rim = pow(rim, uRimPower);
+      vec3 rimLighting = uRimColor * smoothstep(0.5, 1.0, rim);
+
+      vec3 finalColor = (uBaseColor * ramp) + rimLighting;
+      gl_FragColor = vec4(finalColor, 1.0);
+    }
+  `;
+
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader
+  });
+}
+
+// World-Space Billboard UI Node Component
+export class CreatureBillboardTag {
+  constructor(name, level, maxHp, element) {
+    this.domElement = document.createElement('div');
+    this.domElement.className = 'world-billboard-tag';
+    this.domElement.innerHTML = `
+      <div class="tag-header">
+        <span class="element-icon element-${element.toLowerCase()}"></span>
+        <span class="tag-name">${name}</span>
+        <span class="tag-level">LV.${level}</span>
+      </div>
+      <div class="tag-hp-bar">
+        <div class="tag-hp-fill" style="width: 100%;"></div>
+      </div>
+    `;
+    document.getElementById('world-ui-container').appendChild(this.domElement);
+  }
+
+  updatePosition(creatureMesh, camera, renderer) {
+    const tempV = new THREE.Vector3();
+    creatureMesh.getWorldPosition(tempV);
+    tempV.y += 2.2; // Offset above head
+
+    // Check Occlusion / Distance Culling
+    const distance = camera.position.distanceTo(tempV);
+    if (distance > 45) {
+      this.domElement.style.display = 'none';
+      return;
+    }
+
+    tempV.project(camera);
+
+    // Screen Boundary Projection
+    if (tempV.z > 1.0) {
+      this.domElement.style.display = 'none';
+      return;
+    }
+
+    const x = (tempV.x *  .5 + .5) * renderer.domElement.clientWidth;
+    const y = (tempV.y * -.5 + .5) * renderer.domElement.clientHeight;
+
+    this.domElement.style.display = 'block';
+    this.domElement.style.transform = `translate(-50%, -100%) translate(${x}px,${y}px)`;
+    
+    // Scale HUD element based on camera distance
+    const scale = Math.max(0.6, 1 - (distance / 60));
+    this.domElement.style.scale = `${scale}`;
+  }
+}
+
+
+3. Core HUD & Top-Bar / Side-Stack Creature UI
+The active gameplay interface consists of a non-intrusive HUD overlaid on the WebGL canvas, providing player telemetry, directional navigation, quick-summon combat controls, and contextual prompts.
+
++-----------------------------------------------------------------------------------+
+| [LV 19] Player Name                                        COMPASS BAR            |
+| [Portrait] LV 15 Nitewing  [===HP===] [=STA=]             <-- W -- 131m -- N --> |
+| [Portrait] LV 16 Foxsparks [===HP===] [=STA=]                                     |
+| [Portrait] LV 18 Anubis    [===HP===] [=STA=]                                     |
+|                                                                                   |
+|                                                                                   |
+|                                 [F] Ride Nitewing                                 |
+|                                                                                   |
+|                                                                                   |
+| [E] SUMMON / RECALL                                                               |
+| [< 1] [3 >] Slot Cycle                                                            |
+| Selected: Nitewing LV 15                                                          |
+| Player HP: [========== 1140/1140 ==========]    [Temp: Normal]   [B] Build Menu   |
++-----------------------------------------------------------------------------------+
+3.1 Gameplay HUD Specifications
++-----------------------------------------------------------------------------------+
+| HUD COMPONENT           | SCREEN REGION    | CONTENT & DATA STACK                 |
++-------------------------+------------------+--------------------------------------+
+| Player & Squad Stack    | Top-Left         | Player Level Badge (LV 19), Vertical |
+|                         |                  | stack of active squad slots (1-10),  |
+|                         |                  | portrait, LV, HP bar, Stamina bar.   |
++-------------------------+------------------+--------------------------------------+
+| Compass Bearing Strip   | Top-Center       | Cardinal points (N,E,S,W), degree    |
+|                         |                  | ticks, distance overlays (e.g. 131m) |
+|                         |                  | to base perimeter and waypoints.     |
++-------------------------+------------------+--------------------------------------+
+| Summon & Weapon Wheel   | Bottom-Left      | Active Pal quick-slot selector, key  |
+|                         |                  | prompts ([E] Summon, [1]/[3] Cycle), |
+|                         |                  | Player HP (1140/1140), Stamina,      |
+|                         |                  | Hunger meter, Temp dial, [B] Build.  |
++-------------------------+------------------+--------------------------------------+
+| Contextual Prompt Stack | Bottom-Center    | Dynamic raycast action overlays:     |
+|                         |                  | "[F] Ride", "[F] Open Palbox", etc.  |
++-------------------------+------------------+--------------------------------------+
+3.2 Dynamic Squad & Mass-Summon Architecture
+The deployment engine supports both single-slot tactical swapping and multi-unit squad deployment as the player unlocks base and technology levels.t
+export class SquadSummonManager {
+constructor(playerLevel) {
+this.playerLevel = playerLevel;
+this.maxSquadCapacity = this.calculateCapacity(playerLevel);
+this.squadSlots = new Array(this.maxSquadCapacity).fill(null);
+this.activeSummonedPals = new Map(); // Slot Index -> Three.js Mesh / Controller
+this.selectedIndex = 0;
+}
+
+calculateCapacity(level) {
+// Level-gated scaling logic: Starts at 5, unlocks up to 10 at Level 6+
+if (level < 6) return 5;
+return Math.min(10, 5 + Math.floor((level - 5) / 2));
+}
+
+cycleSelectedSlot(direction) {
+// direction: -1 (previous) or +1 (next)
+this.selectedIndex = (this.selectedIndex + direction + this.maxSquadCapacity) % this.maxSquadCapacity;
+this.updateHUDHighlight();
+}
+
+// Single Pal Summon/Recall Toggle ([E] Key)
+toggleSingleSummon(playerTransform, scene) {
+const currentPal = this.squadSlots[this.selectedIndex];
+if (!currentPal) return;
+
+if (this.activeSummonedPals.has(this.selectedIndex)) {
+  // Recall Pal
+  const palInstance = this.activeSummonedPals.get(this.selectedIndex);
+  palInstance.despawnSphereEffect(() => {
+    scene.remove(palInstance.mesh);
+    this.activeSummonedPals.delete(this.selectedIndex);
+  });
+} else {
+  // Execute Trajectory Sphere Throw Spawn
+  const spawnPos = this.calculateSphereLandingPoint(playerTransform);
+  const palInstance = this.instantiatePalMesh(currentPal, spawnPos);
+  scene.add(palInstance.mesh);
+  this.activeSummonedPals.set(this.selectedIndex, palInstance);
+}
+
+}
+
+// "Deploy All / All-Out Attack" Command ([X] Key)
+deployAllOutAttack(playerTransform, scene) {
+const radius = 4.0; // Radial displacement radius around player
+const totalAssigned = this.squadSlots.filter(p => p !== null).length;
+
+let deployedCount = 0;
+this.squadSlots.forEach((palData, index) => {
+  if (palData && !this.activeSummonedPals.has(index)) {
+    const angle = (deployedCount / totalAssigned) * Math.PI * 2;
+    const offsetX = Math.cos(angle) * radius;
+    const offsetZ = Math.sin(angle) * radius;
+    
+    const spawnPos = playerTransform.position.clone().add(new THREE.Vector3(offsetX, 0, offsetZ));
+    const palInstance = this.instantiatePalMesh(palData, spawnPos);
+    
+    // Force Aggressive State Mode
+    palInstance.setBehaviorState("AGGRESSIVE_MASS_ATTACK");
+    scene.add(palInstance.mesh);
+    this.activeSummonedPals.set(index, palInstance);
+    deployedCount++;
+  }
+});
+
+}
+
+calculateSphereLandingPoint(playerTransform) {
+const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(playerTransform.quaternion);
+return playerTransform.position.clone().add(forward.multiplyScalar(5.0));
+}
+
+instantiatePalMesh(palData, position) {
+// Placeholder for mesh instantiation bridge pipeline
+return {
+data: palData,
+mesh: new THREE.Group(), // Attached 3D visual object
+despawnSphereEffect: (cb) => cb(),
+setBehaviorState: (state) => console.log(Pal set to ${state})
+};
+}
+
+updateHUDHighlight() {
+document.querySelectorAll('.squad-slot-card').forEach((el, idx) => {
+el.classList.toggle('active-selected', idx === this.selectedIndex);
+});
+}
+}
+
+
+---
+
+# 4. The Palbox Terminal & Three-Column Management UI Architecture
+
+The Palbox interface serves as the central control plane for creature storage, party setup, base assignment, and detailed stat inspection.
+
++---------------------------------------------------------------------------------------------------------+
+| PALBOX MANAGEMENT TERMINAL                                                             [Q] Box 1 [E]    |
++-----------------------------------+-----------------------------------+---------------------------------+
+| ACTIVE PARTY (1 - 5 / 10)         | STORAGE BOX GRID (Box 1 - Page 1) | CREATURE INSPECTOR PANEL        |
+| +-------------------------------+ | [Icon] [Icon] [Icon] [Icon] [Icon]| Name: Direhowl       LV. 24     |
+| | [Img] Direhowl         LV 24  | | [Icon] [Icon] [Icon] [Icon] [Icon]| Star Rank: [★][☆][☆][☆] (+0)    |
+| |       HP: 1451 / 1451         | | [Icon] [Icon] [Icon] [Icon] [Icon]| Work Status: Idle               |
+| |       Sanity: 100% | Food: 80%| | [Icon] [Icon] [Icon] [Icon] [Icon]|                                 |
+| +-------------------------------+ | [Icon] [Icon] [Icon] [Icon] [Icon]| WORK SUITABILITY                |
+| | [Img] Foxsparks        LV 15  | |                                   | [] Kindling     LV 2           |
+| |       HP: 820 / 820           | | PALS AT BASE (1 - 4 / 15 Slots)  | [] Handiwork    LV 1           |
+| |       Sanity: 92%  | Food: 60%| | +---+ +---+ +---+ +---+           | [*] Lumbering    LV 1           |
+| +-------------------------------+ | | 1 | | 2 | | 3 | | 4 |           |                                 |
+|                                   | +---+ +---+ +---+ +---+           | PASSIVE SKILLS                  |
+|                                   |                                   | [Tier 3 Gold] Ferocious (+20% ATK|
+|                                   |                                   | [Tier 1 Red]  Glutton (+15% Food|
++-----------------------------------+-----------------------------------+---------------------------------+
+
+
+## 4.1 Data Structure Definitions
+
+```typescript
+// Core Data Schema for Pal Entities and Storage Systems
+export interface WorkSuitabilityMap {
+  kindling?: number;
+  watering?: number;
+  planting?: number;
+  generatingElectricity?: number;
+  handiwork?: number;
+  gathering?: number;
+  lumbering?: number;
+  mining?: number;
+  medicine?: number;
+  cooling?: number;
+  transporting?: number;
+  farming?: number;
+}
+
+export interface PassiveSkill {
+  id: string;
+  name: string;
+  tier: 1 | 2 | 3;
+  type: 'BUFF' | 'DEBUFF';
+  description: string;
+  statModifiers: {
+    attackMultiplier?: number;
+    defenseMultiplier?: number;
+    workSpeedMultiplier?: number;
+    movementSpeedMultiplier?: number;
+    hungerRateMultiplier?: number;
+  };
+}
+
+export interface PalEntity {
+  uid: string;
+  speciesId: number;
+  nickname: string;
+  elementTypes: Array<'NEUTRAL' | 'FIRE' | 'WATER' | 'GRASS' | 'ELECTRIC' | 'ICE' | 'GROUND' | 'DARK' | 'DRAGON'>;
+  level: number;
+  currentExp: number;
+  maxExpNextLevel: number;
+  
+  // Health & Vital Metrics
+  currentHP: number;
+  maxHP: number;
+  stamina: number;
+  maxStamina: number;
+  sanity: number; // 0 - 100
+  hunger: number; // 0 - 100
+  
+  // Combat Stats
+  attack: number;
+  defense: number;
+  workSpeed: number;
+  starRank: number; // 0 to 4 Stars (Condensation Rank)
+  
+  // Skills and Capabilities
+  partnerSkill: {
+    name: string;
+    description: string;
+    unlocked: boolean;
+  };
+  activeSkills: string[];
+  passiveSkills: PassiveSkill[];
+  workSuitability: WorkSuitabilityMap;
+  
+  // Real-time Runtime Assignment State
+  currentTask: string | null;
+  assignedBaseId: string | null;
+  isAlpha: boolean;
+  isLucky: boolean;
+}
+
+export interface PalboxState {
+  partySlots: (PalEntity | null)[];       // Length: 5 - 10
+  storageBoxes: PalEntity[][];            // 16 Pages x 30 Slots per page
+  baseWorkerSlots: (PalEntity | null)[];  // Dynamic, up to 15-20 based on Base Level
+  selectedInspectorPal: PalEntity | null;
+  activeBoxPageIndex: number;
+}
+4.2 Palbox State Manager & Drag-Drop Transfer API
+export class PalboxController {
+  constructor(initialState) {
+    this.state = initialState;
+    this.render();
+  }
+
+  // Transfer Pal between containers: 'PARTY', 'STORAGE', or 'BASE'
+  movePal(sourceContainer, sourceIndex, targetContainer, targetIndex) {
+    const sourceArray = this.getContainerArray(sourceContainer);
+    const targetArray = this.getContainerArray(targetContainer);
+
+    if (!sourceArray || !targetArray) return false;
+
+    const movingPal = sourceArray[sourceIndex];
+    if (!movingPal) return false;
+
+    // Swap slots
+    sourceArray[sourceIndex] = targetArray[targetIndex];
+    targetArray[targetIndex] = movingPal;
+
+    // Update assignment metadata
+    if (targetContainer === 'BASE') {
+      movingPal.assignedBaseId = "BASE_ALPHA_01";
+    } else if (sourceContainer === 'BASE' && targetContainer !== 'BASE') {
+      movingPal.assignedBaseId = null;
+      movingPal.currentTask = null;
+    }
+
+    this.render();
+    return true;
+  }
+
+  getContainerArray(type) {
+    switch (type) {
+      case 'PARTY':
+        return this.state.partySlots;
+      case 'STORAGE':
+        return this.state.storageBoxes[this.state.activeBoxPageIndex];
+      case 'BASE':
+        return this.state.baseWorkerSlots;
+      default:
+        return null;
+    }
+  }
+
+  sortCurrentStorageBox(criterion) {
+    const box = this.state.storageBoxes[this.state.activeBoxPageIndex];
+    box.sort((a, b) => {
+      if (!a) return 1;
+      if (!b) return -1;
+      switch (criterion) {
+        case 'LEVEL': return b.level - a.level;
+        case 'SPECIES': return a.speciesId - b.speciesId;
+        case 'ELEMENT': return a.elementTypes[0].localeCompare(b.elementTypes[0]);
+        default: return 0;
+      }
+    });
+    this.render();
+  }
+
+  render() {
+    // Re-renders state to DOM overlays across all 3 panel sections
+    console.log("Palbox UI Rendered with State:", this.state);
+  }
+}
+
+
+5. Base Perimeter Logic, Open-Land Start, & Modular Building System
+The world initializes as an open procedural wilderness. Base expansion, crafting progression, and building placement are bound by territorial claim logic established by the Palbox.
+
+                  +-----------------------------------+
+                  |   Unclaimed Procedural Wilds      |
+                  +-----------------------------------+
+                                    |
+                                    v  Player places Palbox Terminal
+                  +-----------------------------------+
+                  | Palbox Terminal Placed at Center  |
+                  +-----------------------------------+
+                                    |
+         +--------------------------+--------------------------+
+         |                                                     |
+         v                                                     v
++------------------------------------+             +------------------------------------+
+| Visible Blue Boundary Ring         |             | Outdoor Workbench Placement        |
+| Radius: 35.0m                      |             | - Primitive Workbench              |
+| Height: 20.0m Cylinder             |             | - Pal Gear Workbench               |
++------------------------------------+             | - Repair Bench                     |
+         |                                         +------------------------------------+
+         v                                                     |
++------------------------------------+                         v
+| Unlocks Shared Resource Box Access |             +------------------------------------+
+| Enables Fast Travel Network Node   |             | Modular Building Snapping (`[B]`)  |
+| Activates Base Worker AI Boundaries|             | - Foundations -> Walls -> Roofs    |
++------------------------------------+             +------------------------------------+
+5.1 Base Territory Ring Geometry & Query Shader
+Placing the Palbox instantiates a translucent cylindrical projection shader defining the valid base zone.
+
+import * as THREE from 'three';
+
+export function createBaseBoundaryMesh(radius = 35.0, height = 20.0) {
+  const geometry = new THREE.CylinderGeometry(radius, radius, height, 64, 1, true);
+  
+  const uniforms = {
+    uColor: { value: new THREE.Color(0x00E5FF) },
+    uTime: { value: 0 }
+  };
+
+  const vertexShader = `
+    varying vec3 vPosition;
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      vPosition = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `;
+
+  const fragmentShader = `
+    uniform vec3 uColor;
+    uniform float uTime;
+    varying vec3 vPosition;
+    varying vec2 vUv;
+
+    void main() {
+      // Horizontal pulse scanlines
+      float pulse = sin(vPosition.y * 2.0 - uTime * 3.0) * 0.5 + 0.5;
+      float edgeAlpha = smoothstep(0.0, 0.1, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+      
+      float finalAlpha = (0.15 + pulse * 0.25) * edgeAlpha;
+      gl_FragColor = vec4(uColor, finalAlpha);
+    }
+  `;
+
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+
+  return new THREE.Mesh(geometry, material);
+}
+
+// Spatial Area Check Query
+export function isPositionInBaseZone(worldPos, palboxCenterPos, radius = 35.0) {
+  const horizontalDistance = Math.hypot(
+    worldPos.x - palboxCenterPos.x,
+    worldPos.z - palboxCenterPos.z
+  );
+  const verticalDelta = Math.abs(worldPos.y - palboxCenterPos.y);
+  return horizontalDistance <= radius && verticalDelta <= 10.0;
+}
+5.2 Modular Snap-Grid Building & Structure Engine
+export class BuildingSystem {
+  constructor(scene, camera) {
+    this.scene = scene;
+    this.camera = camera;
+    this.isBuildModeActive = false;
+    this.selectedStructureType = 'FOUNDATION_WOOD'; // FOUNDATION, WALL, ROOF, STAIRS
+    this.previewMesh = null;
+    this.gridSize = 2.0; // Standard 2x2 meter building tile
+    this.placedStructures = [];
+  }
+
+  toggleBuildMode(active) {
+    this.isBuildModeActive = active;
+    if (!active && this.previewMesh) {
+      this.scene.remove(this.previewMesh);
+      this.previewMesh = null;
+    }
+  }
+
+  updateRaycastPreview(raycaster) {
+    if (!this.isBuildModeActive) return;
+
+    const intersects = raycaster.intersectObjects(this.scene.children, true);
+    if (intersects.length === 0) return;
+
+    const hit = intersects[0];
+    const snapPoint = this.calculateSnapPosition(hit);
+
+    if (!this.previewMesh) {
+      const geo = new THREE.BoxGeometry(this.gridSize, 0.2, this.gridSize);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x00ff00, wireframe: true, transparent: true, opacity: 0.6 });
+      this.previewMesh = new THREE.Mesh(geo, mat);
+      this.scene.add(this.previewMesh);
+    }
+
+    this.previewMesh.position.copy(snapPoint.position);
+    this.previewMesh.rotation.copy(snapPoint.rotation);
+    
+    // Validation shader color shift
+    const isValid = this.validatePlacement(snapPoint.position);
+    this.previewMesh.material.color.setHex(isValid ? 0x00ff00 : 0xff0000);
+  }
+
+  calculateSnapPosition(hit) {
+    // Check if hitting existing structural snap socket
+    if (hit.object.userData && hit.object.userData.isStructure) {
+      const parent = hit.object;
+      const normal = hit.face.normal.clone().applyQuaternion(parent.quaternion);
+      
+      const snapPos = parent.position.clone().add(normal.multiplyScalar(this.gridSize));
+      return { position: snapPos, rotation: parent.rotation.clone() };
+    }
+
+    // Default Terrain Snapping: Align to 2m world spatial grid
+    const snapX = Math.round(hit.point.x / this.gridSize) * this.gridSize;
+    const snapZ = Math.round(hit.point.z / this.gridSize) * this.gridSize;
+    const snapY = hit.point.y + 0.1; // Slight floor offset
+
+    return {
+      position: new THREE.Vector3(snapX, snapY, snapZ),
+      rotation: new THREE.Euler(0, 0, 0)
+    };
+  }
+
+  validatePlacement(position) {
+    // Rule: Must be within 35m of an active Palbox Terminal
+    const activePalboxPos = new THREE.Vector3(0, 0, 0); // Reference center
+    return isPositionInBaseZone(position, activePalboxPos, 35.0);
+  }
+
+  executePlace() {
+    if (!this.previewMesh || this.previewMesh.material.color.getHex() === 0xff0000) return;
+
+    const solidGeo = new THREE.BoxGeometry(this.gridSize, 0.2, this.gridSize);
+    const solidMat = new THREE.MeshStandardMaterial({ color: 0x8B4513, roughness: 0.8 });
+    const structure = new THREE.Mesh(solidGeo, solidMat);
+
+    structure.position.copy(this.previewMesh.position);
+    structure.rotation.copy(this.previewMesh.rotation);
+    structure.userData = { isStructure: true, type: this.selectedStructureType, hp: 1000 };
+
+    this.scene.add(structure);
+    this.placedStructures.push(structure);
+  }
+}
+5.3 Resource Gathering Physics (Tree Chopping & Ore Mining)
+export class ResourceHarvestEngine {
+  constructor(scene) {
+    this.scene = scene;
+  }
+
+  // Executed on player swing raycast hit against resource node
+  processToolHit(raycastHit, equippedToolType, toolPower) {
+    const targetMesh = raycastHit.object;
+    if (!targetMesh.userData || !targetMesh.userData.isHarvestable) return;
+
+    const data = targetMesh.userData; // e.g., { type: 'TREE_OAK', hp: 100, yieldItem: 'WOOD' }
+    
+    // Apply damage calculation
+    const damage = this.calculateDamage(equippedToolType, data.type, toolPower);
+    data.hp -= damage;
+
+    // Spawn Impact Particle Burst & Hit-Stop Frame Pulse
+    this.spawnHarvestParticles(raycastHit.point, data.type);
+    this.applyMicroHitStop(targetMesh);
+
+    if (data.hp <= 0) {
+      this.triggerResourceDestruction(targetMesh);
+    }
+  }
+
+  calculateDamage(tool, resourceType, power) {
+    if (tool === 'AXE' && resourceType.includes('TREE')) return power * 2.5;
+    if (tool === 'PICKAXE' && resourceType.includes('ORE')) return power * 2.5;
+    return power * 0.5; // Wrong tool multiplier penalty
+  }
+
+  spawnHarvestParticles(point, type) {
+    // Particle burst instantiation at impact point
+    console.log(`Spawned hit particles at ${point.x}, ${point.y}, ${point.z} for ${type}`);
+  }
+
+  applyMicroHitStop(mesh) {
+    const origScale = mesh.scale.clone();
+    mesh.scale.multiplyScalar(0.95);
+    setTimeout(() => mesh.scale.copy(origScale), 50);
+  }
+
+  triggerResourceDestruction(mesh) {
+    // Physics collapse: Enable rigid body simulation on tree trunk/ore fragments
+    console.log(`Resource Node Destroyed: Yielding Items to Player Inventory.`);
+    this.scene.remove(mesh);
+  }
+}
+
+
+6. Dual Level Progression & Ballistic Capture Math
+Game balance relies on separating Player Level (which governs tech unlocks, base tier, maximum deployable active squad count, and sphere scaling caps) from Creature Level (which scales creature base attributes).
+
++-----------------------------------------------------------------------------------+
+|                            SPHERE CAPTURE PIPELINE                                |
++-----------------------------------------------------------------------------------+
+                                         |
+                                         v
+                         +-------------------------------+
+                         |   Sphere Ballistic Impact     |
+                         +-------------------------------+
+                                         |
+                                         v
+                         +-------------------------------+
+                         | Bounce / Deflection Check     |
+                         | (Is Level Gap Too Extreme?)   |
+                         +-------------------------------+
+                                  /             \
+                      YES (Deflect)             NO (Capture Begins)
+                                /                 \
+  +---------------------------------+           +---------------------------------+
+  | Sphere Bounces Off Harmously    |           | Wiggle Stage 1 Check            |
+  | UI Alert: "Target too strong!"  |           | Calc: Probability Roll <= Base  |
+  +---------------------------------+           +---------------------------------+
+                                                                 |
+                                                                 v
+                                                +---------------------------------+
+                                                | Wiggle Stage 2 Check            |
+                                                | Calc: Final Capture Threshold   |
+                                                +---------------------------------+
+                                                         /               \
+                                            SUCCESS (100%)               FAIL (Escapes)
+                                                  /                         \
+                          +----------------------------+       +----------------------------+
+                          | Creature Stored to Palbox  |       | Sphere Breaks              |
+                          | Visual: Glowing Sphere Shrink|       | Creature Aggro Triggered   |
+                          +----------------------------+       +----------------------------+
+6.1 Capture Math Formulation
+$$\text{BaseCaptureProb} = \left(1 - \frac{\text{CurrentHP}}{\text{MaxHP}}\right) \times \text{SphereMultiplier} \times \text{PlayerPowerBonus}$$
+
+$$\text{LevelPenaltyMultiplier} = \begin{cases} 0.05 & \text{if } \text{Level}{\text{Creature}} - \text{Level}{\text{Player}} > 10 \ 1.0 - \left(\frac{\text{Level}{\text{Creature}} - \text{Level}{\text{Player}}}{15}\right) & \text{if } \text{Level}{\text{Creature}} > \text{Level}{\text{Player}} \ 1.0 & \text{otherwise} \end{cases}$$
+
+$$\text{FinalProbability} = \text{BaseCaptureProb} \times \text{LevelPenaltyMultiplier} \times \text{StatusEffectBonus}$$
+6.2 Capture Simulation Pipeline Algorithm
+export class CaptureCalculator {
+  static SPHERE_TIERS = {
+    PAL_SPHERE: { multiplier: 1.0, maxLevelCap: 15 },
+    MEGA_SPHERE: { multiplier: 1.5, maxLevelCap: 25 },
+    GIGA_SPHERE: { multiplier: 2.0, maxLevelCap: 35 },
+    HYPER_SPHERE: { multiplier: 2.5, maxLevelCap: 50 }
+  };
+
+  static calculateCaptureChance(player, targetPal, sphereType) {
+    const sphere = this.SPHERE_TIERS[sphereType] || this.SPHERE_TIERS.PAL_SPHERE;
+    const levelDelta = targetPal.level - player.level;
+
+    // 1. Deflection / Impossibility Hard Gate
+    if (levelDelta > 12 && sphereType === 'PAL_SPHERE') {
+      return { status: 'DEFLECTED', chance: 0.0, message: "Target is too strong for this Sphere!" };
+    }
+
+    // 2. Base Health Factor (Lower HP % = Higher Catch Chance)
+    const hpFactor = 1.0 - (targetPal.currentHP / targetPal.maxHP);
+    
+    // 3. Status Effect Multiplier
+    let statusBonus = 1.0;
+    if (targetPal.statusEffect === 'SLEEP' || targetPal.statusEffect === 'STUN') statusBonus = 1.5;
+    if (targetPal.statusEffect === 'BURN' || targetPal.statusEffect === 'POISON') statusBonus = 1.25;
+
+    // 4. Backstab / Surprise Strike Multiplier
+    const backstabBonus = targetPal.isAwareOfPlayer ? 1.0 : 1.35;
+
+    // 5. Level Penalty Scaling
+    let levelPenalty = 1.0;
+    if (levelDelta > 0) {
+      levelPenalty = Math.max(0.02, 1.0 - (levelDelta * 0.08));
+    }
+
+    // Combine Terms
+    const rawChance = (hpFactor * 0.5 + 0.1) * sphere.multiplier * statusBonus * backstabBonus * levelPenalty;
+    const finalChance = Math.min(0.99, Math.max(0.01, rawChance));
+
+    return { status: 'VALID', chance: finalChance };
+  }
+
+  // Executes the 3-stage probabilistic capture sequence
+  static executeCaptureSequence(player, targetPal, sphereType) {
+    const evaluation = this.calculateCaptureChance(player, targetPal, sphereType);
+    
+    if (evaluation.status === 'DEFLECTED') {
+      return { success: false, stageReached: 0, deflected: true };
+    }
+
+    const roll1 = Math.random();
+    const roll2 = Math.random();
+
+    // Stage 1 Check (First Wiggle)
+    if (roll1 > evaluation.chance) {
+      return { success: false, stageReached: 1, deflected: false };
+    }
+
+    // Stage 2 Check (Second Wiggle -> Lock)
+    if (roll2 > evaluation.chance) {
+      return { success: false, stageReached: 2, deflected: false };
+    }
+
+    // Capture Succeeded
+    return { success: true, stageReached: 3, deflected: false };
+  }
+}
+
+
+7. Google AI Studio System Prompt & Integration Specification
+To directly ingest this Part 01 master architecture document into Google AI Studio (Gemini 4 Hydrogen) and generate code modules matching this specification, utilize the system prompt template structured below.
+
+### SYSTEM PROMPT: GOOGLE AI STUDIO (GEMINI 4 HYDROGEN ARCHITECT)
+
+**ROLE & CONTEXT:**
+You are the Lead WebGL & Engine Architect executing Part 01 of a 50-Part production roadmap for a 3D Palworld-style survival creature collection game. You build modules using Three.js, WebGL GLSL, vanilla TypeScript/JavaScript, and HTML5/CSS3 DOM overlays.
+
+**TECHNICAL CONSTRAINTS & STYLISTIC DIRECTIVES:**
+1. **Graphics Pipeline:** Always use three-tone cel-shading light ramps, custom GLSL vertex/fragment ShaderMaterials with Fresnel rim lighting, and black silhouette outlines.
+2. **UI Architectural Rules:** HUD and Palbox components must be clean DOM overlays floating over the WebGL Canvas with absolute positional tracking.
+3. **Entity & State Data Structures:** Strictly enforce typed interfaces for `PalEntity`, `PalboxState`, `WorkSuitabilityMap`, and `PassiveSkill`.
+4. **Spatial Math Rules:** Base Territory calculation must use strict 3D cylindrical bounding algorithms ($Radius = 35m, Height = 20m$). Building placement relies on 2x2m snap grid raycasting with terrain normal alignment.
+5. **Capture Mechanics:** Implement the three-stage check math (`DEFLECTED`, `WIGGLE_1`, `WIGGLE_2`, `SUCCESS`) factoring in Level Delta, HP Percentage, Status Effects, and Sphere Multipliers.
+
+**OUTPUT TASK FOR PART 01:**
+Generate fully implemented, runnable production modules for:
+- `PaltoonShaderMaterial.js` (GLSL Cel-Shader + Fresnel Rim)
+- `PalboxUIManager.js` (3-Column Layout, Slot Drag-and-Drop, State Management)
+- `BaseBuildingEngine.js` (35m Cylinder Ring Shader + 2x2m Grid Snap System)
+- `CaptureSystemMath.js` (Ballistic Trajectory, 3-Stage Capture Roll Calculation)
+
+Ensure zero truncated boilerplate. All functions must be fully written out.
+

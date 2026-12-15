@@ -1,0 +1,2484 @@
+import { COMPENDIUM_ENTRIES } from '../data/compendiumRoster';
+
+export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+
+export type BiomeKind =
+  | 'emerald'
+  | 'zephyr'
+  | 'cinder'
+  | 'frost'
+  | 'desert'
+  | 'jade'
+  | 'twilight';
+
+export type IslandId = string;
+
+export type ElementType =
+  | 'Neutral'
+  | 'Fire'
+  | 'Water'
+  | 'Grass'
+  | 'Electric'
+  | 'Ice'
+  | 'Ground'
+  | 'Dark'
+  | 'Dragon';
+
+export const ELEMENT_ORDER: ElementType[] = [
+  'Neutral',
+  'Fire',
+  'Water',
+  'Grass',
+  'Electric',
+  'Ice',
+  'Ground',
+  'Dark',
+  'Dragon',
+];
+
+export type BodyArchetype =
+  | 'quadruped'
+  | 'stag'
+  | 'bird'
+  | 'dragon'
+  | 'serpent'
+  | 'biped'
+  | 'golem'
+  | 'whale'
+  | 'sprite';
+
+export type CompendiumSpeciesId = keyof typeof COMPENDIUM_ENTRIES;
+
+export type PalSpeciesId = CompendiumSpeciesId;
+
+export interface WorkSuitability {
+  kindling?: number;
+  watering?: number;
+  planting?: number;
+  electricity?: number;
+  handiwork?: number;
+  gathering?: number;
+  lumbering?: number;
+  mining?: number;
+  medicine?: number;
+  cooling?: number;
+  transport?: number;
+  farming?: number;
+}
+
+export interface PassiveSkill {
+  name: string;
+  desc: string;
+  tier: 'gold' | 'positive' | 'negative';
+}
+
+export interface PlayerAppearance {
+  name: string;
+  presetId: 'ranger' | 'scholar' | 'champion';
+  skinTone: string;
+  outfitColor: string;
+  hairStyle: 'ponytail' | 'twintails' | 'short' | 'spiky';
+  hairColor: string;
+  eyeColor: string;
+}
+
+export type CameraAngleMode = 'follow' | 'close_legs' | 'first_person' | 'side';
+export type PlayerPosture = 'stand' | 'sit' | 'sleep';
+export type SurvivorProfileId = 'kael' | 'tariq' | 'rehan' | 'zain';
+
+export interface SurvivorFriendMeta {
+  id: SurvivorProfileId;
+  name: string;
+  role: string;
+  kidnappedStage: 2 | 3 | 4;
+  locationLabel: string;
+}
+
+export const SURVIVOR_FRIENDS: SurvivorFriendMeta[] = [
+  { id: 'kael', name: 'Kael', role: 'Jungle Tracker', kidnappedStage: 2, locationLabel: 'Frostcrown Ice Cavern' },
+  { id: 'tariq', name: 'Tariq', role: 'Camp Medic', kidnappedStage: 3, locationLabel: 'Cinderpeak Lava Ridge' },
+  { id: 'rehan', name: 'Rehan', role: 'Firestarter', kidnappedStage: 4, locationLabel: 'Hostile Tribe Citadel' },
+  { id: 'zain', name: 'Zain', role: 'Navigator', kidnappedStage: 4, locationLabel: 'Hostile Tribe Citadel' },
+];
+
+export type WeaponId =
+  | 'club'
+  | 'torch'
+  | 'axe'
+  | 'pickaxe'
+  | 'spear'
+  | 'bow'
+  | 'fire_bow'
+  | 'bomb'
+  | 'fire_bomb'
+  | 'shock_baton'
+  | 'staff'
+  | 'musket'
+  | 'handgun'
+  | 'assault_rifle';
+
+export type CraftGearId =
+  | 'cloth_armor'
+  | 'pelt_armor'
+  | 'metal_armor'
+  | 'ground_saddle'
+  | 'sky_saddle'
+  | 'glider_pro';
+
+export type SphereTier = 'standard' | 'mega' | 'giga' | 'ultra' | 'dark' | 'travel';
+
+export type PalCommandMode = 'aggressive' | 'focus' | 'passive';
+
+export type BuildPieceId =
+  | 'palbox'
+  | 'wood_foundation'
+  | 'wood_dock'
+  | 'stone_foundation'
+  | 'stone_pillar'
+  | 'wall'
+  | 'doorway'
+  | 'window_wall'
+  | 'roof'
+  | 'shrine_roof'
+  | 'torii_gate'
+  | 'stairs'
+  | 'wooden_fence'
+  | 'wooden_bed'
+  | 'luxury_bed'
+  | 'drawer_chest'
+  | 'nightstand'
+  | 'wardrobe'
+  | 'bookshelf'
+  | 'sofa'
+  | 'dining_table'
+  | 'kitchen_stove'
+  | 'study_desk'
+  | 'lantern_post'
+  | 'workbench'
+  | 'campfire'
+  | 'feed_box'
+  | 'berry_farm'
+  | 'logging_site'
+  | 'quarry'
+  | 'crusher'
+  | 'furnace'
+  | 'turret'
+  | 'sauna'
+  | 'chest'
+  | 'pal_bed'
+  | 'egg_incubator'
+  | 'breeding_farm';
+
+export type QualityLevel = 'low' | 'medium' | 'high';
+
+export interface IslandConfig {
+  id: IslandId;
+  name: string;
+  subtitle: string;
+  biomeKind: BiomeKind;
+  col: number;
+  row: number;
+  clusterId: number;
+  clusterSize: number;
+  centerX: number;
+  centerZ: number;
+  radius: number;
+  baseElevation: number;
+  levelRange: [number, number];
+  mapColor: string;
+  accentColor: string;
+}
+
+export interface ClusterHub {
+  clusterId: number;
+  size: number;
+  centerX: number;
+  centerZ: number;
+  radius: number;
+  primaryBiome: BiomeKind;
+}
+
+export function normalizeIslandId(id: string): IslandId {
+  if (
+    id === 'emerald_ruins' ||
+    id === 'verdant_brook' ||
+    id === 'marsh_island' ||
+    id === 'jade_bamboo' ||
+    id === 'eastern_reach'
+  ) {
+    return 'emerald_ruins';
+  }
+  if (
+    id === 'frostcrown' ||
+    id === 'ice_wind_island' ||
+    id === 'frost_ridge' ||
+    id === 'sky_spires'
+  ) {
+    return 'frostcrown';
+  }
+  if (id === 'cinderpeak' || id === 'sakurajima' || id === 'feybreak') {
+    return 'cinderpeak';
+  }
+  if (
+    id === 'sunspire_desert' ||
+    id === 'twilight_dunes' ||
+    id === 'twilight_marsh' ||
+    id === 'zephyr_coast' ||
+    id === 'sea_breeze'
+  ) {
+    return 'sunspire_desert';
+  }
+  return 'emerald_ruins';
+}
+
+// Four monumental Wildbound islands: a massive Emerald Sanctuary starter continent + Frostcrown + Cinderpeak + Sunspire Archipelago
+export const ISLANDS: IslandConfig[] = [
+  {
+    id: 'emerald_ruins',
+    name: 'Emerald Sanctuary',
+    subtitle: 'Lv 1-35 Vast Archipelago Continent (Beaches, Pine Forests, Cascades & Canyons)',
+    biomeKind: 'emerald',
+    col: 1,
+    row: 1,
+    clusterId: 0,
+    clusterSize: 1,
+    centerX: 0,
+    centerZ: 0,
+    radius: 3600,
+    baseElevation: 0.4,
+    levelRange: [1, 35],
+    mapColor: '#4ade80',
+    accentColor: '#34d399',
+  },
+  {
+    id: 'frostcrown',
+    name: 'Astral Frostlands',
+    subtitle: 'Lv 24-50 Frozen Tundra & Alpine Glaciers',
+    biomeKind: 'frost',
+    col: 1,
+    row: 0,
+    clusterId: 1,
+    clusterSize: 1,
+    centerX: 600,
+    centerZ: -7800,
+    radius: 2100,
+    baseElevation: 3.8,
+    levelRange: [24, 50],
+    mapColor: '#e2e8f0',
+    accentColor: '#67e8f9',
+  },
+  {
+    id: 'cinderpeak',
+    name: 'Mount Obsidian',
+    subtitle: 'Lv 28-55 Volcanic Caldera & Ember Ridges',
+    biomeKind: 'cinder',
+    col: 0,
+    row: 2,
+    clusterId: 2,
+    clusterSize: 1,
+    centerX: -7600,
+    centerZ: 6200,
+    radius: 2100,
+    baseElevation: 3.4,
+    levelRange: [28, 55],
+    mapColor: '#f87171',
+    accentColor: '#fb7185',
+  },
+  {
+    id: 'sunspire_desert',
+    name: 'Sunspire Archipelago',
+    subtitle: 'Lv 20-48 Golden Dunes & Crystal Oases',
+    biomeKind: 'desert',
+    col: 2,
+    row: 1,
+    clusterId: 3,
+    clusterSize: 1,
+    centerX: 8200,
+    centerZ: -2200,
+    radius: 2100,
+    baseElevation: 2.1,
+    levelRange: [20, 48],
+    mapColor: '#f59e0b',
+    accentColor: '#fde047',
+  },
+];
+
+export const CLUSTER_HUBS: ClusterHub[] = ISLANDS.map((isl) => ({
+  clusterId: isl.clusterId,
+  size: 1,
+  centerX: isl.centerX,
+  centerZ: isl.centerZ,
+  radius: isl.radius,
+  primaryBiome: isl.biomeKind,
+}));
+
+export function getCoreIslandCoords(id: string, fallbackX: number, fallbackZ: number): { x: number; z: number } {
+  const norm = normalizeIslandId(id);
+  const found = ISLANDS.find((i) => i.id === norm);
+  return found ? { x: found.centerX, z: found.centerZ } : { x: fallbackX, z: fallbackZ };
+}
+
+export function getMaxPartySize(playerLevel: number): number {
+  if (playerLevel >= 15) return 13;
+  if (playerLevel >= 12) return 12;
+  if (playerLevel >= 9) return 10;
+  if (playerLevel >= 6) return 8;
+  if (playerLevel >= 3) return 6;
+  return 4;
+}
+
+export function getMaxActiveSquad(playerLevel: number): number {
+  if (playerLevel >= 15) return 6;
+  if (playerLevel >= 12) return 5;
+  if (playerLevel >= 9) return 4;
+  if (playerLevel >= 6) return 3;
+  if (playerLevel >= 3) return 2;
+  return 1;
+}
+
+export interface ShrineConfig {
+  id: string;
+  name: string;
+  islandId: IslandId;
+  x: number;
+  z: number;
+}
+
+export const SHRINE_CONFIGS: ShrineConfig[] = [
+  {
+    id: 'ruins_plaza',
+    name: 'Emerald Beach Ruins',
+    islandId: 'emerald_ruins',
+    x: 14,
+    z: 12,
+  },
+  {
+    id: 'shrine_emerald_village',
+    name: 'Emerald Crossroads Village',
+    islandId: 'emerald_ruins',
+    x: -120,
+    z: -140,
+  },
+  {
+    id: 'shrine_emerald_castle',
+    name: 'Eastern Stone Citadel',
+    islandId: 'emerald_ruins',
+    x: 360,
+    z: -340,
+  },
+  {
+    id: 'shrine_coral_resort',
+    name: 'Coral Tide Resort Cove',
+    islandId: 'emerald_ruins',
+    x: 1250,
+    z: -750,
+  },
+  {
+    id: 'shrine_cascade_fortress',
+    name: 'Cascade Gorge Fortress',
+    islandId: 'emerald_ruins',
+    x: 1380,
+    z: 980,
+  },
+  {
+    id: 'shrine_goldenpine_peaks',
+    name: 'Goldenpine Anubis Peaks',
+    islandId: 'emerald_ruins',
+    x: -1320,
+    z: -1080,
+  },
+  {
+    id: 'shrine_emerald_west',
+    name: 'Sakura Torii Village',
+    islandId: 'emerald_ruins',
+    x: -980,
+    z: -1550,
+  },
+  {
+    id: 'shrine_emerald_jade',
+    name: 'Turquoise Marsh Lagoon',
+    islandId: 'emerald_ruins',
+    x: 620,
+    z: 480,
+  },
+  {
+    id: 'shrine_crimson_canyon',
+    name: 'Crimson Canyon Outpost',
+    islandId: 'emerald_ruins',
+    x: -1650,
+    z: 880,
+  },
+  {
+    id: 'shrine_emerald_southwest',
+    name: 'Western Pink-Sand Cove',
+    islandId: 'emerald_ruins',
+    x: -1480,
+    z: -320,
+  },
+  {
+    id: 'shrine_emerald_vault',
+    name: 'Sovereign World-Tree Overlook',
+    islandId: 'emerald_ruins',
+    x: 80,
+    z: -2450,
+  },
+  {
+    id: 'shrine_frostcrown',
+    name: 'Astral Frostlands',
+    islandId: 'frostcrown',
+    x: 600,
+    z: -7800,
+  },
+  {
+    id: 'shrine_frost_citadel',
+    name: 'Frostcrown Alpine Citadel',
+    islandId: 'frostcrown',
+    x: 920,
+    z: -8080,
+  },
+  {
+    id: 'shrine_cinderpeak',
+    name: 'Mount Obsidian',
+    islandId: 'cinderpeak',
+    x: -7600,
+    z: 6200,
+  },
+  {
+    id: 'shrine_cinder_keep',
+    name: 'Obsidian Ashgate Stronghold',
+    islandId: 'cinderpeak',
+    x: -7950,
+    z: 6460,
+  },
+  {
+    id: 'shrine_sunspire_desert',
+    name: 'Sunspire Crystal Oasis',
+    islandId: 'sunspire_desert',
+    x: 8200,
+    z: -2200,
+  },
+  {
+    id: 'shrine_sunspire_town',
+    name: 'Sunspire Grand Bazaar',
+    islandId: 'sunspire_desert',
+    x: 8520,
+    z: -2420,
+  },
+  {
+    id: 'shrine_sunspire_fortress',
+    name: 'Sandstone Canyon Keep',
+    islandId: 'sunspire_desert',
+    x: 7880,
+    z: -1960,
+  },
+];
+
+export interface StrangerCampConfig {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  guardCount: number;
+  guardLevel: number;
+  rewardSpeciesId: PalSpeciesId;
+  rewardLevel: number;
+}
+
+const FROST_C = getCoreIslandCoords('frostcrown', 600, -7800);
+const CINDER_C = getCoreIslandCoords('cinderpeak', -7600, 6200);
+const DESERT_C = getCoreIslandCoords('sunspire_desert', 8200, -2200);
+
+export const STRANGER_CAMPS: StrangerCampConfig[] = [
+  {
+    id: 'camp_emerald_east',
+    name: 'East Forest Stranger Jail',
+    x: 118,
+    z: 42,
+    guardCount: 3,
+    guardLevel: 6,
+    rewardSpeciesId: 'foxparks',
+    rewardLevel: 12,
+  },
+  {
+    id: 'camp_emerald_west',
+    name: 'West Meadow Stranger Jail',
+    x: -145,
+    z: -62,
+    guardCount: 3,
+    guardLevel: 10,
+    rewardSpeciesId: 'tanzee',
+    rewardLevel: 18,
+  },
+  {
+    id: 'camp_emerald_north_ruins',
+    name: 'Northern Ruins Heavy Cage',
+    x: -210,
+    z: -520,
+    guardCount: 4,
+    guardLevel: 20,
+    rewardSpeciesId: 'anubis',
+    rewardLevel: 26,
+  },
+  {
+    id: 'camp_emerald_south',
+    name: 'Southern Grove Gorilla Jail',
+    x: 260,
+    z: 490,
+    guardCount: 4,
+    guardLevel: 22,
+    rewardSpeciesId: 'gorirat',
+    rewardLevel: 28,
+  },
+  {
+    id: 'camp_desert',
+    name: 'Sunspire Syndicate Cage',
+    x: DESERT_C.x + 80,
+    z: DESERT_C.z + 65,
+    guardCount: 4,
+    guardLevel: 24,
+    rewardSpeciesId: 'grizzbolt',
+    rewardLevel: 28,
+  },
+  {
+    id: 'camp_cinder',
+    name: 'Cinderpeak Syndicate Cage',
+    x: CINDER_C.x + 75,
+    z: CINDER_C.z - 70,
+    guardCount: 5,
+    guardLevel: 30,
+    rewardSpeciesId: 'tanzee_ignis',
+    rewardLevel: 32,
+  },
+  {
+    id: 'camp_frost',
+    name: 'Frostcrown Fortress Jail',
+    x: FROST_C.x + 75,
+    z: FROST_C.z + 75,
+    guardCount: 5,
+    guardLevel: 36,
+    rewardSpeciesId: 'kingpaca_cryst',
+    rewardLevel: 40,
+  },
+];
+
+export interface BossCaveConfig {
+  id: string;
+  bossName: string;
+  title: string;
+  speciesId: PalSpeciesId;
+  level: number;
+  overworldX: number;
+  overworldZ: number;
+  arenaX: number;
+  arenaY: number;
+  arenaZ: number;
+  biomeKind: BiomeKind;
+  accentColor: string;
+  minPalLevel?: number;
+  minActiveSquad?: number;
+  minPartyCount?: number;
+}
+
+export const BOSS_CAVES: BossCaveConfig[] = [
+  {
+    id: 'cave_anubis',
+    bossName: 'Sand Guard',
+    title: 'Far-End Emerald Boss Vault',
+    speciesId: 'anubis',
+    level: 34,
+    overworldX: 0,
+    overworldZ: -1180,
+    arenaX: 0,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'emerald',
+    accentColor: '#f59e0b',
+    minPalLevel: 30,
+    minActiveSquad: 6,
+    minPartyCount: 10,
+  },
+  {
+    id: 'cave_mammorest',
+    bossName: 'Forest Giant',
+    title: 'Ancient Forest Colossus',
+    speciesId: 'mammorest',
+    level: 32,
+    overworldX: -620,
+    overworldZ: 460,
+    arenaX: 360,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'emerald',
+    accentColor: '#22c55e',
+    minPalLevel: 22,
+  },
+  {
+    id: 'cave_anubis_desert',
+    bossName: 'Sky Dragon',
+    title: 'Stormwing Canyon Sanctum',
+    speciesId: 'sky_dragon',
+    level: 44,
+    overworldX: DESERT_C.x - 140,
+    overworldZ: DESERT_C.z + 120,
+    arenaX: 1440,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'desert',
+    accentColor: '#38bdf8',
+    minPalLevel: 32,
+  },
+  {
+    id: 'cave_sibelyx',
+    bossName: 'Gold Lady',
+    title: 'Blizzard Veil Empress',
+    speciesId: 'sibelyx_primo',
+    level: 48,
+    overworldX: FROST_C.x - 140,
+    overworldZ: FROST_C.z - 120,
+    arenaX: 2160,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'frost',
+    accentColor: '#67e8f9',
+    minPalLevel: 36,
+  },
+  {
+    id: 'cave_cinder',
+    bossName: 'Fire Duck',
+    title: 'Obsidian Magma Lord',
+    speciesId: 'fuack_ignis',
+    level: 42,
+    overworldX: CINDER_C.x - 140,
+    overworldZ: CINDER_C.z + 110,
+    arenaX: 2520,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'cinder',
+    accentColor: '#ef4444',
+    minPalLevel: 34,
+  },
+];
+
+export type SizeTier = 1 | 2 | 3 | 4;
+
+export interface SizeTierSpec {
+  tier: SizeTier;
+  label: string;
+  armor: number;
+  flatReduc: number;
+  knockbackDist: number;
+  staggerImmune: boolean;
+}
+
+export const SIZE_TIER_STATS: Record<SizeTier, SizeTierSpec> = {
+  1: { tier: 1, label: 'Small', armor: 10, flatReduc: 0.0, knockbackDist: 1.0, staggerImmune: false },
+  2: { tier: 2, label: 'Medium', armor: 35, flatReduc: 0.0, knockbackDist: 3.0, staggerImmune: false },
+  3: { tier: 3, label: 'Large', armor: 85, flatReduc: 0.25, knockbackDist: 6.0, staggerImmune: false },
+  4: { tier: 4, label: 'Titan', armor: 200, flatReduc: 0.7, knockbackDist: 12.0, staggerImmune: true },
+};
+
+export interface PalActiveSkillSpec {
+  level: number;
+  name: string;
+  element: ElementType;
+  power: number;
+  ct: number;
+  rangeMin: number;
+  rangeMax: number;
+  summary?: string;
+  chargeSec?: number;
+  selfDizzySec?: number;
+  selfKo?: boolean;
+  homingDegPerSec?: number;
+  shockSec?: number;
+  aoeRadius?: number;
+}
+
+export interface PalDropEntry {
+  itemKey: keyof Inventory;
+  label: string;
+  min: number;
+  max: number;
+  chancePct: number;
+}
+
+export interface PalBreedingCombo {
+  parentA: string;
+  parentB: string;
+  offspring: string;
+  mathNote: string;
+}
+
+export type PalDiet = 'berries' | 'apples' | 'mushrooms' | 'fish' | 'meat';
+
+export interface PalSpeciesSpec {
+  id: PalSpeciesId;
+  dexNumber: number;
+  dexCode?: string;
+  name: string;
+  title: string;
+  element: ElementType;
+  secondaryElement?: ElementType;
+  nocturnal?: boolean;
+  nightOnly?: boolean;
+  rarity: 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary';
+  sizeTier: SizeTier;
+  bodyArchetype?: BodyArchetype;
+  diet: PalDiet;
+  massKg?: number;
+  baseHp: number;
+  baseAtk: number;
+  speed: number;
+  scale: number;
+  skillName: string;
+  workRole: string;
+  workSuitability: WorkSuitability;
+  mountable?: 'ground' | 'aquatic' | 'flying';
+  isMultiPower?: boolean;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  eyeColor: string;
+  habitats: IslandId[];
+  description: string;
+  statProfile?: {
+    hp: number;
+    attack: number;
+    meleeAttack: number;
+    defense: number;
+    support: number;
+    workSpeed: number;
+    stamina: number;
+    foodIndex: number;
+  };
+  kinematics?: {
+    slowWalkSpeed: number;
+    walkSpeed: number;
+    runSpeed: number;
+    rideSprintSpeed: number;
+    jumpPower?: number;
+    jumpCount?: number;
+    maxAcceleration: number;
+    groundBrakingDeceleration: number;
+    transportSpeed?: number;
+    swimSpeed?: number;
+    swimDashSpeed?: number;
+    price?: number;
+  };
+  workMaxSuitability?: Partial<Record<keyof WorkSuitability, { maxLevel: number; workLabel: string }>>;
+  partnerSkill?: {
+    name: string;
+    activationKey?: string;
+    description: string;
+    ranchItem?: keyof Inventory;
+    ranchNote?: string;
+  };
+  activeSkills?: PalActiveSkillSpec[];
+  normalDrops?: PalDropEntry[];
+  bossDrops?: PalDropEntry[];
+  breedingPower?: number;
+  tiePriority?: number;
+  breedingCombos?: PalBreedingCombo[];
+}
+
+function inferDiet(element: ElementType, bodyArchetype?: BodyArchetype, rawDiet?: PalDiet): PalDiet {
+  if (rawDiet) return rawDiet;
+  if (element === 'Water' || element === 'Ice') return 'fish';
+  if (element === 'Fire' || element === 'Dark' || element === 'Dragon') return 'meat';
+  if (bodyArchetype === 'biped' || bodyArchetype === 'sprite') return 'mushrooms';
+  if (element === 'Grass') return 'apples';
+  return 'berries';
+}
+
+function buildCompendiumSpeciesMap(): Record<CompendiumSpeciesId, PalSpeciesSpec> {
+  const out = {} as Record<CompendiumSpeciesId, PalSpeciesSpec>;
+  for (const [rawId, e] of Object.entries(COMPENDIUM_ENTRIES) as [
+    CompendiumSpeciesId,
+    (typeof COMPENDIUM_ENTRIES)[CompendiumSpeciesId],
+  ][]) {
+    const customLevels: number[] | undefined =
+      'skillLevels' in e && Array.isArray(e.skillLevels) ? (e.skillLevels as unknown as number[]) : undefined;
+    const explicitSkills =
+      'activeSkills' in e && Array.isArray(e.activeSkills)
+        ? (e.activeSkills as unknown as PalActiveSkillSpec[])
+        : undefined;
+    const activeSkills: PalActiveSkillSpec[] =
+      explicitSkills ??
+      e.skills.map(([name, element, power, summary], i) => ({
+        level: customLevels?.[i] ?? (i === 0 ? 1 : i === 1 ? 14 : 30),
+        name,
+        element,
+        power,
+        ct: Math.min(45, i === 0 ? 2 : i === 1 ? 4 : i * 6),
+        rangeMin: i === 0 ? 0 : 300,
+        rangeMax: i === 0 ? 1200 : 3500,
+        aoeRadius: power >= 200 ? 6.5 : power >= 120 ? 4.2 : i >= 1 ? 3 : undefined,
+        summary,
+      }));
+    const rawDiet = 'diet' in e ? (e.diet as PalDiet | undefined) : undefined;
+    const normHabitats = Array.from(new Set(e.habitats.map((h) => normalizeIslandId(h))));
+    out[rawId] = {
+      id: rawId,
+      dexNumber: e.dexNumber,
+      dexCode: e.dexCode,
+      name: e.name,
+      title: e.title,
+      element: e.element,
+      secondaryElement: 'secondaryElement' in e ? (e.secondaryElement as ElementType | undefined) : undefined,
+      nocturnal: 'nocturnal' in e ? Boolean(e.nocturnal) : false,
+      nightOnly: 'nightOnly' in e ? Boolean(e.nightOnly) : false,
+      rarity: e.rarity,
+      sizeTier: e.sizeTier,
+      bodyArchetype: e.bodyArchetype,
+      diet: inferDiet(e.element, e.bodyArchetype, rawDiet),
+      baseHp: e.baseHp,
+      baseAtk: e.baseAtk,
+      speed: e.speed,
+      scale: e.scale,
+      skillName: activeSkills.map((s) => s.name).join(' · '),
+      workRole: e.workRole,
+      workSuitability: e.workSuitability,
+      workMaxSuitability:
+        'workMaxSuitability' in e
+          ? (e.workMaxSuitability as PalSpeciesSpec['workMaxSuitability'])
+          : undefined,
+      mountable: 'mountable' in e ? (e.mountable as PalSpeciesSpec['mountable']) : undefined,
+      isMultiPower: 'isMultiPower' in e ? Boolean(e.isMultiPower) : activeSkills.length >= 5,
+      primaryColor: e.primaryColor,
+      secondaryColor: e.secondaryColor,
+      accentColor: e.accentColor,
+      eyeColor: e.eyeColor,
+      habitats: normHabitats.length > 0 ? normHabitats : ['emerald_ruins'],
+      description: e.description,
+      statProfile: 'statProfile' in e ? (e.statProfile as PalSpeciesSpec['statProfile']) : undefined,
+      kinematics: 'kinematics' in e ? (e.kinematics as PalSpeciesSpec['kinematics']) : undefined,
+      breedingPower: 'breedingPower' in e ? (e.breedingPower as number | undefined) : undefined,
+      breedingCombos: 'breedingCombos' in e ? ([...(e.breedingCombos as PalBreedingCombo[])]) : undefined,
+      normalDrops: 'normalDrops' in e ? ([...(e.normalDrops as PalDropEntry[])]) : undefined,
+      bossDrops: 'bossDrops' in e ? ([...(e.bossDrops as PalDropEntry[])]) : undefined,
+      partnerSkill: {
+        name: e.partnerSkillName,
+        description: e.partnerSkillDesc,
+      },
+      activeSkills,
+    };
+  }
+  return out;
+}
+
+export const PAL_SPECIES: Record<PalSpeciesId, PalSpeciesSpec> = buildCompendiumSpeciesMap();
+
+export const PAL_SPECIES_LIST: PalSpeciesSpec[] = Object.values(PAL_SPECIES);
+
+export function isBipedCrafterSpecies(speciesId: PalSpeciesId): boolean {
+  const sp = PAL_SPECIES[speciesId];
+  if (!sp) return false;
+  return sp.bodyArchetype === 'biped' && (sp.workSuitability.handiwork ?? 0) > 0;
+}
+
+export interface CalculatedPalStats {
+  hp: number;
+  attack: number;
+  defense: number;
+}
+
+export function getPalAttackMultiplier(passives?: PassiveSkill[]): number {
+  if (!passives || passives.length === 0) return 1;
+  let mod = 1;
+  for (const p of passives) {
+    if (p.name === 'Coward') mod -= 0.1;
+    else if (p.name === 'Brave Spirit') mod += 0.18;
+  }
+  return Math.max(0.2, mod);
+}
+
+export function getPalXpRequired(level: number): number {
+  const lv = Math.max(1, Math.min(80, Math.round(level)));
+  return Math.round(60 + lv * 45 + lv * lv * 1.5);
+}
+
+export function calculatePalStats(
+  spec: PalSpeciesSpec,
+  level: number,
+  iv = 0,
+  stars = 1,
+  statueLevel = 0,
+  trustLevel = 0
+): CalculatedPalStats {
+  const clampedLv = Math.max(0, Math.min(80, level));
+  const baseHp = spec.statProfile?.hp ?? spec.baseHp;
+  const baseAtk = spec.statProfile?.attack ?? Math.round(spec.baseAtk * 4);
+  const baseDef = spec.statProfile?.defense ?? Math.round(spec.baseAtk * 4);
+  const rankBonus = stars >= 4 ? 1.2 : 1 + (Math.max(1, stars) - 1) * 0.06;
+  const statueBonus = 1 + (Math.max(0, Math.min(20, statueLevel)) / 20) * 0.2;
+  const trustBonus = 1 + (Math.max(0, Math.min(10, trustLevel)) / 10) * 0.05;
+  const mult = rankBonus * statueBonus * trustBonus;
+  const ivGrowth = 1 + 0.003 * Math.max(0, Math.min(100, iv));
+
+  const hpFlat = 500 + baseHp * 7.685;
+  const hpLevelScale = baseHp * clampedLv * 0.9973;
+  const atkFlat = 100 + baseAtk * 0.427;
+  const atkLevelScale = baseAtk * clampedLv * 0.1279;
+  const defFlat = 50 + baseDef * 0.266;
+  const defLevelScale = baseDef * clampedLv * 0.1279;
+
+  return {
+    hp: Math.round((hpFlat + hpLevelScale * ivGrowth) * mult),
+    attack: Math.round((atkFlat + atkLevelScale * ivGrowth) * mult),
+    defense: Math.round((defFlat + defLevelScale * ivGrowth) * mult),
+  };
+}
+
+export interface PalLevelProgressionSummary {
+  lv0: CalculatedPalStats;
+  lv1: CalculatedPalStats;
+  current: CalculatedPalStats;
+  next: CalculatedPalStats;
+  deltaPerLevel: CalculatedPalStats;
+}
+
+export function getPalLevelProgression(
+  spec: PalSpeciesSpec,
+  level: number,
+  iv = 0,
+  stars = 1,
+  statueLevel = 0,
+  trustLevel = 0,
+  passives?: PassiveSkill[]
+): PalLevelProgressionSummary {
+  const clampedLv = Math.max(0, Math.min(80, Math.round(level)));
+  const atkMult = getPalAttackMultiplier(passives);
+  const withPassives = (s: CalculatedPalStats): CalculatedPalStats => ({
+    hp: s.hp,
+    attack: Math.max(1, Math.round(s.attack * atkMult)),
+    defense: s.defense,
+  });
+
+  const lv0 = withPassives(calculatePalStats(spec, 0, iv, stars, statueLevel, trustLevel));
+  const lv1 = withPassives(calculatePalStats(spec, 1, iv, stars, statueLevel, trustLevel));
+  const current = withPassives(calculatePalStats(spec, clampedLv, iv, stars, statueLevel, trustLevel));
+  const nextLv = Math.min(80, clampedLv + 1);
+  const next = withPassives(calculatePalStats(spec, nextLv, iv, stars, statueLevel, trustLevel));
+
+  return {
+    lv0,
+    lv1,
+    current,
+    next,
+    deltaPerLevel: {
+      hp: Math.max(0, next.hp - current.hp),
+      attack: Math.max(0, next.attack - current.attack),
+      defense: Math.max(0, next.defense - current.defense),
+    },
+  };
+}
+
+export const BREEDING_POWER_CHART: { id: string; name: string; power: number; tiePriority: number }[] =
+  PAL_SPECIES_LIST.map((sp) => {
+    const power = sp.breedingPower ?? Math.max(400, 1600 - sp.dexNumber * 8);
+    return { id: sp.id, name: sp.name, power, tiePriority: power * 100 };
+  });
+
+export function computeBreedingChild(powerA: number, powerB: number): { childPower: number; offspringName: string } {
+  const childPower = Math.floor((powerA + powerB + 1) / 2);
+  let best = BREEDING_POWER_CHART[0];
+  let bestDiff = Math.abs(best.power - childPower);
+  for (const entry of BREEDING_POWER_CHART) {
+    const diff = Math.abs(entry.power - childPower);
+    if (diff < bestDiff || (diff === bestDiff && entry.tiePriority > best.tiePriority)) {
+      bestDiff = diff;
+      best = entry;
+    }
+  }
+  return { childPower, offspringName: best.name };
+}
+
+export const ELEMENT_COLORS: Record<ElementType, string> = {
+  Neutral: '#cbd5e1',
+  Fire: '#f97316',
+  Water: '#38bdf8',
+  Grass: '#22c55e',
+  Electric: '#eab308',
+  Ice: '#67e8f9',
+  Ground: '#b45309',
+  Dark: '#c084fc',
+  Dragon: '#a855f7',
+};
+
+function singleElementMultiplier(attacker: ElementType, defender: ElementType): number {
+  if (attacker === 'Neutral') return 1.0;
+  if (attacker === 'Fire') {
+    if (defender === 'Grass' || defender === 'Ice') return 2.0;
+    if (defender === 'Water' || defender === 'Fire') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Water') {
+    if (defender === 'Fire') return 2.0;
+    if (defender === 'Grass' || defender === 'Electric' || defender === 'Water') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Grass') {
+    if (defender === 'Ground' || defender === 'Water') return 2.0;
+    if (defender === 'Fire' || defender === 'Grass') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Ground') {
+    if (defender === 'Electric') return 2.0;
+    if (defender === 'Grass' || defender === 'Ground') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Electric') {
+    if (defender === 'Water') return 2.0;
+    if (defender === 'Ground' || defender === 'Electric') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Ice') {
+    if (defender === 'Dragon') return 2.0;
+    if (defender === 'Fire' || defender === 'Ice') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Dragon') {
+    if (defender === 'Dark') return 2.0;
+    if (defender === 'Ice' || defender === 'Dragon') return 0.5;
+    return 1.0;
+  }
+  if (attacker === 'Dark') {
+    if (defender === 'Neutral') return 2.0;
+    if (defender === 'Dragon' || defender === 'Dark') return 0.5;
+    return 1.0;
+  }
+  return 1.0;
+}
+
+export function getElementMultiplier(
+  attacker: ElementType,
+  defender: ElementType,
+  defenderSecondary?: ElementType
+): { mult: number; label: 'super' | 'resist' | 'normal' } {
+  const m1 = singleElementMultiplier(attacker, defender);
+  const m2 =
+    defenderSecondary && defenderSecondary !== defender
+      ? singleElementMultiplier(attacker, defenderSecondary)
+      : 1.0;
+  const combined = Math.max(0.5, Math.min(2.5, m1 * m2));
+  const label: 'super' | 'resist' | 'normal' =
+    combined > 1.1 ? 'super' : combined < 0.9 ? 'resist' : 'normal';
+  return { mult: combined, label };
+}
+
+export function getPalSizeTier(
+  speciesId: PalSpeciesId,
+  isAlpha: boolean,
+  level: number
+): SizeTier {
+  if (isAlpha && level >= 45) return 4;
+  if (isAlpha) return Math.max(3, PAL_SPECIES[speciesId].sizeTier) as SizeTier;
+  return PAL_SPECIES[speciesId].sizeTier;
+}
+
+export function getSizeMultiplier(atkTier: SizeTier, defTier: SizeTier): number {
+  if (atkTier === defTier) return 1.0;
+  if (atkTier === 1) {
+    if (defTier === 2) return 0.65;
+    if (defTier === 3) return 0.35;
+    return 0.05;
+  }
+  if (atkTier === 2) {
+    if (defTier === 1) return 1.5;
+    if (defTier === 3) return 0.65;
+    return 0.25;
+  }
+  if (atkTier === 3) {
+    if (defTier === 1) return 2.4;
+    if (defTier === 2) return 1.5;
+    return 0.5;
+  }
+  // Tier 4 Titan attacking smaller targets
+  if (defTier === 1) return 5.0;
+  if (defTier === 2) return 2.8;
+  return 1.5;
+}
+
+export function calculateCombatDamage(params: {
+  attack: number;
+  attackerLevel: number;
+  attackerTier: SizeTier;
+  defenderLevel: number;
+  defenderTier: SizeTier;
+  skillPower: number;
+  elementMult: number;
+}): number {
+  const defStats = SIZE_TIER_STATS[params.defenderTier];
+  const defMod = 1.0 + defStats.armor / 100.0;
+  const levelGap =
+    params.attackerLevel >= params.defenderLevel
+      ? 1.0 + (params.attackerLevel - params.defenderLevel) * 0.05
+      : Math.max(0.1, 1.0 - (params.defenderLevel - params.attackerLevel) * 0.15);
+  const sizeMult = getSizeMultiplier(params.attackerTier, params.defenderTier);
+  const rawDmg =
+    ((params.attack / defMod) *
+      params.skillPower *
+      sizeMult *
+      levelGap *
+      params.elementMult) /
+    50.0;
+  const finalDmg = Math.floor(rawDmg * (1.0 - defStats.flatReduc));
+  return Math.max(1, finalDmg);
+}
+
+export interface WeaponSpec {
+  id: WeaponId;
+  name: string;
+  damage: number;
+  stunPower: number;
+  range: number;
+  cooldown: number;
+  isRanged: boolean;
+  requiresWorkbench?: boolean;
+  woodBonus?: number;
+  stoneBonus?: number;
+  element?: ElementType;
+  cost: Partial<Inventory>;
+  techId?: string;
+  summary: string;
+}
+
+export const WEAPONS: Record<WeaponId, WeaponSpec> = {
+  club: {
+    id: 'club',
+    name: 'Wooden Stick',
+    damage: 14,
+    stunPower: 25,
+    range: 2.85,
+    cooldown: 0.36,
+    isRanged: false,
+    requiresWorkbench: false,
+    woodBonus: 1,
+    stoneBonus: 1,
+    cost: { wood: 5 },
+    summary: 'Breaks trees & rocks slowly (10 hits). Craft Axe or Pickaxe to break fast!',
+  },
+  torch: {
+    id: 'torch',
+    name: 'Hand-held Torch',
+    damage: 15,
+    stunPower: 18,
+    range: 2.75,
+    cooldown: 0.38,
+    isRanged: false,
+    requiresWorkbench: false,
+    element: 'Fire',
+    cost: { wood: 3, fiber: 2 },
+    summary: 'Lights up pitch-dark nights and Boss Caves! Press [T] anytime to toggle flame.',
+  },
+  axe: {
+    id: 'axe',
+    name: 'Stone Axe',
+    damage: 18,
+    stunPower: 22,
+    range: 2.9,
+    cooldown: 0.36,
+    isRanged: false,
+    requiresWorkbench: true,
+    woodBonus: 3.5,
+    stoneBonus: 1.4,
+    cost: { wood: 4, stone: 3 },
+    summary: 'Chops any tree 3.5x faster than a Wooden Stick.',
+  },
+  pickaxe: {
+    id: 'pickaxe',
+    name: 'Stone Pickaxe',
+    damage: 18,
+    stunPower: 24,
+    range: 2.9,
+    cooldown: 0.36,
+    isRanged: false,
+    requiresWorkbench: true,
+    stoneBonus: 3.5,
+    woodBonus: 1.3,
+    cost: { wood: 4, stone: 4 },
+    summary: 'Breaks rocks and crystal shards 3.5x faster than a Wooden Stick.',
+  },
+  spear: {
+    id: 'spear',
+    name: 'Stone Spear',
+    damage: 25,
+    stunPower: 20,
+    range: 3.6,
+    cooldown: 0.42,
+    isRanged: false,
+    requiresWorkbench: true,
+    cost: { wood: 8, stone: 6 },
+    techId: 'tech_spear',
+    summary: 'Long-reach thrust attacks to keep safe distance.',
+  },
+  bow: {
+    id: 'bow',
+    name: 'Hunting Bow',
+    damage: 28,
+    stunPower: 12,
+    range: 42,
+    cooldown: 0.48,
+    isRanged: true,
+    requiresWorkbench: true,
+    cost: { wood: 10, stone: 5, aetherShard: 2 },
+    techId: 'tech_bow',
+    summary: 'Hold Right-Click to zoom in. Head hits deal 2x damage!',
+  },
+  fire_bow: {
+    id: 'fire_bow',
+    name: 'Fire Bow',
+    damage: 38,
+    stunPower: 16,
+    range: 46,
+    cooldown: 0.46,
+    isRanged: true,
+    requiresWorkbench: true,
+    element: 'Fire',
+    cost: { wood: 12, stone: 6, aetherShard: 4, leather: 2 },
+    techId: 'tech_bow',
+    summary: 'Shoots blazing arrows (1.5x vs Grass & great against Bosses).',
+  },
+  bomb: {
+    id: 'bomb',
+    name: 'Blast Bomb',
+    damage: 76,
+    stunPower: 34,
+    range: 34,
+    cooldown: 0.9,
+    isRanged: true,
+    requiresWorkbench: true,
+    element: 'Ground',
+    cost: { sulfur: 2, coal: 2, ingot: 1 },
+    summary: 'Throwable black-powder explosive bomb that blasts enemies in a splash radius.',
+  },
+  fire_bomb: {
+    id: 'fire_bomb',
+    name: 'Fire Bomb',
+    damage: 98,
+    stunPower: 38,
+    range: 36,
+    cooldown: 0.95,
+    isRanged: true,
+    requiresWorkbench: true,
+    element: 'Fire',
+    cost: { gunpowder: 2, flameOrgan: 2, ingot: 2 },
+    summary: 'Throwable blazing magma bomb creating a fiery shockwave around foes.',
+  },
+  shock_baton: {
+    id: 'shock_baton',
+    name: 'Shock Baton',
+    damage: 8,
+    stunPower: 65,
+    range: 2.75,
+    cooldown: 0.36,
+    isRanged: false,
+    requiresWorkbench: true,
+    element: 'Electric',
+    cost: { wood: 8, ingot: 4, aetherShard: 6 },
+    techId: 'tech_shock_baton',
+    summary: 'Stuns wild pets (+25% catch rate) without knocking them out.',
+  },
+  staff: {
+    id: 'staff',
+    name: 'Power Staff',
+    damage: 42,
+    stunPower: 18,
+    range: 44,
+    cooldown: 0.56,
+    isRanged: true,
+    requiresWorkbench: true,
+    element: 'Electric',
+    cost: { wood: 10, ingot: 6, aetherShard: 8 },
+    techId: 'tech_staff',
+    summary: 'Shoots strong lightning bolts for Giant Bosses.',
+  },
+  musket: {
+    id: 'musket',
+    name: 'Coarse Musket',
+    damage: 48,
+    stunPower: 18,
+    range: 58,
+    cooldown: 0.78,
+    isRanged: true,
+    requiresWorkbench: true,
+    cost: { wood: 8, ingot: 4, gunpowder: 2 },
+    techId: 'tech_musket',
+    summary: 'Long-barrel black powder rifle firing high-velocity shots.',
+  },
+  handgun: {
+    id: 'handgun',
+    name: 'Makeshift Handgun',
+    damage: 42,
+    stunPower: 15,
+    range: 52,
+    cooldown: 0.34,
+    isRanged: true,
+    requiresWorkbench: true,
+    cost: { ingot: 6, gunpowder: 4, ancientCivParts: 1 },
+    techId: 'tech_handgun',
+    summary: 'Rapid semi-auto pistol forged from forged ingots and gunpowder.',
+  },
+  assault_rifle: {
+    id: 'assault_rifle',
+    name: 'Tactical Field Rifle',
+    damage: 54,
+    stunPower: 20,
+    range: 64,
+    cooldown: 0.19,
+    isRanged: true,
+    requiresWorkbench: true,
+    cost: { ingot: 10, gunpowder: 8, aetherShard: 6, ancientCivParts: 2 },
+    techId: 'tech_assault_rifle',
+    summary: 'High-rate tactical firearm built for Alpha Bosses and the Hostile Tribe.',
+  },
+};
+
+export interface CraftGearSpec {
+  id: CraftGearId;
+  name: string;
+  subtitle: string;
+  cost: Partial<Inventory>;
+  hpBonus?: number;
+  requiresWorkbench?: boolean;
+  summary: string;
+}
+
+export const CRAFT_GEAR: Record<CraftGearId, CraftGearSpec> = {
+  cloth_armor: {
+    id: 'cloth_armor',
+    name: 'Cloth Outfit',
+    subtitle: '+40 Max Health',
+    hpBonus: 40,
+    requiresWorkbench: true,
+    cost: { wood: 4, leather: 3 },
+    summary: 'Light explorer tunic that boosts Max Health by 40.',
+  },
+  pelt_armor: {
+    id: 'pelt_armor',
+    name: 'Fur Armor',
+    subtitle: '+90 Max Health',
+    hpBonus: 90,
+    requiresWorkbench: true,
+    cost: { leather: 6, aetherShard: 4 },
+    summary: 'Warm thick hide armor that boosts Max Health by 90.',
+  },
+  metal_armor: {
+    id: 'metal_armor',
+    name: 'Metal Armor',
+    subtitle: '+160 Max Health',
+    hpBonus: 160,
+    requiresWorkbench: true,
+    cost: { ingot: 5, leather: 4, aetherShard: 5 },
+    summary: 'Strong forged plate armor that boosts Max Health by 160.',
+  },
+  ground_saddle: {
+    id: 'ground_saddle',
+    name: 'Land Saddle',
+    subtitle: 'Ride Land Pets',
+    requiresWorkbench: true,
+    cost: { wood: 4, leather: 3 },
+    summary: 'Lets you ride King Alpaca, Forest Deer, and Gold Kitty rapidly across hills and valleys.',
+  },
+  sky_saddle: {
+    id: 'sky_saddle',
+    name: 'Sky & Turbo Saddle',
+    subtitle: 'Sky Flight & +35% Speed',
+    requiresWorkbench: true,
+    cost: { wood: 5, leather: 4, aetherShard: 3 },
+    summary: 'Unlocks sky-glide and boosts all mount speeds by 35%.',
+  },
+  glider_pro: {
+    id: 'glider_pro',
+    name: 'Sprint Boots',
+    subtitle: '+25% Run Speed',
+    requiresWorkbench: true,
+    cost: { wood: 6, leather: 3, aetherShard: 2 },
+    summary: 'Reinforced explorer boots that boost sprint speed and halve stamina drain across countries.',
+  },
+};
+
+export interface SphereSpec {
+  tier: SphereTier;
+  name: string;
+  capturePower: number;
+  color: string;
+  cost: Partial<Inventory>;
+  techId?: string;
+  requiresWorkbench?: boolean;
+}
+
+export const SPHERES: Record<SphereTier, SphereSpec> = {
+  standard: {
+    tier: 'standard',
+    name: 'Capture Orb',
+    capturePower: 1.0,
+    color: '#38bdf8',
+    requiresWorkbench: false,
+    cost: { wood: 2, stone: 3, aetherShard: 2 },
+  },
+  mega: {
+    tier: 'mega',
+    name: 'Mega Orb',
+    capturePower: 1.55,
+    color: '#34d399',
+    requiresWorkbench: true,
+    cost: { stone: 4, ingot: 2, aetherShard: 4 },
+    techId: 'tech_mega_sphere',
+  },
+  giga: {
+    tier: 'giga',
+    name: 'Giga Orb',
+    capturePower: 2.15,
+    color: '#f59e0b',
+    requiresWorkbench: true,
+    cost: { ingot: 3, aetherShard: 6 },
+    techId: 'tech_giga_sphere',
+  },
+  ultra: {
+    tier: 'ultra',
+    name: 'Ultra Orb',
+    capturePower: 2.85,
+    color: '#c084fc',
+    requiresWorkbench: true,
+    cost: { ingot: 5, aetherShard: 10 },
+    techId: 'tech_ultra_sphere',
+  },
+  dark: {
+    tier: 'dark',
+    name: 'Black Power Orb',
+    capturePower: 4.25,
+    color: '#18181b',
+    requiresWorkbench: true,
+    cost: { stone: 5, coal: 3, aetherShard: 4 },
+  },
+  travel: {
+    tier: 'travel',
+    name: 'Travel Ball',
+    capturePower: 1.0,
+    color: '#06b6d4',
+    requiresWorkbench: true,
+    cost: { stone: 3, aetherShard: 3, fiber: 2 },
+  },
+};
+
+export interface BuildPieceSpec {
+  id: BuildPieceId;
+  name: string;
+  category: 'Core' | 'Structure' | 'Bedroom' | 'Furniture' | 'Station' | 'Defense';
+  width: number;
+  height: number;
+  depth: number;
+  cost: Partial<Inventory>;
+  techId?: string;
+  description: string;
+}
+
+export const BUILD_PIECES: BuildPieceSpec[] = [
+  {
+    id: 'palbox',
+    name: 'Camp Beacon',
+    category: 'Core',
+    width: 2.2,
+    height: 2.4,
+    depth: 2.2,
+    cost: { wood: 8, stone: 8, aetherShard: 3 },
+    description: 'Marks your Base Camp and lets tamed creatures work here.',
+  },
+  {
+    id: 'wood_foundation',
+    name: 'Wood Floor',
+    category: 'Structure',
+    width: 3,
+    height: 0.4,
+    depth: 3,
+    cost: { wood: 4 },
+    description: 'Flat wooden floor tile for building a home.',
+  },
+  {
+    id: 'wood_dock',
+    name: 'Waterfront Pier Deck',
+    category: 'Structure',
+    width: 3.6,
+    height: 0.45,
+    depth: 3.6,
+    cost: { wood: 5, stone: 1 },
+    description: 'Stilted wooden dock deck! Can be placed over shallow coastal water to build oceanfront bases.',
+  },
+  {
+    id: 'stone_foundation',
+    name: 'Stone Floor',
+    category: 'Structure',
+    width: 3,
+    height: 0.45,
+    depth: 3,
+    cost: { stone: 5 },
+    techId: 'tech_stone_build',
+    description: 'Strong paved stone courtyard floor.',
+  },
+  {
+    id: 'stone_pillar',
+    name: 'Carved Pillar',
+    category: 'Structure',
+    width: 0.6,
+    height: 3.0,
+    depth: 0.6,
+    cost: { wood: 2, stone: 3 },
+    description: 'Tall carved support column for multi-story homes and piers.',
+  },
+  {
+    id: 'wall',
+    name: 'Wood Wall',
+    category: 'Structure',
+    width: 3,
+    height: 2.8,
+    depth: 0.35,
+    cost: { wood: 3 },
+    description: 'Solid cabin wall to enclose your house.',
+  },
+  {
+    id: 'doorway',
+    name: 'Doorway (F)',
+    category: 'Structure',
+    width: 3,
+    height: 2.8,
+    depth: 0.35,
+    cost: { wood: 3 },
+    description: 'House door! Press F to swing it open or closed.',
+  },
+  {
+    id: 'window_wall',
+    name: 'Window Wall',
+    category: 'Structure',
+    width: 3,
+    height: 2.8,
+    depth: 0.35,
+    cost: { wood: 3, stone: 1 },
+    description: 'Solid cabin wall with a scenic window opening.',
+  },
+  {
+    id: 'roof',
+    name: 'Sloped Roof',
+    category: 'Structure',
+    width: 3,
+    height: 1.4,
+    depth: 3,
+    cost: { wood: 4 },
+    description: 'Sloped tile roof to cover your house.',
+  },
+  {
+    id: 'shrine_roof',
+    name: 'Pagoda Eaves Roof',
+    category: 'Structure',
+    width: 3.4,
+    height: 1.7,
+    depth: 3.4,
+    cost: { wood: 5, stone: 2 },
+    description: 'Curved dark-tiled traditional Japanese gable roof for grand manor homes.',
+  },
+  {
+    id: 'torii_gate',
+    name: 'Vermilion Torii Gate',
+    category: 'Structure',
+    width: 3.8,
+    height: 3.6,
+    depth: 0.9,
+    cost: { wood: 8, stone: 4 },
+    description: 'Grand crimson shrine archway for pathways, gardens, and villages.',
+  },
+  {
+    id: 'stairs',
+    name: 'Steps',
+    category: 'Structure',
+    width: 3,
+    height: 2.4,
+    depth: 3,
+    cost: { wood: 3, stone: 2 },
+    description: 'Walkable steps to reach higher floors.',
+  },
+  {
+    id: 'wooden_fence',
+    name: 'Yard Fence',
+    category: 'Structure',
+    width: 3,
+    height: 1.15,
+    depth: 0.3,
+    cost: { wood: 3 },
+    description: 'Timber yard fence for framing gardens and paths around your home.',
+  },
+  {
+    id: 'wooden_bed',
+    name: 'Wooden Bed',
+    category: 'Bedroom',
+    width: 1.7,
+    height: 1.1,
+    depth: 2.3,
+    cost: { wood: 6, fiber: 4 },
+    description: 'Cozy real-world wooden bed. Press F to sleep and restore full Health & Stamina.',
+  },
+  {
+    id: 'luxury_bed',
+    name: 'American King Bed',
+    category: 'Bedroom',
+    width: 2.4,
+    height: 1.45,
+    depth: 2.5,
+    cost: { wood: 10, fiber: 6, leather: 2 },
+    description: 'Plush American-style King Bed with tufted headboard & pillows. Press F for full rest!',
+  },
+  {
+    id: 'drawer_chest',
+    name: '3-Drawer Dresser',
+    category: 'Bedroom',
+    width: 1.5,
+    height: 1.15,
+    depth: 0.75,
+    cost: { wood: 6, stone: 2 },
+    description: 'Bedroom dresser with pull drawers & brass handles. Press F to open your Bag.',
+  },
+  {
+    id: 'nightstand',
+    name: 'Bedside Drawer',
+    category: 'Bedroom',
+    width: 0.75,
+    height: 1.15,
+    depth: 0.75,
+    cost: { wood: 4, aetherShard: 1 },
+    description: 'Bedside drawer cabinet with a warm glowing lamp. Press F to open your Bag.',
+  },
+  {
+    id: 'wardrobe',
+    name: 'Wooden Wardrobe',
+    category: 'Bedroom',
+    width: 1.65,
+    height: 2.25,
+    depth: 0.8,
+    cost: { wood: 9 },
+    description: 'Tall double-door bedroom wardrobe closet. Press F to open your Bag.',
+  },
+  {
+    id: 'bookshelf',
+    name: 'Bookshelf Cabinet',
+    category: 'Furniture',
+    width: 1.65,
+    height: 2.15,
+    depth: 0.6,
+    cost: { wood: 7, fiber: 2 },
+    description: 'Multi-shelf bookcase with lower storage drawers. Press F to inspect.',
+  },
+  {
+    id: 'sofa',
+    name: 'Living Room Sofa',
+    category: 'Furniture',
+    width: 2.35,
+    height: 1.0,
+    depth: 1.0,
+    cost: { wood: 6, fiber: 6 },
+    description: 'Plush 3-seat couch with cushions. Press F to sit and recover Stamina.',
+  },
+  {
+    id: 'dining_table',
+    name: 'Dining Table Set',
+    category: 'Furniture',
+    width: 2.3,
+    height: 1.05,
+    depth: 1.85,
+    cost: { wood: 8, stone: 2 },
+    description: 'Real-world oak dining table with matching chairs for your home.',
+  },
+  {
+    id: 'kitchen_stove',
+    name: 'Kitchen Stove & Sink',
+    category: 'Furniture',
+    width: 2.2,
+    height: 1.25,
+    depth: 0.9,
+    cost: { wood: 6, stone: 6 },
+    description: 'Full kitchen counter with sink, oven & burners. Press F to cook Skewers!',
+  },
+  {
+    id: 'study_desk',
+    name: 'Study Desk & Lamp',
+    category: 'Furniture',
+    width: 1.75,
+    height: 1.2,
+    depth: 1.1,
+    cost: { wood: 6, aetherShard: 1 },
+    description: 'Home study desk with drawers, chair, and warm reading lamp.',
+  },
+  {
+    id: 'lantern_post',
+    name: 'Yard Street Lamp',
+    category: 'Furniture',
+    width: 0.65,
+    height: 2.95,
+    depth: 0.65,
+    cost: { wood: 4, stone: 3, aetherShard: 1 },
+    description: 'Real-world outdoor lamp post that illuminates your yard at night.',
+  },
+  {
+    id: 'workbench',
+    name: 'Crafting Bench',
+    category: 'Station',
+    width: 2.1,
+    height: 1.1,
+    depth: 1.2,
+    cost: { wood: 6, stone: 3 },
+    description: 'Craft tools, weapons, shields, and Capture Orbs.',
+  },
+  {
+    id: 'campfire',
+    name: 'Campfire',
+    category: 'Station',
+    width: 1.4,
+    height: 0.8,
+    depth: 1.4,
+    cost: { wood: 5, stone: 3 },
+    description: 'Press F to cook berries, apples & mushrooms into Campfire Skewers.',
+  },
+  {
+    id: 'feed_box',
+    name: 'Fruit Basket',
+    category: 'Station',
+    width: 1.8,
+    height: 0.9,
+    depth: 1.8,
+    cost: { wood: 8, berries: 4 },
+    techId: 'tech_feed_box',
+    description: 'Camp pets walk here to eat when hungry.',
+  },
+  {
+    id: 'berry_farm',
+    name: 'Berry Garden',
+    category: 'Station',
+    width: 2.8,
+    height: 0.5,
+    depth: 2.8,
+    cost: { wood: 8, stone: 4, berries: 4 },
+    description: 'Pets grow and carry fresh berries to your chest.',
+  },
+  {
+    id: 'logging_site',
+    name: 'Wood Pile',
+    category: 'Station',
+    width: 2.8,
+    height: 1.8,
+    depth: 2.8,
+    cost: { wood: 10, stone: 6 },
+    techId: 'tech_logging_quarry',
+    description: 'Camp pets chop logs here and haul them to your chest.',
+  },
+  {
+    id: 'quarry',
+    name: 'Stone Pit',
+    category: 'Station',
+    width: 3.0,
+    height: 1.6,
+    depth: 3.0,
+    cost: { wood: 8, stone: 14 },
+    techId: 'tech_logging_quarry',
+    description: 'Camp pets mine stone here and haul it to your chest.',
+  },
+  {
+    id: 'crusher',
+    name: 'Shard Crusher',
+    category: 'Station',
+    width: 2.0,
+    height: 1.6,
+    depth: 2.0,
+    cost: { wood: 6, stone: 12 },
+    techId: 'tech_crusher',
+    description: 'Water pets grind stone into crystal shards.',
+  },
+  {
+    id: 'furnace',
+    name: 'Metal Furnace',
+    category: 'Station',
+    width: 1.8,
+    height: 2.2,
+    depth: 1.8,
+    cost: { stone: 16, aetherShard: 4 },
+    techId: 'tech_furnace',
+    description: 'Fire pets smelt metal ingots for stronger gear.',
+  },
+  {
+    id: 'turret',
+    name: 'Defense Crossbow',
+    category: 'Defense',
+    width: 1.5,
+    height: 1.6,
+    depth: 1.5,
+    cost: { wood: 10, ingot: 3 },
+    techId: 'tech_turret',
+    description: 'Automatically shoots attackers raiding your camp.',
+  },
+  {
+    id: 'sauna',
+    name: 'Stone Waterfall Hot Spring',
+    category: 'Station',
+    width: 3.4,
+    height: 1.5,
+    depth: 3.4,
+    cost: { wood: 6, stone: 12, aetherShard: 2 },
+    techId: 'tech_sauna',
+    description: 'Steaming basalt hot spring pool with cascading rock fountain. Relaxes camp pets for +40% speed.',
+  },
+  {
+    id: 'chest',
+    name: 'Storage Chest',
+    category: 'Station',
+    width: 1.4,
+    height: 0.9,
+    depth: 1.0,
+    cost: { wood: 6, stone: 2 },
+    description: 'Camp pets deliver gathered wood, stone, and berries here.',
+  },
+  {
+    id: 'pal_bed',
+    name: 'Straw Bed',
+    category: 'Station',
+    width: 1.6,
+    height: 0.35,
+    depth: 1.6,
+    cost: { wood: 5, berries: 2 },
+    description: 'Camp pets walk here to sleep at night.',
+  },
+  {
+    id: 'egg_incubator',
+    name: 'Egg Incubator',
+    category: 'Station',
+    width: 1.5,
+    height: 1.6,
+    depth: 1.5,
+    cost: { wood: 6, stone: 6, aetherShard: 3 },
+    description: 'Put an Egg inside (5:00 timer) to hatch a new creature! Campfires boost speed +50%.',
+  },
+  {
+    id: 'breeding_farm',
+    name: 'Breeding Farm',
+    category: 'Station',
+    width: 4.8,
+    height: 1.5,
+    depth: 4.8,
+    cost: { wood: 14, stone: 8, fiber: 8, berries: 6 },
+    techId: 'tech_breeding_farm',
+    description: 'Assign 2+ Camp Pets to automatically lay Eggs over time! Press F to inspect & hatch.',
+  },
+];
+
+export interface TechNode {
+  id: string;
+  name: string;
+  tier: 1 | 2 | 3 | 4;
+  reqLevel: number;
+  costPoints: number;
+  summary: string;
+}
+
+export const TECH_NODES: TechNode[] = [
+  { id: 'tech_spear', name: 'Stone Spear', tier: 1, reqLevel: 1, costPoints: 1, summary: '25 DMG long-reach spear' },
+  { id: 'tech_feed_box', name: 'Fruit Basket', tier: 1, reqLevel: 1, costPoints: 1, summary: 'Feeds hungry camp pets' },
+  { id: 'tech_bow', name: 'Hunting Bow', tier: 2, reqLevel: 2, costPoints: 1, summary: 'Zoom aim & 2x head hits' },
+  { id: 'tech_shield', name: 'Energy Shield', tier: 2, reqLevel: 2, costPoints: 1, summary: '60-pt recharging shield bar' },
+  { id: 'tech_logging_quarry', name: 'Stone Pit & Wood Pile', tier: 2, reqLevel: 2, costPoints: 1, summary: 'Pets gather Wood & Stone automatically' },
+  { id: 'tech_breeding_farm', name: 'Breeding Farm', tier: 2, reqLevel: 2, costPoints: 1, summary: 'Camp pets breed inside to lay Eggs' },
+  { id: 'tech_shock_baton', name: 'Shock Baton', tier: 2, reqLevel: 3, costPoints: 1, summary: 'Stuns wild pets (+25% catch) safely' },
+  { id: 'tech_mega_sphere', name: 'Mega Orb', tier: 2, reqLevel: 3, costPoints: 1, summary: '1.55x catch power orb' },
+  { id: 'tech_stone_build', name: 'Stone Floor', tier: 3, reqLevel: 3, costPoints: 1, summary: 'Strong paved stone floors' },
+  { id: 'tech_crusher', name: 'Shard Crusher', tier: 3, reqLevel: 4, costPoints: 1, summary: 'Turns stone into crystal shards' },
+  { id: 'tech_furnace', name: 'Metal Furnace', tier: 3, reqLevel: 4, costPoints: 2, summary: 'Smelts metal ingots for top gear' },
+  { id: 'tech_musket', name: 'Coarse Musket', tier: 3, reqLevel: 4, costPoints: 1, summary: 'High-damage gunpowder firearm' },
+  { id: 'tech_turret', name: 'Defense Crossbow', tier: 3, reqLevel: 4, costPoints: 2, summary: 'Shoots raiders attacking your camp' },
+  { id: 'tech_giga_sphere', name: 'Giga Orb', tier: 3, reqLevel: 5, costPoints: 2, summary: '2.15x catch power orb' },
+  { id: 'tech_sauna', name: 'Hot Spring Bath', tier: 2, reqLevel: 2, costPoints: 1, summary: 'Rock-rimmed waterfall spring for base relaxation' },
+  { id: 'tech_handgun', name: 'Makeshift Handgun', tier: 4, reqLevel: 5, costPoints: 2, summary: 'Fast-firing pistol using gunpowder' },
+  { id: 'tech_staff', name: 'Power Staff', tier: 4, reqLevel: 6, costPoints: 2, summary: '40 DMG lightning bolts' },
+  { id: 'tech_assault_rifle', name: 'Tactical Field Rifle', tier: 4, reqLevel: 6, costPoints: 2, summary: 'Rapid-fire rifle for Tribe raids' },
+  { id: 'tech_ultra_sphere', name: 'Ultra Orb', tier: 4, reqLevel: 6, costPoints: 2, summary: '2.85x top capture orb for Bosses' },
+];
+
+export type EggKind = 'common' | 'wind' | 'rocky' | 'flame';
+
+export const INCUBATION_DURATION_SEC = 300; // 5 minutes
+
+export interface EggSpec {
+  kind: EggKind;
+  name: string;
+  invKey: 'eggsCommon' | 'eggsWind' | 'eggsRocky' | 'eggsFlame';
+  color: string;
+  stripeColor: string;
+  speciesPool: PalSpeciesId[];
+  levelRange: [number, number];
+}
+
+export const EGG_SPECS: Record<EggKind, EggSpec> = {
+  common: {
+    kind: 'common',
+    name: 'Common Egg',
+    invKey: 'eggsCommon',
+    color: '#f472b6',
+    stripeColor: '#fde68a',
+    speciesPool: ['kingpaca', 'eikthyrdeer', 'gorirat'],
+    levelRange: [3, 12],
+  },
+  wind: {
+    kind: 'wind',
+    name: 'Sky & Forest Egg',
+    invKey: 'eggsWind',
+    color: '#38bdf8',
+    stripeColor: '#e0f2fe',
+    speciesPool: ['eikthyrdeer', 'gorirat', 'kingpaca'],
+    levelRange: [6, 18],
+  },
+  rocky: {
+    kind: 'rocky',
+    name: 'Royal & Boss Egg',
+    invKey: 'eggsRocky',
+    color: '#eab308',
+    stripeColor: '#78716c',
+    speciesPool: ['gorirat', 'kingpaca', 'eikthyrdeer'],
+    levelRange: [8, 22],
+  },
+  flame: {
+    kind: 'flame',
+    name: 'Rare Crown Egg',
+    invKey: 'eggsFlame',
+    color: '#f97316',
+    stripeColor: '#fef08a',
+    speciesPool: ['kingpaca', 'gorirat', 'eikthyrdeer'],
+    levelRange: [8, 22],
+  },
+};
+
+export interface IncubatorState {
+  structureId: string;
+  eggKind: EggKind;
+  remainingSec: number;
+  totalSec: number;
+  speedMult: number;
+  comfortLabel: string;
+}
+
+export interface IncubatorOverlayUi {
+  structureId: string;
+  eggKind: EggKind;
+  eggName: string;
+  eggColor: string;
+  remainingSec: number;
+  totalSec: number;
+  speedMult: number;
+  comfortLabel: string;
+  ready: boolean;
+  x: number;
+  y: number;
+}
+
+export interface TargetNodeUi {
+  id: string;
+  name: string;
+  kind: 'wood' | 'stone' | 'aetherShard' | 'berries' | 'apples' | 'mushrooms';
+  hp: number;
+  maxHp: number;
+  dropLabel: string;
+  x: number;
+  y: number;
+}
+
+export interface Inventory {
+  gold: number;
+  sticks: number;
+  flint: number;
+  firstAid: number;
+  wood: number;
+  stone: number;
+  fiber: number;
+  coal: number;
+  sulfur: number;
+  gunpowder: number;
+  aetherShard: number;
+  ingot: number;
+  berries: number;
+  apples: number;
+  mushrooms: number;
+  cookedFood: number;
+  leather: number;
+  wool: number;
+  aquaticFluids: number;
+  flameOrgan: number;
+  lamballMutton: number;
+  chikipiPoultry: number;
+  ancientCivParts: number;
+  preciousPelt: number;
+  preciousClaw: number;
+  smallPalSoul: number;
+  venomGland: number;
+  eggsCommon: number;
+  eggsWind: number;
+  eggsRocky: number;
+  eggsFlame: number;
+  spheresStandard: number;
+  spheresMega: number;
+  spheresGiga: number;
+  spheresUltra: number;
+  spheresDark: number;
+  spheresTravel: number;
+}
+
+export interface ActiveCraftJob {
+  id: string;
+  kind: 'weapon' | 'sphere' | 'gear' | 'material';
+  itemId: string;
+  label: string;
+  count: number;
+  remainingSec: number;
+  totalSec: number;
+  assignedPalUid: string | null;
+}
+
+export interface ActiveCookJob {
+  id: string;
+  stationKind: 'campfire' | 'kitchen_stove';
+  recipeLabel: string;
+  remainingSec: number;
+  totalSec: number;
+  assignedPalUid: string | null;
+}
+
+export function getCraftDurationSec(kind: ActiveCraftJob['kind'], itemId: string, count = 1): number {
+  let base = 4;
+  if (kind === 'sphere') {
+    if (itemId === 'standard') base = 4;
+    else if (itemId === 'mega') base = 9;
+    else if (itemId === 'giga') base = 14;
+    else if (itemId === 'ultra') base = 22;
+    else if (itemId === 'dark') base = 16;
+    else if (itemId === 'travel') base = 12;
+  } else if (kind === 'weapon') {
+    if (itemId === 'club' || itemId === 'torch') base = 4;
+    else if (itemId === 'axe' || itemId === 'pickaxe' || itemId === 'spear') base = 8;
+    else if (itemId === 'bow' || itemId === 'fire_bow' || itemId === 'shock_baton') base = 12;
+    else base = 20;
+  } else if (kind === 'gear') {
+    if (itemId === 'cloth_armor' || itemId === 'ground_saddle') base = 10;
+    else if (itemId === 'pelt_armor' || itemId === 'glider_pro') base = 15;
+    else base = 22;
+  } else {
+    base = itemId === 'gunpowder' ? 7 : 5;
+  }
+  return Math.max(3, Math.round(base * Math.max(1, count)));
+}
+
+export interface PalInstance {
+  uid: string;
+  speciesId: PalSpeciesId;
+  nickname: string;
+  level: number;
+  xp: number;
+  stars: number; // 1..4
+  hp: number;
+  maxHp: number;
+  attack: number;
+  defense?: number;
+  ivHp?: number;
+  ivAtk?: number;
+  ivDef?: number;
+  statueLevel?: number;
+  trustLevel?: number;
+  isAlpha: boolean;
+  slot: 'party' | 'base' | 'box';
+  workStatus?: string;
+  sanity?: number;
+  hunger?: number;
+  stamina?: number;
+  maxStamina?: number;
+  energy?: number;
+  maxEnergy?: number;
+  reviveTimerSec?: number;
+  pendingHealHp?: number;
+  healTimerSec?: number;
+  healTotalSec?: number;
+  passives?: PassiveSkill[];
+}
+
+export interface PlacedStructure {
+  id: string;
+  pieceId: BuildPieceId;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  doorOpen?: boolean;
+  buildProgress?: number;
+  buildRequired?: number;
+}
+
+export interface FloatingDamage {
+  id: number;
+  x: number;
+  y: number;
+  value: string;
+  color: string;
+  scale: number;
+  tag?: string;
+}
+
+export interface CaptureWobbleUi {
+  id: number;
+  x: number;
+  y: number;
+  chancePct: number;
+  wobblesDone: number;
+  status: 'wobbling' | 'caught' | 'escaped';
+  speciesName: string;
+  stageLabel?: string;
+}
+
+export interface TargetPalUi {
+  uid: string;
+  name: string;
+  element: ElementType;
+  signatureSkill?: string;
+  powerRating?: number;
+  level: number;
+  hp: number;
+  maxHp: number;
+  stamina?: number;
+  maxStamina?: number;
+  energy?: number;
+  maxEnergy?: number;
+  isAlpha: boolean;
+  isDead: boolean;
+  isStunned: boolean;
+  isDizzy?: boolean;
+  isRolling?: boolean;
+  isShocked?: boolean;
+  isCritical: boolean;
+  catchPct: number;
+  x: number;
+  y: number;
+}
+
+export interface CompassMarker {
+  id: string;
+  label: string;
+  bearingDeg: number;
+  distance: number;
+  kind: 'shrine_locked' | 'shrine_open' | 'base' | 'boss' | 'death_bag' | 'jail';
+}
+
+export interface DeathBeaconInfo {
+  x: number;
+  y: number;
+  z: number;
+  droppedItemsCount: number;
+}
+
+export interface BossBannerUi {
+  uid: string;
+  name: string;
+  title: string;
+  level: number;
+  element: ElementType;
+  hp: number;
+  maxHp: number;
+}
+
+export interface WorldChestMapMarker {
+  id: string;
+  x: number;
+  z: number;
+  opened: boolean;
+}
+
+export interface WorldEggMapMarker {
+  id: string;
+  kind: EggKind;
+  x: number;
+  z: number;
+  collected: boolean;
+}
+
+export interface StrangerCampMapMarker {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  opened: boolean;
+  guardsAlive: number;
+  rewardSpeciesId: PalSpeciesId;
+}
+
+export interface GameHudSnapshot {
+  phase: GamePhase;
+  playerName: string;
+  appearance: PlayerAppearance;
+  playerLevel: number;
+  playerXp: number;
+  playerXpNext: number;
+  statPoints: number;
+  techPoints: number;
+  playerStats: {
+    hpBonus: number;
+    staminaBonus: number;
+    attackBonus: number;
+    workBonus: number;
+  };
+  playerHp: number;
+  playerMaxHp: number;
+  armorBonusHp: number;
+  playerDefense: number;
+  iFrameActive: boolean;
+  calmGraceSeconds: number;
+  shield: number;
+  maxShield: number;
+  stamina: number;
+  maxStamina: number;
+  playerHunger: number;
+  playerTemp: -1 | 0 | 1;
+  chargeRatio: number;
+  comboStep: number;
+  isGliding: boolean;
+  isAimingSphere: boolean;
+  isAimingWeapon: boolean;
+  isGuarding: boolean;
+  fluffyShieldActive: boolean;
+  isSwimming: boolean;
+  isPointerLocked: boolean;
+  isNight: boolean;
+  timeOfDayLabel: string;
+  buildMode: boolean;
+  selectedBuildPiece: BuildPieceId;
+  buildValid: boolean;
+  buildInvalidReason?: string | null;
+  buildRotDeg?: number;
+  demolishTargetName: string | null;
+  currentIsland: IslandConfig;
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerYawDeg: number;
+  hasPalbox: boolean;
+  palboxPos: { x: number; z: number } | null;
+  nearBase: boolean;
+  nearWorkbench: boolean;
+  baseBedsCount: number;
+  raidActive: boolean;
+  raidWarningSeconds: number;
+  equippedWeapon: WeaponId;
+  ownedWeapons: WeaponId[];
+  ownedGear: CraftGearId[];
+  equippedSphere: SphereTier;
+  activePartyIndex: number;
+  activeCompanionUid: string | null;
+  activeCompanionUids: string[];
+  maxPartySize: number;
+  maxActiveSquad: number;
+  torchActive: boolean;
+  inBossCave: BossCaveConfig | null;
+  pendingBossCavePrompt: BossCaveConfig | null;
+  aimCaptureTarget: {
+    name: string;
+    speciesId: PalSpeciesId;
+    level: number;
+    catchPct: number;
+    isNew: boolean;
+    isBackThrow: boolean;
+    isStunned: boolean;
+  } | null;
+  mountedPalUid: string | null;
+  mountedSpeciesId: PalSpeciesId | null;
+  isRidingFlight: boolean;
+  isRidingAquatic?: boolean;
+  nearbyRidePalName: string | null;
+  palCommandMode: PalCommandMode;
+  inventory: Inventory;
+  pals: PalInstance[];
+  structures: PlacedStructure[];
+  discoveredShrines: string[];
+  openedJails: string[];
+  exploredCells: string[];
+  unlockedTech: string[];
+  paldeckCaught: Record<PalSpeciesId, number>;
+  paldeckAlphaSeen: Record<PalSpeciesId, boolean>;
+  interactionPrompt: string | null;
+  nearbyStation:
+    | 'shrine'
+    | 'workbench'
+    | 'palbox'
+    | 'chest'
+    | 'world_chest'
+    | 'wild_egg'
+    | 'egg_incubator'
+    | 'breeding_farm'
+    | 'campfire'
+    | 'doorway'
+    | 'stranger_jail'
+    | 'bed'
+    | 'drawer'
+    | 'kitchen_stove'
+    | 'sofa'
+    | 'boss_cave'
+    | 'boss_cave_exit'
+    | 'guide_npc'
+    | null;
+  nearbyShrineId: string | null;
+  statusBanner: string | null;
+  missionBanner: {
+    kind: 'mission' | 'completed';
+    eyebrow: string;
+    title: string;
+    hint?: string;
+  } | null;
+  tutorialHint: {
+    keys: string[];
+    text: string;
+  } | null;
+  recentLoot: { id: number; text: string }[];
+  compassMarkers: CompassMarker[];
+  floatingDamages: FloatingDamage[];
+  captureWobbles: CaptureWobbleUi[];
+  targetPal: TargetPalUi | null;
+  targetNode: TargetNodeUi | null;
+  incubatorOverlays: IncubatorOverlayUi[];
+  incubatingEggs: Record<string, IncubatorState>;
+  bossBanner: BossBannerUi | null;
+  alphaPositions: {
+    id: string;
+    speciesId: PalSpeciesId;
+    name: string;
+    level: number;
+    hp: number;
+    maxHp: number;
+    attack: number;
+    powerScore: number;
+    x: number;
+    z: number;
+    defeated: boolean;
+  }[];
+  strangerCamps: StrangerCampMapMarker[];
+  worldChests: WorldChestMapMarker[];
+  worldEggs: WorldEggMapMarker[];
+  deathBeacon: DeathBeaconInfo | null;
+  quality: QualityLevel;
+  touchControlsEnabled: boolean;
+  hasSavedGame: boolean;
+  // Wildbound narrative & survival state
+  deviceId: string;
+  survivorId: SurvivorProfileId;
+  survivorName: string;
+  kidnappedFriends: { id: SurvivorProfileId; name: string; stage: 2 | 3 | 4; locationLabel: string; rescued: boolean }[];
+  hasMap: boolean;
+  isLegInjured: boolean;
+  campFireLit: boolean;
+  cameraMode: CameraAngleMode;
+  posture: PlayerPosture;
+  checkingWatch: boolean;
+  holdingMap: boolean;
+  isTeleporting?: boolean;
+  gameHourFloat: number;
+  watchTimeFormatted: string;
+  nightAmbushRisk: boolean;
+  isTired: boolean;
+  sleepingInBed: boolean;
+  bedSleepProgress: number;
+  bedSleepRemainingSec: number;
+  isWakingIntro: boolean;
+  nearbyPickupLabel: string | null;
+  nearbyPickupKind: 'map' | 'stick' | 'flint' | 'friend_bag' | 'travel_ball' | 'supply_crate' | 'gold_pouch' | null;
+  currentStage: 1 | 2 | 3 | 4;
+  activeCraftJob?: ActiveCraftJob | null;
+  activeCookJob?: ActiveCookJob | null;
+  craftBenchWorkerUid?: string | null;
+  bossCaveGateInfo?: {
+    allowed: boolean;
+    reason: string | null;
+    maxPalLevel: number;
+    partyCount: number;
+    activeSquadMax: number;
+  } | null;
+  buildPreviewScreen?: {
+    xPct: number;
+    yPct: number;
+    rotDeg: number;
+    valid: boolean;
+    pieceName: string;
+    reason: string | null;
+  } | null;
+  activeGuide?: {
+    id: string;
+    name: string;
+    role: string;
+    villageName?: string;
+    personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
+    dialogue: string;
+    nextGoal: string;
+    shopStock?: {
+      itemKey: keyof Inventory;
+      label: string;
+      priceGold: number;
+      batchQty: number;
+    }[];
+    barterDeals?: {
+      id: string;
+      giveLabel: string;
+      giveItem?: keyof Inventory;
+      giveWeaponId?: WeaponId;
+      giveQty: number;
+      receiveItem: keyof Inventory;
+      receiveLabel: string;
+      receiveQty: number;
+    }[];
+  } | null;
+}
+
+export const ITEM_GOLD_VALUE: Partial<Record<keyof Inventory, number>> = {
+  sticks: 2,
+  flint: 4,
+  wood: 4,
+  stone: 4,
+  fiber: 3,
+  berries: 3,
+  apples: 5,
+  mushrooms: 6,
+  cookedFood: 14,
+  firstAid: 35,
+  coal: 14,
+  sulfur: 18,
+  gunpowder: 26,
+  ingot: 28,
+  aetherShard: 35,
+  leather: 18,
+  wool: 14,
+  aquaticFluids: 24,
+  flameOrgan: 26,
+  lamballMutton: 10,
+  chikipiPoultry: 9,
+  smallPalSoul: 55,
+  venomGland: 24,
+  ancientCivParts: 85,
+  preciousPelt: 90,
+  preciousClaw: 80,
+  spheresStandard: 22,
+  spheresMega: 58,
+  spheresGiga: 125,
+  spheresUltra: 260,
+  spheresDark: 340,
+  spheresTravel: 95,
+};
+
+export const WEAPON_TRADE_VALUE: Record<WeaponId, number> = {
+  club: 18,
+  torch: 16,
+  axe: 36,
+  pickaxe: 36,
+  spear: 62,
+  bow: 120,
+  fire_bow: 210,
+  bomb: 105,
+  fire_bomb: 180,
+  shock_baton: 320,
+  staff: 420,
+  musket: 215,
+  handgun: 380,
+  assault_rifle: 760,
+};
