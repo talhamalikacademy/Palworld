@@ -99,7 +99,7 @@ export class RendererRig {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 12000);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 4800);
 
     // Warm/cool balanced real-world daylight with earthy ground bounce
     this.hemiLight = new THREE.HemisphereLight(0xdbf0ff, 0x344a2d, 0.96);
@@ -138,7 +138,7 @@ export class RendererRig {
       uCloudTint: { value: new THREE.Color(0xffffff) },
     };
 
-    const skyGeo = new THREE.SphereGeometry(8500, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(3800, 24, 16);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -177,12 +177,12 @@ export class RendererRig {
 
         float fbm(vec2 p) {
           float v = 0.0;
-          float a = 0.5;
+          float a = 0.55;
           mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-          for (int i = 0; i < 5; i++) {
+          for (int i = 0; i < 3; i++) {
             v += a * noise(p);
-            p = rot * p * 2.02;
-            a *= 0.5;
+            p = rot * p * 2.04;
+            a *= 0.48;
           }
           return v;
         }
@@ -242,10 +242,10 @@ export class RendererRig {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.15));
+      this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = true;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.15));
       this.renderer.shadowMap.enabled = true;
     }
   }

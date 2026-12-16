@@ -129,6 +129,8 @@ export class PlayerController {
   private smoothCamDist = 5.8;
   private travelSlamTimer = 0;
   private travelArriveTimer = 0;
+  private stuckTimer = 0;
+  private stuckSide = 1;
 
   constructor(scene: THREE.Scene) {
     this.weaponMeshes = {
@@ -1269,36 +1271,36 @@ export class PlayerController {
       !this.isTired;
     const mountBoost = this.hasTurboSaddle ? 1.35 : 1.0;
     const sprintBoost = this.hasProGlider ? 1.25 : 1.0;
-    const tiredMult = this.isTired && !isRiding ? 0.56 : 1.0;
+    const tiredMult = this.isTired && !isRiding ? 0.85 : 1.0;
     const speed =
       (this.mountedMode === 'flying'
-        ? (canSprint ? Math.max(19.5, this.mountSprintSpeed * 1.1) : Math.max(14.5, this.mountRunSpeed * 1.05)) * mountBoost
+        ? (canSprint ? Math.max(21.0, this.mountSprintSpeed * 1.15) : Math.max(15.5, this.mountRunSpeed * 1.1)) * mountBoost
         : this.mountedMode === 'aquatic'
-        ? (canSprint ? Math.max(18.0, this.mountSprintSpeed) : Math.max(13.8, this.mountRunSpeed)) * mountBoost
+        ? (canSprint ? Math.max(19.5, this.mountSprintSpeed) : Math.max(14.5, this.mountRunSpeed)) * mountBoost
         : this.mountedMode === 'ground'
-        ? (canSprint ? this.mountSprintSpeed : this.mountRunSpeed) * mountBoost
+        ? (canSprint ? this.mountSprintSpeed * 1.1 : this.mountRunSpeed * 1.1) * mountBoost
         : this.isSwimming
-        ? 6.4
+        ? 9.2
         : isShieldActive
-        ? 4.2
+        ? 6.8
         : canSprint
-        ? 12.8 * sprintBoost
+        ? 18.2 * sprintBoost
         : anyAim
-        ? 5.2
-        : 8.6) * tiredMult;
+        ? 7.8
+        : 12.0) * tiredMult;
 
     if (canSprint) {
       const sprintDrainMult = this.hasProGlider ? 0.5 : 1.0;
       const aquaticFreeOverWater = this.mountedMode === 'aquatic' && this.isSwimming;
       if (!aquaticFreeOverWater) {
-        staminaDrain += (isRiding ? 6 : 14) * sprintDrainMult * dt;
+        staminaDrain += (isRiding ? 4.5 : 8.5) * sprintDrainMult * dt;
       }
     }
 
     if (this.dodgeTimer <= 0) {
       const targetVx = moveLen > 0.05 ? (moveX / moveLen) * speed : 0;
       const targetVz = moveLen > 0.05 ? (moveZ / moveLen) * speed : 0;
-      const accel = this.onGround || this.mountedMode === 'flying' ? 14 : 6;
+      const accel = this.onGround || this.mountedMode === 'flying' ? 18 : 8.5;
       this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, Math.min(1, dt * accel));
       this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, Math.min(1, dt * accel));
     }
@@ -1348,6 +1350,8 @@ export class PlayerController {
       this.isGliding = !this.onGround;
     } else {
       this.isGliding = false;
+      const wasOnGroundAtStart = this.onGround;
+      let jumpedThisFrame = false;
       if (this.onGround || this.isSwimming) {
         this.airJumpsUsed = 0;
       }
@@ -1355,15 +1359,21 @@ export class PlayerController {
         if (this.onGround || this.isSwimming) {
           this.velocity.y = isRiding ? this.mountJumpVel : 10.2;
           this.onGround = false;
+          jumpedThisFrame = true;
           this.airJumpsUsed = 0;
         } else if (isRiding && this.airJumpsUsed < this.maxMountJumps - 1) {
           this.velocity.y = this.mountJumpVel * 0.94;
+          jumpedThisFrame = true;
           this.airJumpsUsed++;
           soundFX.playGliderOpen();
         }
       }
-      this.velocity.y -= 26 * dt;
-      this.velocity.y = Math.max(-36, Math.min(18, this.velocity.y));
+      if (wasOnGroundAtStart && !jumpedThisFrame) {
+        this.velocity.y = 0;
+      } else {
+        this.velocity.y -= 24 * dt;
+        this.velocity.y = Math.max(-24, Math.min(18, this.velocity.y));
+      }
     }
 
     if (this.sleepingInBed) {
@@ -1377,6 +1387,7 @@ export class PlayerController {
         this.velocity.set(0, 0, 0);
       }
 
+      const wasGroundedBeforeMove = this.onGround;
       const preGroundY = physics.getSurfaceHeight(
         this.position.x,
         this.position.y,
@@ -1387,8 +1398,11 @@ export class PlayerController {
       );
       const nearWaterExit = this.isSwimming || (preGroundY < 0.75 && this.position.y < 0.85);
 
+      const prevX = this.position.x;
+      const prevZ = this.position.z;
       const rawNextX = this.position.x + this.velocity.x * dt;
       const rawNextZ = this.position.z + this.velocity.z * dt;
+      const pRadius = isRiding ? 0.8 : 0.56;
       const resolved = physics.resolveMovement(
         'player',
         this.position.x,
@@ -1396,7 +1410,7 @@ export class PlayerController {
         this.position.z,
         rawNextX,
         rawNextZ,
-        isRiding ? 0.8 : 0.56,
+        pRadius,
         world,
         baseBuilder,
         dynamicEntities,
@@ -1404,6 +1418,73 @@ export class PlayerController {
       );
       this.position.x = Number.isFinite(resolved.x) ? resolved.x : this.position.x;
       this.position.z = Number.isFinite(resolved.z) ? resolved.z : this.position.z;
+
+      // Fast multi-angle anti-stuck slide & squeeze/step-up failsafe (never traps player on corners/rocks/steps)
+      if (canMoveOnFoot && moveLen > 0.25 && this.mountedMode !== 'flying' && (wasGroundedBeforeMove || this.isSwimming)) {
+        const movedHoriz = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
+        if (movedHoriz < Math.max(0.005, speed * dt * 0.16)) {
+          this.stuckTimer += dt;
+          if (this.stuckTimer > 0.12) {
+            const dirX = moveX / moveLen;
+            const dirZ = moveZ / moveLen;
+            const nudgeSpeed = Math.max(6.5, speed * 0.72);
+            const squeezePad = this.stuckTimer > 0.28 ? 0.65 : 0.82;
+            const stepBoostY = this.stuckTimer > 0.28 ? this.position.y + 0.52 : this.position.y;
+            const escapeAngles: [number, number][] = [
+              [0.52, 0.85 * this.stuckSide],
+              [0.2, 0.98 * this.stuckSide],
+              [-0.18, 0.98 * this.stuckSide],
+              [0.52, -0.85 * this.stuckSide],
+            ];
+            let escaped = false;
+            for (let ai = 0; ai < escapeAngles.length; ai++) {
+              const [fwdF, sideF] = escapeAngles[ai];
+              const tryX = this.position.x + (dirX * fwdF + -dirZ * sideF) * nudgeSpeed * dt;
+              const tryZ = this.position.z + (dirZ * fwdF + dirX * sideF) * nudgeSpeed * dt;
+              const unstick = physics.resolveMovement(
+                'player',
+                this.position.x,
+                stepBoostY,
+                this.position.z,
+                tryX,
+                tryZ,
+                pRadius * squeezePad,
+                world,
+                baseBuilder,
+                dynamicEntities,
+                nearWaterExit || this.stuckTimer > 0.28
+              );
+              const unstickDist = Math.hypot(unstick.x - this.position.x, unstick.z - this.position.z);
+              const unstickGround = physics.getSurfaceHeight(
+                unstick.x,
+                stepBoostY,
+                unstick.z,
+                world,
+                baseBuilder,
+                0.35
+              );
+              if (unstickDist > 0.012 && unstickGround >= this.position.y - 1.5 && unstickGround <= this.position.y + 1.35) {
+                this.position.x = unstick.x;
+                this.position.z = unstick.z;
+                if (unstickGround > this.position.y && unstickGround - this.position.y <= 0.85) {
+                  this.position.y = unstickGround;
+                }
+                if (ai === 3) this.stuckSide *= -1;
+                escaped = true;
+                break;
+              }
+            }
+            if (!escaped) {
+              this.stuckSide *= -1;
+            }
+          }
+        } else {
+          this.stuckTimer = 0;
+        }
+      } else {
+        this.stuckTimer = 0;
+      }
+
       this.position.y += this.velocity.y * dt;
 
       let groundY = physics.getSurfaceHeight(
@@ -1420,14 +1501,27 @@ export class PlayerController {
       if (!Number.isFinite(groundY)) groundY = 1.5;
 
       // Hard abyss anti-fall-through recovery (outside underground Boss Caves)
-      if (Math.abs(this.position.z - 48000) >= 350 && this.position.y < Math.min(-18, groundY - 4)) {
-        this.position.y = Math.max(groundY, -0.35) + 0.2;
-        this.velocity.y = 0;
+      if (Math.abs(this.position.z - 48000) >= 350 && this.position.y < groundY - 0.1) {
+        this.position.y = Math.max(groundY, -0.35);
+        this.velocity.y = Math.max(0, this.velocity.y);
       }
 
       const waterSurface = -0.32;
+      const downhillStick =
+        wasGroundedBeforeMove &&
+        this.mountedMode !== 'flying' &&
+        this.velocity.y <= 0.1 &&
+        this.position.y > groundY &&
+        this.position.y - groundY <= 0.92 &&
+        groundY >= -0.45;
 
-      if (this.position.y <= groundY + 0.04 && this.velocity.y <= 0.5 && groundY >= -0.45) {
+      if (
+        (this.position.y <= groundY + 0.06 &&
+          groundY - this.position.y <= 1.25 &&
+          this.velocity.y <= 1.2 &&
+          groundY >= -0.45) ||
+        downhillStick
+      ) {
         this.position.y = groundY;
         this.velocity.y = 0;
         this.onGround = true;
@@ -1454,7 +1548,7 @@ export class PlayerController {
     }
 
     if ((this.onGround || this.isSwimming) && !canSprint) {
-      staminaRegen = (this.posture === 'sleep' ? 36 : this.posture === 'sit' ? 30 : 22) * dt;
+      staminaRegen = (this.posture === 'sleep' ? 50 : this.posture === 'sit' ? 42 : 34) * dt;
     }
 
     this.root.position.copy(this.position);

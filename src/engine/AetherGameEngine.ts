@@ -37,7 +37,6 @@ import {
   ActiveCraftJob,
   ActiveCookJob,
   ISLANDS,
-  ITEM_GOLD_VALUE,
   isIslandLocked,
   getCraftDurationSec,
   isBipedCrafterSpecies,
@@ -1656,77 +1655,67 @@ export class AetherGameEngine {
     return true;
   }
 
-  public buyFromMerchant(itemKey: keyof Inventory, label: string, priceGold: number, batchQty = 1) {
-    if (!this.activeGuide) return;
-    const curGold = this.state.inventory.gold || 0;
-    if (curGold < priceGold) {
-      soundFX.playCaptureFail();
-      this.showBanner(`Need ${priceGold} Gold Coins to buy ${label} (have ${curGold}).`);
+  public advanceGuideConversation(action: 'next' | 'yes' | 'no' | 'accept_trade' | 'another' | 'close') {
+    const g = this.activeGuide;
+    if (!g) return;
+    if (action === 'close') {
+      this.dismissGuide();
       return;
     }
-    this.state.inventory.gold = curGold - priceGold;
-    this.state.inventory[itemKey] = (this.state.inventory[itemKey] || 0) + batchQty;
-    soundFX.playHarvest();
-    this.pushLoot(`+${batchQty} ${label} (-${priceGold} Gold)`);
-    this.showBanner(`Bought ${batchQty}x ${label} for ${priceGold} Gold!`);
-    this.persistState();
-    this.emitHudSnapshot();
-  }
 
-  public sellToMerchant(itemKey: keyof Inventory, qty = 1) {
-    if (!this.activeGuide) return;
-    const avail = this.state.inventory[itemKey] || 0;
-    const count = Math.min(avail, Math.max(1, qty));
-    const unitGold = ITEM_GOLD_VALUE[itemKey] ?? 0;
-    if (count <= 0 || unitGold <= 0) {
-      soundFX.playCaptureFail();
+    if (!g.isMerchant || !g.offers || g.offers.length === 0) {
+      if (g.step === 'greeting' && action === 'next') {
+        g.step = 'conversation';
+        this.emitHudSnapshot();
+      } else {
+        this.dismissGuide();
+      }
       return;
     }
-    const earnGold = unitGold * count;
-    this.state.inventory[itemKey] = avail - count;
-    this.state.inventory.gold = (this.state.inventory.gold || 0) + earnGold;
-    soundFX.playHarvest();
-    this.pushLoot(`+${earnGold} Gold Coins`);
-    this.showBanner(`Sold ${count}x ${String(itemKey)} for ${earnGold} Gold!`);
-    this.persistState();
-    this.emitHudSnapshot();
-  }
 
-  public barterWithMerchant(dealId: string) {
-    if (!this.activeGuide || !this.activeGuide.barterDeals) return;
-    const deal = this.activeGuide.barterDeals.find((d) => d.id === dealId);
-    if (!deal) return;
-    if (deal.giveWeaponId) {
-      if (!this.state.ownedWeapons.includes(deal.giveWeaponId)) {
-        soundFX.playCaptureFail();
-        this.showBanner(`You don't own a spare ${deal.giveLabel} to trade!`);
-        return;
+    const totalOffers = g.offers.length;
+    const offer = g.offers[g.currentOfferIndex % totalOffers];
+
+    if (g.step === 'greeting' && action === 'next') {
+      g.step = 'conversation';
+    } else if (g.step === 'conversation' && action === 'next') {
+      g.step = 'offer';
+    } else if (g.step === 'offer') {
+      if (action === 'yes') {
+        g.step = 'agree';
+      } else if (action === 'no') {
+        g.step = 'declined';
       }
-      if (this.state.ownedWeapons.length <= 1) {
-        soundFX.playCaptureFail();
-        this.showBanner('Cannot trade away your only weapon!');
-        return;
+    } else if (g.step === 'declined' && action === 'another') {
+      g.currentOfferIndex = (g.currentOfferIndex + 1) % totalOffers;
+      g.step = 'offer';
+    } else if (g.step === 'agree') {
+      if (action === 'no') {
+        g.step = 'declined';
+      } else if (action === 'accept_trade' && offer) {
+        const avail = this.state.inventory[offer.costItem] || 0;
+        if (avail < offer.costQty) {
+          soundFX.playCaptureFail();
+          this.showBanner(`Need ${offer.costQty}x ${offer.costLabel} (have ${avail}).`);
+          this.emitHudSnapshot();
+          return;
+        }
+        this.state.inventory[offer.costItem] = avail - offer.costQty;
+        this.state.inventory[offer.productItem] =
+          (this.state.inventory[offer.productItem] || 0) + offer.productQty;
+        soundFX.playCaptureSuccess();
+        this.pushLoot(`+${offer.productQty} ${offer.productLabel} (-${offer.costQty} ${offer.costLabel})`);
+        this.showBanner(
+          `Traded ${offer.costQty}x ${offer.costLabel} for ${offer.productQty}x ${offer.productLabel}!`
+        );
+        this.persistState();
+        g.step = 'completed';
       }
-      this.state.ownedWeapons = this.state.ownedWeapons.filter((w) => w !== deal.giveWeaponId);
-      if (this.state.equippedWeapon === deal.giveWeaponId) {
-        this.state.equippedWeapon = this.state.ownedWeapons[0] ?? 'club';
-        this.player.setEquippedWeapon(this.state.equippedWeapon);
-      }
-    } else if (deal.giveItem) {
-      const avail = this.state.inventory[deal.giveItem] || 0;
-      if (avail < deal.giveQty) {
-        soundFX.playCaptureFail();
-        this.showBanner(`Need ${deal.giveQty}x ${deal.giveLabel} (have ${avail}).`);
-        return;
-      }
-      this.state.inventory[deal.giveItem] = avail - deal.giveQty;
+    } else if (g.step === 'completed' && action === 'another') {
+      g.currentOfferIndex = (g.currentOfferIndex + 1) % totalOffers;
+      g.step = 'offer';
     }
-    this.state.inventory[deal.receiveItem] =
-      (this.state.inventory[deal.receiveItem] || 0) + deal.receiveQty;
-    soundFX.playCaptureSuccess();
-    this.pushLoot(`+${deal.receiveQty} ${deal.receiveLabel}`);
-    this.showBanner(`Traded ${deal.giveLabel} for ${deal.receiveQty}x ${deal.receiveLabel}!`);
-    this.persistState();
+
     this.emitHudSnapshot();
   }
 
@@ -2914,7 +2903,7 @@ export class AetherGameEngine {
       wep.element ?? 'Physical',
       isHeavySlam,
       this.world,
-      (kind, amount) => {
+      (kind, amount, nodeName) => {
         const totalAmt = amount;
         this.state.inventory[kind] += totalAmt;
         if (kind === 'wood' || kind === 'berries' || kind === 'apples') {
@@ -2922,9 +2911,11 @@ export class AetherGameEngine {
           this.state.inventory.fiber += fiberAmt;
           this.pushLoot(`+${fiberAmt} Fiber`);
         } else if (kind === 'stone') {
-          if (Math.random() < 0.7) {
-            this.state.inventory.coal += 1;
-            this.pushLoot('+1 Coal');
+          const isCoalVein = Boolean(nodeName && nodeName.includes('Coal'));
+          const coalAmt = isCoalVein ? Math.max(3, Math.round(totalAmt * 0.8)) : Math.random() < 0.7 ? 1 : 0;
+          if (coalAmt > 0) {
+            this.state.inventory.coal += coalAmt;
+            this.pushLoot(`+${coalAmt} Coal`);
           }
           if (Math.random() < 0.45) {
             this.state.inventory.sulfur += 1;
@@ -3338,17 +3329,24 @@ export class AetherGameEngine {
     if (this.nearbyStation === 'guide_npc' && this.nearbyGuideId) {
       const npc = this.world.guideNpcs.find((g) => g.id === this.nearbyGuideId);
       if (npc) {
+        const isMerchant = Boolean(npc.isMerchant || (npc.offers && npc.offers.length > 0));
         this.activeGuide = {
           id: npc.id,
           name: npc.name,
           role: npc.role,
           villageName: npc.villageName,
           personality: npc.personality,
+          isMerchant,
+          step: 'greeting',
+          greetingLine: npc.greetingLine ?? `Greetings, traveler! I'm ${npc.name}.`,
+          conversationLine: npc.conversationLine ?? npc.dialogue,
           dialogue: npc.dialogue,
           nextGoal: npc.nextGoal,
-          shopStock: npc.shopStock ? npc.shopStock.map((s) => ({ ...s })) : undefined,
-          barterDeals: npc.barterDeals ? npc.barterDeals.map((d) => ({ ...d })) : undefined,
+          currentOfferIndex: 0,
+          offers: npc.offers ? npc.offers.map((o) => ({ ...o })) : undefined,
         };
+        this.resetTransientInputs();
+        if (document.pointerLockElement) document.exitPointerLock?.();
         if (!this.consultedGuides.has(npc.id)) {
           this.consultedGuides.add(npc.id);
           this.grantXp(35);
@@ -4318,7 +4316,7 @@ export class AetherGameEngine {
     this.rig.renderer.render(this.rig.scene, this.rig.camera);
 
     this.hudEmitTimer += dt;
-    const hudInterval = this.captureWobbles.length > 0 || this.buildMode ? 0.06 : 0.16;
+    const hudInterval = this.captureWobbles.length > 0 || this.buildMode ? 0.08 : 0.24;
     if (this.hudEmitTimer >= hudInterval && this.phase === 'playing') {
       this.hudEmitTimer = 0;
       this.emitHudSnapshot();
@@ -5048,7 +5046,12 @@ export class AetherGameEngine {
         ? this.getBossCaveGateInfo(this.pendingBossCavePrompt)
         : null,
       buildPreviewScreen,
-      activeGuide: this.activeGuide ? { ...this.activeGuide } : null,
+      activeGuide: this.activeGuide
+        ? {
+            ...this.activeGuide,
+            offers: this.activeGuide.offers?.map((o) => ({ ...o })),
+          }
+        : null,
     });
   }
 

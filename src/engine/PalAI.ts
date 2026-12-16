@@ -32,6 +32,8 @@ import {
   FROST_LAKE_Z,
   JADE_POND_X,
   JADE_POND_Z,
+  OASIS_SANCTUARY_X,
+  OASIS_SANCTUARY_Z,
   VOLCANO_X,
   VOLCANO_Z,
   getBiomeWeights,
@@ -996,7 +998,11 @@ export class PalAIManager {
         spawnedThisPass++;
         continue;
       }
-      if (Math.hypot(sx, sz - 42) < 18 || isInsidePlayerBase(sx, sz)) {
+      if (
+        Math.hypot(sx, sz - 42) < 18 ||
+        Math.hypot(sx - OASIS_SANCTUARY_X, sz - OASIS_SANCTUARY_Z) < 120 ||
+        isInsidePlayerBase(sx, sz)
+      ) {
         spawnedThisPass++;
         continue;
       }
@@ -3443,7 +3449,8 @@ export class PalAIManager {
     world: Archipelago,
     onHarvestResource: (
       kind: 'wood' | 'stone' | 'aetherShard' | 'berries' | 'apples' | 'mushrooms',
-      amount: number
+      amount: number,
+      nodeName?: string
     ) => void,
     toolBonus?: { woodBonus?: number; stoneBonus?: number }
   ) {
@@ -3560,7 +3567,7 @@ export class PalAIManager {
         world.setHarvestNodeActive(bestNode.id, false, true);
         const baseAmt = bestNode.kind === 'aetherShard' || bestNode.kind === 'apples' || bestNode.kind === 'mushrooms' ? 3 : 5;
         const amount = Math.max(2, Math.round(baseAmt * mult));
-        onHarvestResource(bestNode.kind, amount);
+        onHarvestResource(bestNode.kind, amount, bestNode.name);
         this.spawnBurst(new THREE.Vector3(bestNode.x, bestNode.y + 1.2, bestNode.z), chipColor, 14);
         this.addDamagePopup(
           new THREE.Vector3(bestNode.x, bestNode.y + 1.4, bestNode.z),
@@ -4645,14 +4652,20 @@ export class PalAIManager {
               }
             }
           }
-          if (!pickedTarget && rollIdle < 0.62) {
-            const foodOrTree = world.harvestNodes.find(
-              (n) =>
-                n.cooldown <= 0 &&
-                n.mesh.visible &&
-                (n.kind === 'berries' || n.kind === 'apples' || n.kind === 'mushrooms' || n.kind === 'wood') &&
-                Math.hypot(n.x - p.pos.x, n.z - p.pos.z) < 22
-            );
+          if (!pickedTarget && rollIdle < 0.62 && distToPlayer <= 65) {
+            let foodOrTree: (typeof world.harvestNodes)[number] | null = null;
+            for (let hi = 0; hi < world.harvestNodes.length; hi++) {
+              const n = world.harvestNodes[hi];
+              if (n.cooldown > 0 || !n.mesh.visible) continue;
+              if (n.kind !== 'berries' && n.kind !== 'apples' && n.kind !== 'mushrooms' && n.kind !== 'wood') continue;
+              const ndx = n.x - p.pos.x;
+              const ndz = n.z - p.pos.z;
+              if (Math.abs(ndx) > 22 || Math.abs(ndz) > 22) continue;
+              if (ndx * ndx + ndz * ndz < 484) {
+                foodOrTree = n;
+                break;
+              }
+            }
             if (foodOrTree) {
               const a = Math.random() * Math.PI * 2;
               p.wanderTarget.set(foodOrTree.x + Math.cos(a) * 1.9, foodOrTree.y, foodOrTree.z + Math.sin(a) * 1.9);
@@ -4682,7 +4695,7 @@ export class PalAIManager {
         }
       }
 
-      if (distToPlayer <= 60 || p.aiState === 'aggro' || p.aiState === 'flee' || p.aiState === 'retreat') {
+      if (distToPlayer <= 42 || p.aiState === 'aggro' || p.aiState === 'flee' || p.aiState === 'retreat') {
         const resolvedWild = physics.resolveMovement(
           p.uid,
           p.pos.x,

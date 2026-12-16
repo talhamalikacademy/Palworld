@@ -64,9 +64,7 @@ interface GameHudProps {
   onSparkFire?: () => void;
   onSkipIntro?: () => void;
   onDismissGuide?: () => void;
-  onBuyMerchant?: (itemKey: keyof GameHudSnapshot['inventory'], label: string, priceGold: number, batchQty: number) => void;
-  onSellMerchant?: (itemKey: keyof GameHudSnapshot['inventory'], qty: number) => void;
-  onBarterMerchant?: (dealId: string) => void;
+  onAdvanceGuide?: (action: 'next' | 'yes' | 'no' | 'accept_trade' | 'another' | 'close') => void;
   onConfirmBossCave: (accept: boolean) => void;
   onTouchMove: (nx: number, ny: number) => void;
   onTouchLook: (dx: number, dy: number) => void;
@@ -129,9 +127,7 @@ export function GameHud({
   onSparkFire,
   onSkipIntro,
   onDismissGuide,
-  onBuyMerchant,
-  onSellMerchant,
-  onBarterMerchant,
+  onAdvanceGuide,
   onConfirmBossCave,
   onTouchMove,
   onTouchLook,
@@ -2081,26 +2077,27 @@ export function GameHud({
         </div>
       )}
 
-      {/* Town / Castle Guide & Village Merchant Dialogue Card */}
-      {hud.activeGuide && (
-        <div className="absolute bottom-36 left-1/2 -translate-x-1/2 z-30 w-full max-w-xl px-3 pointer-events-auto">
-          <div className="bg-slate-950/95 border-2 border-amber-400/55 rounded-2xl p-4 shadow-2xl space-y-2.5 max-h-[64vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                  <span>{hud.activeGuide.role}</span>
-                  {hud.activeGuide.villageName && (
-                    <span className="text-emerald-300">· {hud.activeGuide.villageName}</span>
-                  )}
+      {/* Conversational Guide & Fair-Barter Merchant Dialogue Card */}
+      {hud.activeGuide && (() => {
+        const g = hud.activeGuide;
+        const offers = g.offers ?? [];
+        const activeOffer = offers.length > 0 ? offers[g.currentOfferIndex % offers.length] : null;
+        const playerCostAvail = activeOffer ? hud.inventory[activeOffer.costItem] || 0 : 0;
+        const canCompleteTrade = Boolean(activeOffer && playerCostAvail >= activeOffer.costQty);
+
+        return (
+          <div className="absolute bottom-36 left-1/2 -translate-x-1/2 z-30 w-full max-w-lg px-3 pointer-events-auto">
+            <div className="bg-slate-950/95 border-2 border-amber-400/55 rounded-2xl p-4 shadow-2xl space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                    <span>{g.role}</span>
+                    {g.villageName && <span className="text-emerald-300">· {g.villageName}</span>}
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-amber-200 leading-tight">
+                    {g.name}
+                  </h3>
                 </div>
-                <h3 className="font-display text-lg font-bold text-amber-200 leading-tight">
-                  {hud.activeGuide.name}
-                </h3>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-xs font-mono-num font-bold text-amber-200">
-                  Gold: {hud.inventory.gold || 0}
-                </span>
                 {onDismissGuide && (
                   <button
                     type="button"
@@ -2111,104 +2108,203 @@ export function GameHud({
                   </button>
                 )}
               </div>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
-              “{hud.activeGuide.dialogue}”
-            </p>
-            <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 font-semibold">
-              Next Tip: {hud.activeGuide.nextGoal}
-            </div>
 
-            {hud.activeGuide.shopStock && hud.activeGuide.shopStock.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                  Village Merchant Shop
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {hud.activeGuide.shopStock.map((item) => {
-                    const canAfford = (hud.inventory.gold || 0) >= item.priceGold;
-                    return (
+              {g.step === 'greeting' && (
+                <>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                    “{g.greetingLine}”
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onAdvanceGuide?.('next')}
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      Hello! Good to meet you.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAdvanceGuide?.('close')}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer"
+                    >
+                      Just passing by
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {g.step === 'conversation' && (
+                <>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                    “{g.conversationLine}”
+                  </p>
+                  {!g.isMerchant && (
+                    <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-200 font-semibold">
+                      Tip: {g.nextGoal}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {g.isMerchant && activeOffer ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onAdvanceGuide?.('next')}
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          What do you have for trade?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onAdvanceGuide?.('close')}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer"
+                        >
+                          Maybe later
+                        </button>
+                      </>
+                    ) : (
                       <button
-                        key={String(item.itemKey)}
                         type="button"
-                        disabled={!canAfford || !onBuyMerchant}
-                        onClick={() => onBuyMerchant?.(item.itemKey, item.label, item.priceGold, item.batchQty)}
-                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-colors ${
-                          canAfford
-                            ? 'bg-slate-900 hover:bg-emerald-950/70 border-emerald-400/40 text-slate-100 cursor-pointer'
-                            : 'bg-slate-900/50 border-white/10 text-slate-500 cursor-not-allowed'
-                        }`}
+                        onClick={() => onAdvanceGuide?.('close')}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer"
                       >
-                        <span className="font-semibold truncate">
-                          +{item.batchQty} {item.label}
-                        </span>
-                        <span className="font-mono-num font-bold text-amber-300 shrink-0">
-                          {item.priceGold}G
-                        </span>
+                        Thank you, farewell!
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                    )}
+                  </div>
+                </>
+              )}
 
-            {hud.activeGuide.barterDeals && hud.activeGuide.barterDeals.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-                  Fair Barter Trades
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {hud.activeGuide.barterDeals.map((deal) => (
+              {g.step === 'offer' && activeOffer && (
+                <>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                    “I have <span className="font-bold text-amber-300">{activeOffer.productQty}x {activeOffer.productLabel}</span> ready right now. Do you want to buy this?”
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
-                      key={deal.id}
                       type="button"
-                      onClick={() => onBarterMerchant?.(deal.id)}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-cyan-950/60 border border-cyan-400/35 text-xs text-slate-100 cursor-pointer"
+                      onClick={() => onAdvanceGuide?.('yes')}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
                     >
-                      <span className="truncate">{deal.giveLabel}</span>
-                      <span className="font-bold text-cyan-300 shrink-0">
-                        → +{deal.receiveQty} {deal.receiveLabel}
-                      </span>
+                      Yes
                     </button>
-                  ))}
-                </div>
-              </div>
-            )}
+                    <button
+                      type="button"
+                      onClick={() => onAdvanceGuide?.('no')}
+                      className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-white/15 cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                </>
+              )}
 
-            {onSellMerchant && (hud.activeGuide.shopStock || hud.activeGuide.barterDeals) && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
-                <span className="text-[10.5px] font-semibold text-slate-400 mr-1">Sell Material:</span>
-                {(
-                  [
-                    ['wood', 'Wood (2G)'],
-                    ['stone', 'Stone (2G)'],
-                    ['leather', 'Leather (10G)'],
-                    ['wool', 'Wool (8G)'],
-                    ['coal', 'Coal (10G)'],
-                  ] as [keyof GameHudSnapshot['inventory'], string][]
-                ).map(([key, label]) => {
-                  const qty = hud.inventory[key] || 0;
-                  return (
+              {g.step === 'declined' && (
+                <>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                    “No problem at all! Tell me if you want to check something else, or stop back whenever you need supplies.”
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {offers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onAdvanceGuide?.('another')}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer"
+                      >
+                        Do you have something else?
+                      </button>
+                    )}
                     <button
-                      key={String(key)}
                       type="button"
-                      disabled={qty < 1}
-                      onClick={() => onSellMerchant(key, 1)}
-                      className={`px-2 py-0.5 rounded border text-[10.5px] ${
-                        qty >= 1
-                          ? 'bg-slate-800 hover:bg-amber-900/50 border-amber-400/35 text-amber-200 cursor-pointer'
-                          : 'bg-slate-900/40 border-white/5 text-slate-600 cursor-not-allowed'
-                      }`}
+                      onClick={() => onAdvanceGuide?.('close')}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer"
                     >
-                      {label} [{qty}]
+                      Goodbye
                     </button>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+                </>
+              )}
+
+              {g.step === 'agree' && activeOffer && (
+                <>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                    “Agreed! I will give you{' '}
+                    <span className="font-bold text-emerald-300">
+                      {activeOffer.productQty}x {activeOffer.productLabel}
+                    </span>{' '}
+                    when you give me{' '}
+                    <span className="font-bold text-amber-300">
+                      {activeOffer.costQty}x {activeOffer.costLabel}
+                    </span>
+                    .”
+                  </p>
+                  <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-slate-300 flex items-center justify-between">
+                    <span>In your bag:</span>
+                    <span className={`font-mono-num font-bold ${canCompleteTrade ? 'text-emerald-300' : 'text-amber-300'}`}>
+                      {playerCostAvail} / {activeOffer.costQty} {activeOffer.costLabel}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {canCompleteTrade ? (
+                      <button
+                        type="button"
+                        onClick={() => onAdvanceGuide?.('accept_trade')}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        Give {activeOffer.costQty}x {activeOffer.costLabel} & Receive {activeOffer.productQty}x {activeOffer.productLabel}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onAdvanceGuide?.('close')}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-semibold cursor-pointer"
+                      >
+                        Need {activeOffer.costQty - playerCostAvail} more {activeOffer.costLabel} — I’ll gather them
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onAdvanceGuide?.('no')}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer"
+                    >
+                      Ask about another item
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {g.step === 'completed' && activeOffer && (
+                <>
+                  <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                    “Fair deal! Take good care of that{' '}
+                    <span className="font-bold text-emerald-300">
+                      {activeOffer.productQty}x {activeOffer.productLabel}
+                    </span>
+                    . Let me know if you need anything else.”
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {offers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onAdvanceGuide?.('another')}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer"
+                      >
+                        Ask about another item
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onAdvanceGuide?.('close')}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer"
+                    >
+                      Thank you, farewell!
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Mounted Pal Stamina / Grenadier / Flight Timer Gauge */}
       {hud.mountedSpeciesId && !hud.activeGuide && (

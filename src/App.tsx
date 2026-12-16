@@ -523,11 +523,7 @@ export default function App() {
           onSparkFire={() => engineRef.current?.sparkCampfire()}
           onSkipIntro={() => engineRef.current?.skipIntro()}
           onDismissGuide={() => engineRef.current?.dismissGuide()}
-          onBuyMerchant={(itemKey, label, priceGold, batchQty) =>
-            engineRef.current?.buyFromMerchant(itemKey, label, priceGold, batchQty)
-          }
-          onSellMerchant={(itemKey, qty) => engineRef.current?.sellToMerchant(itemKey, qty)}
-          onBarterMerchant={(dealId) => engineRef.current?.barterWithMerchant(dealId)}
+          onAdvanceGuide={(action) => engineRef.current?.advanceGuideConversation(action)}
           onConfirmBossCave={(accept) => engineRef.current?.confirmEnterBossCave(accept)}
           onTouchMove={(nx, ny) => engineRef.current?.setTouchMove(nx, ny)}
           onTouchLook={(dx, dy) => engineRef.current?.setTouchLook(dx, dy)}

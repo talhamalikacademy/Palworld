@@ -126,6 +126,22 @@ export const DESERT_OASIS_Z = DESERT_COORDS.z - 150;
 export const JADE_POND_X = 620;
 export const JADE_POND_Z = 480;
 
+export const OASIS_SANCTUARY_X = 0;
+export const OASIS_SANCTUARY_Z = -620;
+
+// Terraced coastal red-sandstone coal mesa islands & capes (modeled after coastal sandstone ore cliffs)
+export const REDROCK_MESAS: readonly {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  scale: number;
+}[] = [
+  { id: 'redrock_main', name: 'Redrock Coal Mesa', x: 640, z: -660, scale: 1.0 },
+  { id: 'amber_cape', name: 'Amber Coal Cape', x: -440, z: 380, scale: 0.82 },
+  { id: 'sunstone_isle', name: 'Sunstone Ore Cape', x: 780, z: -80, scale: 0.84 },
+];
+
 function getCandidateIslands(x: number, z: number): IslandConfig[] | undefined {
   const bx = Math.floor(x / BUCKET_SIZE);
   const bz = Math.floor(z / BUCKET_SIZE);
@@ -181,27 +197,31 @@ interface ContinentLobe {
   rz: number;
 }
 
-// Grand Sakurajima-inspired central continent + 3 far-flung archipelago continents
+// Compact meaningful continents — removes vast empty wasteland plains while keeping every village, mesa & shrine lush
 const CONTINENT_LOBES: ContinentLobe[] = [
-  // 1. Starter Emerald Sanctuary Continent (grand valleys, beaches, cliffs, gorges & forests)
-  { cx: -60, cz: -180, rx: 1450, rz: 1320 },
-  { cx: -980, cz: -1450, rx: 920, rz: 740 }, // Sakura Torii Coast & Goldenpine Peaks
-  { cx: -1380, cz: -880, rx: 780, rz: 760 }, // Goldenpine Anubis Peaks
-  { cx: -1480, cz: 340, rx: 820, rz: 960 }, // Western Pink-Sand Peninsula & Crimson Canyon
-  { cx: -1650, cz: 920, rx: 680, rz: 620 }, // Crimson Canyon Outpost Spur
-  { cx: 760, cz: 580, rx: 980, rz: 760 }, // Turquoise Marsh Delta & Cascade Gorge
-  { cx: 1380, cz: 980, rx: 740, rz: 640 }, // Cascade Gorge Fortress Highlands
-  { cx: 1220, cz: -720, rx: 820, rz: 640 }, // Coral Tide Resort Cove & Sea Cliffs
-  { cx: 80, cz: -2320, rx: 740, rz: 620 }, // Northern Sovereign World-Tree Ridge
-  // 2. Far North Astral Frostlands (7.8 km away)
-  { cx: 600, cz: -7800, rx: 2150, rz: 1850 },
-  { cx: -320, cz: -8200, rx: 1250, rz: 1120 },
-  // 3. Far Southwest Mount Obsidian (9.8 km away)
-  { cx: -7600, cz: 6200, rx: 2150, rz: 1880 },
-  { cx: -8250, cz: 6850, rx: 1280, rz: 1160 },
-  // 4. Far East Sunspire Archipelago (8.5 km away)
-  { cx: 8200, cz: -2200, rx: 2120, rz: 1850 },
-  { cx: 8820, cz: -1650, rx: 1260, rz: 1120 },
+  // 1. Starter Heartland, Green Village, Guardian Oasis & Stone Fort
+  { cx: -20, cz: -140, rx: 640, rz: 580 },
+  { cx: 0, cz: -780, rx: 380, rz: 480 }, // Guardian Oasis -> Sand Guard Boss -> Giant Tree North Cape
+  { cx: 360, cz: -340, rx: 320, rz: 280 }, // Eastern Stone Fort Peninsula
+  // 2. Terraced Coastal Red-Sandstone Coal Mesas (surrounded by turquoise sea)
+  { cx: 640, cz: -660, rx: 145, rz: 135 }, // Redrock Coal Mesa
+  { cx: -440, cz: 380, rx: 130, rz: 120 }, // Amber Coal Cape
+  { cx: 780, cz: -80, rx: 130, rz: 120 }, // Sunstone Ore Cape
+  // 3. Green Haven Coastal & Mountain POIs (tight sculpted peninsulas — zero dead filler land)
+  { cx: -980, cz: -1480, rx: 430, rz: 390 }, // Sakura Torii Coast
+  { cx: -1280, cz: -1040, rx: 410, rz: 380 }, // Goldenpine Anubis Peaks
+  { cx: -700, cz: 180, rx: 390, rz: 340 }, // Westbridge Timber Stockade
+  { cx: -1450, cz: -300, rx: 340, rz: 320 }, // Western Pink-Sand Cove
+  { cx: -1620, cz: 860, rx: 380, rz: 340 }, // Crimson Canyon Outpost
+  { cx: 620, cz: 460, rx: 450, rz: 360 }, // Turquoise Marsh Delta & Stilt Village
+  { cx: 1340, cz: 940, rx: 380, rz: 340 }, // Cascade Gorge Fortress
+  { cx: 1220, cz: -720, rx: 380, rz: 330 }, // Coral Tide Resort Cove
+  // 4. Far North Astral Frostlands
+  { cx: 600, cz: -7800, rx: 1320, rz: 1180 },
+  // 5. Far Southwest Mount Obsidian
+  { cx: -7600, cz: 6200, rx: 1340, rz: 1200 },
+  // 6. Far East Sunspire Archipelago
+  { cx: 8200, cz: -2200, rx: 1320, rz: 1180 },
 ];
 
 // Sakurajima Dark Volcanic Craters & Red-Rimmed Central Pit (visible on map & in world)
@@ -284,15 +304,22 @@ export const WORLD_TRAIL_SEGMENTS: [number, number, number, number][] = [
   [-660, 420, -480, 560],
   [-480, 560, -260, 320],
   [-260, 320, -145, 115],
-  // Northern Sakura Coast & World Tree Ridge Highway
-  [-980, -1550, -480, -1950],
-  [-480, -1950, 80, -2450],
+  // Northern Sakura Coast & Giant Tree Ridge Highway
+  [-980, -1550, -480, -1320],
+  [-480, -1320, 0, -1060],
   [-1320, -1080, -980, -1550],
   [-1320, -1080, -680, -650],
   [-680, -650, -120, -140],
-  // Coral Tide Resort Cove & Cascade Gorge Fortress Highways
-  [360, -340, 820, -560],
-  [820, -560, 1250, -750],
+  // Direct Open Land Road -> Green Village -> Guardian Oasis -> Northern Valley
+  [-120, -140, 0, -340],
+  [0, -340, 0, -565],
+  [-115, -590, -240, -780],
+  [-240, -780, 0, -1060],
+  [0, -1060, 0, -1180],
+  // Eastern Stone Fort -> Redrock Coal Mesa -> Coral Tide Resort Cove
+  [360, -340, 560, -560],
+  [560, -560, 640, -620],
+  [640, -620, 1250, -750],
   [620, 480, 1020, 740],
   [1020, 740, 1380, 980],
   [1250, -750, 1340, 120],
@@ -546,10 +573,14 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
   };
 }
 
-export function sampleContinentGroundHeight(x: number, z: number): number {
-  const isNearStarter = Math.abs(x) < 260 && Math.abs(z + 20) < 260;
-  const warpScale = isNearStarter ? 0.0055 : 0.0021;
-  const warpAmp = isNearStarter ? 48 : 210;
+function evalBaseContinentRelief(
+  x: number,
+  z: number,
+  w: ReturnType<typeof getBiomeWeights>,
+  innerMode: boolean
+): { h: number; landMask: number } {
+  const warpScale = innerMode ? 0.0055 : 0.0021;
+  const warpAmp = innerMode ? 48 : 210;
   const warpedX = x + (fbm2D(x * warpScale + 11, z * warpScale) - 0.5) * warpAmp;
   const warpedZ = z + (fbm2D(x * warpScale, z * warpScale + 23) - 0.5) * warpAmp;
 
@@ -574,20 +605,19 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
   let landMask = 0;
   if (minNorm < 1.18) {
     const bayNoise = fbm2D(
-      x * (isNearStarter ? 0.0062 : 0.0024) + 41,
-      z * (isNearStarter ? 0.0062 : 0.0024) + 19
+      x * (innerMode ? 0.0062 : 0.0024) + 41,
+      z * (innerMode ? 0.0062 : 0.0024) + 19
     );
     const edgeFade = THREE.MathUtils.smoothstep(minNorm, 0.78, 1.07);
     landMask = THREE.MathUtils.clamp(1 - edgeFade - Math.max(0, bayNoise - 0.78) * 0.74, 0, 1);
   }
 
   if (landMask <= 0.001) {
-    return -4.6 + fbm2D(x * 0.014, z * 0.014) * 1.2;
+    return { h: -4.6 + fbm2D(x * 0.014, z * 0.014) * 1.2, landMask: 0 };
   }
 
-  const w = getBiomeWeights(x, z);
-  const macroFreq = isNearStarter ? 0.0095 : 0.0034;
-  const ridgeFreq = isNearStarter ? 0.014 : 0.0052;
+  const macroFreq = innerMode ? 0.0095 : 0.0034;
+  const ridgeFreq = innerMode ? 0.014 : 0.0052;
   const macroNoise = fbm2D(x * macroFreq, z * macroFreq);
   const ridgeRaw = 1 - Math.abs(fbm2D(x * ridgeFreq + 31, z * ridgeFreq - 19) * 2 - 1);
   const ridgeVal = Math.pow(THREE.MathUtils.clamp(ridgeRaw, 0, 1), 1.5);
@@ -617,10 +647,48 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     h += Math.max(0, macroNoise - 0.26) * 36.0 * w.cinder;
   }
 
+  return { h, landMask };
+}
+
+export function sampleContinentGroundHeight(x: number, z: number): number {
+  const w = getBiomeWeights(x, z);
+  const boxDist = Math.max(Math.abs(x), Math.abs(z + 20));
+  const nearWeight = 1 - THREE.MathUtils.smoothstep(boxDist, 195, 315);
+
+  let h: number;
+  let landMask: number;
+  if (nearWeight >= 0.9999) {
+    const inner = evalBaseContinentRelief(x, z, w, true);
+    h = inner.h;
+    landMask = inner.landMask;
+  } else if (nearWeight <= 0.0001) {
+    const outer = evalBaseContinentRelief(x, z, w, false);
+    h = outer.h;
+    landMask = outer.landMask;
+  } else {
+    const inner = evalBaseContinentRelief(x, z, w, true);
+    const outer = evalBaseContinentRelief(x, z, w, false);
+    h = THREE.MathUtils.lerp(outer.h, inner.h, nearWeight);
+    landMask = Math.max(inner.landMask, outer.landMask);
+  }
+
+  let nearMesa = false;
+  for (let m = 0; m < REDROCK_MESAS.length; m++) {
+    const rm = REDROCK_MESAS[m];
+    if (Math.hypot((x - rm.x) / rm.scale, (z - rm.z) / rm.scale) <= 125) {
+      nearMesa = true;
+      break;
+    }
+  }
+
+  if (landMask <= 0.001 && !nearMesa) {
+    return h;
+  }
+
   // Towering Multi-Tier Mountain Ranges, Steep Sea Cliffs & Dramatic Mesas
   const multiPeaks: [number, number, number, number, 'spire' | 'mesa' | 'ridge'][] = [
-    [-255, -245, 130, 46, 'spire'],
-    [-580, -340, 175, 58, 'ridge'],
+    [-255, -245, 135, 42, 'spire'],
+    [-580, -340, 185, 56, 'ridge'],
     [-540, -680, 195, 64, 'spire'],
     [435, -420, 165, 52, 'ridge'],
     [760, -240, 145, 44, 'mesa'],
@@ -629,7 +697,7 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     [480, -720, 210, 68, 'ridge'],
     [-320, -960, 200, 62, 'spire'],
     [220, -940, 195, 58, 'mesa'],
-    [135, -340, 115, 38, 'spire'],
+    [135, -340, 125, 36, 'spire'],
     // Photo-inspired colossal spires, cliffside gorges & canyon mesas
     [-1320, -1240, 260, 76, 'spire'], // Goldenpine Anubis Spire Peaks
     [-1180, -920, 210, 62, 'ridge'],
@@ -637,7 +705,6 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     [1160, -960, 240, 64, 'ridge'], // Coral Tide Sea Cliffs behind Resort Cove
     [-1780, 740, 220, 58, 'mesa'], // Crimson Canyon Mesas
     [-1560, 1080, 200, 54, 'spire'],
-    [220, -2420, 260, 72, 'ridge'], // Northern Sovereign Overlook Cliffs
     // Outer island colossal peaks
     [FROST_COORDS.x - 420, FROST_COORDS.z - 380, 420, 84, 'spire'],
     [FROST_COORDS.x + 380, FROST_COORDS.z - 520, 360, 74, 'ridge'],
@@ -650,15 +717,20 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     const pd = Math.hypot(x - px, z - pz);
     if (pd < rad) {
       const t = 1 - pd / rad;
-      const crag = (fbm2D(x * 0.024 + i, z * 0.024 - i) - 0.5) * 0.28;
+      const smoothEdge = t * t * (3 - 2 * t);
+      const crag =
+        (fbm2D(x * 0.022 + i * 3.1, z * 0.022 - i * 1.7) - 0.5) * 0.36 +
+        (1 - Math.abs(fbm2D(x * 0.041 - i, z * 0.041 + i) * 2 - 1) - 0.45) * 0.24;
       if (style === 'mesa') {
-        const plateauStep = THREE.MathUtils.clamp(t * 1.9 + crag * 0.35, 0, 1);
-        h += Math.pow(plateauStep, 1.15) * amp;
+        const plateauStep = THREE.MathUtils.clamp(t * 1.85 + crag * 0.35, 0, 1);
+        h += Math.pow(plateauStep, 1.15) * amp * (0.6 + 0.4 * smoothEdge);
       } else if (style === 'ridge') {
         const spine = Math.abs(Math.sin((x - px) * 0.017 + (z - pz) * 0.015));
-        h += Math.pow(t, 1.2) * amp * (0.7 + spine * 0.45 + crag);
+        h += Math.pow(t, 1.25) * amp * (0.68 + spine * 0.42 + crag * smoothEdge);
       } else {
-        h += Math.pow(t, 1.32) * amp * (1 + crag);
+        const rawSpire = Math.pow(t, 1.38) * amp * (0.94 + crag * smoothEdge);
+        const tieredSpire = terraceCurve(rawSpire, 7.5, 0.38);
+        h += THREE.MathUtils.lerp(rawSpire, tieredSpire, 0.42);
       }
     }
   }
@@ -710,7 +782,7 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     [620, 480, 54, 84, 3.6], // 8. Turquoise Marsh Stilt Village (abandoned)
     [-680, 240, 58, 88, 5.4], // 9. Westbridge Timber Stockade (hostile)
     [-1480, -320, 44, 72, 4.8], // Western Pink-Sand Cove
-    [80, -2450, 46, 76, 14.5], // Sovereign World-Tree Overlook
+    [0, -1060, 46, 76, 11.2], // Sovereign Giant-Tree Overlook
     [DESERT_COORDS.x + 320, DESERT_COORDS.z - 220, 66, 98, 6.8], // 10. Sunspire Grand Bazaar
     [DESERT_COORDS.x - 320, DESERT_COORDS.z + 240, 60, 92, 10.4], // 11. Sandstone Canyon Raider Keep
     [DESERT_COORDS.x + 120, DESERT_COORDS.z + 420, 52, 82, 5.8], // 12. Dustveil Abandoned Caravanserai
@@ -886,6 +958,140 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     }
   }
 
+  // =========================================================================
+  // OPEN NORTH CORRIDOR (Green Village -120,-140 -> Guardian Oasis 0,-620)
+  // =========================================================================
+  const oasisRoadD =
+    z <= -135 && z >= -520
+      ? Math.min(
+          pointToSegmentDist2D(x, z, -120, -140, 0, -340),
+          pointToSegmentDist2D(x, z, 0, -340, 0, -520)
+        )
+      : 999;
+  if (oasisRoadD < 48) {
+    const roadFlat = 1 - THREE.MathUtils.smoothstep(oasisRoadD, 22, 48);
+    const roadTargetH = THREE.MathUtils.lerp(4.6, 6.2, THREE.MathUtils.clamp((-z - 140) / 380, 0, 1));
+    h = THREE.MathUtils.lerp(h, roadTargetH, roadFlat * 0.85);
+  }
+
+  // =========================================================================
+  // GUARDIAN OASIS WATERFALL CANYON SANCTUARY (0, -620) — Direct Open Land Entry
+  // =========================================================================
+  const oDx = x - OASIS_SANCTUARY_X;
+  const oDz = z - OASIS_SANCTUARY_Z;
+  const oDist = Math.hypot(oDx, oDz);
+  if (oDist < 245) {
+    const outerBlend = 1 - THREE.MathUtils.smoothstep(oDist, 192, 245);
+    const crag = (fbm2D(x * 0.022 + 17, z * 0.022 - 9) - 0.5) * 6.5;
+
+    // Wide open South dry-land approach wedge (removes water, cliffs, and barriers from land side!)
+    const wedgeHalfW = 46 + Math.max(0, oDz) * 0.36;
+    const landXMask = 1 - THREE.MathUtils.smoothstep(Math.abs(oDx), wedgeHalfW * 0.65, wedgeHalfW);
+    const landZMask = THREE.MathUtils.smoothstep(oDz, 6, 28);
+    const southLandMask = landXMask * landZMask;
+
+    // 1. Stratified sandstone canyon walls on the North/West/East WATER side only
+    const backWallBoost = THREE.MathUtils.clamp((-oDz - 20) / 85, 0, 1) * 20;
+    const rawWallH = 26 + backWallBoost + crag;
+    const canyonCliffH = terraceCurve(rawWallH, 5.5, 0.72);
+    let oasisH = THREE.MathUtils.lerp(canyonCliffH, h, southLandMask);
+
+    // 2. Sandy outer beach ring around the North/West/East lagoon perimeter (d = 94..122)
+    const rimBeachMask =
+      THREE.MathUtils.smoothstep(oDist, 92, 102) *
+      (1 - THREE.MathUtils.smoothstep(oDist, 112, 128)) *
+      (1 - southLandMask);
+    if (rimBeachMask > 0.001) {
+      oasisH = THREE.MathUtils.lerp(oasisH, 1.85, rimBeachMask * 0.9);
+    }
+
+    // 3. Turquoise Lagoon Crescent on the Water Side only (North / West / East, ZERO water on South land entry!)
+    const lagoonIn = THREE.MathUtils.smoothstep(oDist, 49, 57);
+    const lagoonOut = 1 - THREE.MathUtils.smoothstep(oDist, 101, 112);
+    const lagoonMask = lagoonIn * lagoonOut * (1 - southLandMask);
+    if (lagoonMask > 0.001) {
+      oasisH = THREE.MathUtils.lerp(oasisH, -2.55, lagoonMask);
+    }
+
+    // 4. Central Sandstone Village Plateau (d < 55) -> crisp flat top at h = 8.5
+    if (oDist < 58) {
+      const islandMask = 1 - THREE.MathUtils.smoothstep(oDist, 48, 57);
+      oasisH = THREE.MathUtils.lerp(oasisH, 8.5, islandMask);
+    }
+
+    // 5. North Guardian Statue Causeway & Pedestal behind the island
+    if (oDz <= -46 && oDz > -112 && Math.abs(oDx) < 34) {
+      const statX = 1 - THREE.MathUtils.smoothstep(Math.abs(oDx), 18, 33);
+      const statZ =
+        THREE.MathUtils.smoothstep(oDz, -112, -96) * (1 - THREE.MathUtils.smoothstep(oDz, -54, -46));
+      const statMask = statX * statZ;
+      const statElev = oDz < -76 ? 11.4 : 8.5;
+      oasisH = THREE.MathUtils.lerp(oasisH, statElev, statMask);
+    }
+
+    // 6. Direct Open South Dry-Land Avenue (gentle ~2-deg ramp straight from mainland road into village plaza)
+    if (southLandMask > 0.001 && oDz > 34) {
+      const rampT = THREE.MathUtils.smoothstep(oDz, 44, 175);
+      const landEntryH = THREE.MathUtils.lerp(8.5, h, rampT);
+      oasisH = THREE.MathUtils.lerp(oasisH, landEntryH, southLandMask);
+    }
+
+    h = THREE.MathUtils.lerp(h, oasisH, outerBlend);
+  }
+
+  // =========================================================================
+  // TERRACED COASTAL RED-SANDSTONE COAL MESAS (Coastal Stepped Ore Shelves)
+  // =========================================================================
+  for (let m = 0; m < REDROCK_MESAS.length; m++) {
+    const rm = REDROCK_MESAS[m];
+    const sc = rm.scale;
+    const dx = (x - rm.x) / sc;
+    const dz = (z - rm.z) / sc;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 125) continue;
+
+    // Gentle sandy beach ring + turquoise shallow apron
+    const outerFade = 1 - THREE.MathUtils.smoothstep(dist, 92, 125);
+    const crag = (fbm2D(x * 0.032 + m * 5, z * 0.032 - m * 3) - 0.5) * 2.2;
+    let mesaH = THREE.MathUtils.lerp(1.9 + crag * 0.2, -1.8, THREE.MathUtils.smoothstep(dist, 68, 108));
+
+    // Lower broad sandstone shelf (asymmetric cape footprint matching coastal sandstone mesa)
+    const shelf1Dist = Math.hypot((dx + 14) / 1.25, (dz - 4) / 0.92);
+    if (shelf1Dist < 54) {
+      const s1 = 1 - THREE.MathUtils.smoothstep(shelf1Dist, 36, 54);
+      mesaH = THREE.MathUtils.lerp(mesaH, 7.4 + crag * 0.25, s1);
+    }
+
+    // Middle flat coal-ore terrace shelf
+    const shelf2Dist = Math.hypot((dx - 4) / 1.05, (dz + 6) / 0.88);
+    if (shelf2Dist < 36) {
+      const s2 = 1 - THREE.MathUtils.smoothstep(shelf2Dist, 22, 36);
+      mesaH = THREE.MathUtils.lerp(mesaH, 13.4 + crag * 0.2, s2);
+    }
+
+    // Upper sandstone ore ledge + rounded sandstone peak dome
+    const shelf3Dist = Math.hypot((dx - 10) / 0.85, (dz + 14) / 0.82);
+    if (shelf3Dist < 22) {
+      const s3 = 1 - THREE.MathUtils.smoothstep(shelf3Dist, 12, 22);
+      mesaH = THREE.MathUtils.lerp(mesaH, 19.6 + crag * 0.15, s3);
+    }
+    const peakDist = Math.hypot(dx - 8, dz + 20);
+    if (peakDist < 14) {
+      const pk = 1 - THREE.MathUtils.smoothstep(peakDist, 3, 14);
+      mesaH = THREE.MathUtils.lerp(mesaH, 26.2 + pk * 2.2, pk);
+    }
+
+    // Walkable stepped landward ramp on South/SE side so player can smoothly walk up onto every ore shelf
+    if (dz > 8 && dz < 68 && Math.abs(dx - 8) < 16) {
+      const rampX = 1 - THREE.MathUtils.smoothstep(Math.abs(dx - 8), 8, 16);
+      const rampT = 1 - THREE.MathUtils.clamp((dz - 12) / 48, 0, 1);
+      const rampY = THREE.MathUtils.lerp(2.0, 14.2, rampT);
+      mesaH = Math.max(mesaH, THREE.MathUtils.lerp(mesaH, rampY, rampX * 0.88));
+    }
+
+    h = THREE.MathUtils.lerp(h, mesaH, outerFade);
+  }
+
   return h;
 }
 
@@ -1046,6 +1252,67 @@ function sampleTerrainPixelRgb(wx: number, wz: number, shadeStep = 28): [number,
     r = Math.min(255, Math.max(0, r));
     g = Math.min(255, Math.max(0, g));
     b = Math.min(255, Math.max(0, b));
+  }
+
+  const oDx = wx - OASIS_SANCTUARY_X;
+  const oDz = wz - OASIS_SANCTUARY_Z;
+  const oDist = Math.hypot(oDx, oDz);
+  if (oDist < 230) {
+    if (h < 0) {
+      const sh = THREE.MathUtils.clamp(1 + h / 2.6, 0, 1);
+      return [
+        Math.round(28 + sh * 38),
+        Math.round(164 + sh * 42),
+        Math.round(176 + sh * 32),
+      ];
+    }
+    const hx = sampleContinentGroundHeight(wx + shadeStep, wz);
+    const hz = sampleContinentGroundHeight(wx, wz + shadeStep);
+    const hillShade = THREE.MathUtils.clamp(0.94 + (h - hx) * 0.036 + (h - hz) * 0.032, 0.56, 1.24);
+    if (h < 2.2) {
+      return [
+        Math.min(255, Math.round(226 * hillShade)),
+        Math.min(255, Math.round(196 * hillShade)),
+        Math.min(255, Math.round(152 * hillShade)),
+      ];
+    }
+    const strata = Math.sin(h * 1.25) * 10;
+    return [
+      Math.min(255, Math.max(0, Math.round((196 + strata) * hillShade))),
+      Math.min(255, Math.max(0, Math.round((118 + strata * 0.6) * hillShade))),
+      Math.min(255, Math.max(0, Math.round((82 + strata * 0.4) * hillShade))),
+    ];
+  }
+
+  for (let m = 0; m < REDROCK_MESAS.length; m++) {
+    const rm = REDROCK_MESAS[m];
+    const mDist = Math.hypot((wx - rm.x) / rm.scale, (wz - rm.z) / rm.scale);
+    if (mDist < 120) {
+      if (h < 0) {
+        const sh = THREE.MathUtils.clamp(1 + h / 2.4, 0, 1);
+        return [
+          Math.round(30 + sh * 42),
+          Math.round(168 + sh * 42),
+          Math.round(182 + sh * 30),
+        ];
+      }
+      const hx = sampleContinentGroundHeight(wx + shadeStep, wz);
+      const hz = sampleContinentGroundHeight(wx, wz + shadeStep);
+      const hillShade = THREE.MathUtils.clamp(0.94 + (h - hx) * 0.036 + (h - hz) * 0.032, 0.58, 1.24);
+      if (h < 2.6) {
+        return [
+          Math.min(255, Math.round(234 * hillShade)),
+          Math.min(255, Math.round(212 * hillShade)),
+          Math.min(255, Math.round(176 * hillShade)),
+        ];
+      }
+      const strata = Math.sin(h * 1.4) * 12;
+      return [
+        Math.min(255, Math.max(0, Math.round((201 + strata) * hillShade))),
+        Math.min(255, Math.max(0, Math.round((123 + strata * 0.6) * hillShade))),
+        Math.min(255, Math.max(0, Math.round((80 + strata * 0.4) * hillShade))),
+      ];
+    }
   }
 
   return [r, g, b];

@@ -78,6 +78,8 @@ export class PhysicsWorld {
       const dk = world.walkableDecks[i];
       const dx = x - dk.x;
       const dz = z - dk.z;
+      const maxSpan = dk.halfW + dk.halfD + 1.5;
+      if (Math.abs(dx) > maxSpan || Math.abs(dz) > maxSpan) continue;
       const cosR = Math.cos(dk.rotY);
       const sinR = Math.sin(dk.rotY);
       const lx = dx * cosR - dz * sinR;
@@ -85,22 +87,28 @@ export class PhysicsWorld {
       if (Math.abs(lx) <= dk.halfW && Math.abs(lz) <= dk.halfD) {
         const t = dk.halfD > 0 ? THREE.MathUtils.clamp((dk.halfD - lz) / (dk.halfD * 2), 0, 1) : 0.5;
         const deckY = THREE.MathUtils.lerp(dk.startY, dk.endY, t);
-        if (currentY >= deckY - 1.55 && deckY > bestY) {
+        if (currentY >= deckY - 1.85 && deckY > bestY) {
           bestY = deckY;
         }
       }
     }
 
-    for (const cv of world.caveRoofVolumes) {
-      if (Math.hypot(x - cv.x, z - cv.z) <= cv.radius - 0.6 && currentY <= cv.ceilingY) {
+    for (let i = 0; i < world.caveRoofVolumes.length; i++) {
+      const cv = world.caveRoofVolumes[i];
+      const dx = x - cv.x;
+      const dz = z - cv.z;
+      if (Math.abs(dx) > cv.radius || Math.abs(dz) > cv.radius) continue;
+      if (Math.hypot(dx, dz) <= cv.radius - 0.6 && currentY <= cv.ceilingY) {
         bestY = Math.max(bestY, cv.y + 0.2);
       }
     }
 
-    for (const s of baseBuilder.structures) {
+    for (let i = 0; i < baseBuilder.structures.length; i++) {
+      const s = baseBuilder.structures[i];
       if ((s.buildProgress ?? s.buildRequired ?? 4) < (s.buildRequired ?? 4)) continue;
       const dx = x - s.x;
       const dz = z - s.z;
+      if (Math.abs(dx) > 4.2 || Math.abs(dz) > 4.2) continue;
       const cosR = Math.cos(s.rotY);
       const sinR = Math.sin(s.rotY);
       const lx = dx * cosR - dz * sinR;
@@ -109,7 +117,7 @@ export class PhysicsWorld {
       if (s.pieceId === 'wood_foundation' || s.pieceId === 'stone_foundation' || s.pieceId === 'wood_dock') {
         if (Math.abs(lx) <= 1.58 && Math.abs(lz) <= 1.58) {
           const topY = s.y + (s.pieceId === 'stone_foundation' ? 0.45 : 0.4);
-          if (currentY >= topY - 1.35 && topY > bestY) {
+          if (currentY >= topY - 1.5 && topY > bestY) {
             bestY = topY;
           }
         }
@@ -117,7 +125,7 @@ export class PhysicsWorld {
         if (Math.abs(lx) <= 1.5 && Math.abs(lz) <= 1.6) {
           const t = Math.max(0, Math.min(1, (1.5 - lz) / 3.0));
           const stepY = s.y + t * 2.4;
-          if (currentY >= stepY - 1.4 && stepY > bestY) {
+          if (currentY >= stepY - 1.6 && stepY > bestY) {
             bestY = stepY;
           }
         }
@@ -125,20 +133,43 @@ export class PhysicsWorld {
         if (Math.abs(lx) <= 1.56 && Math.abs(lz) <= 1.56) {
           const t = Math.max(0, Math.min(1, (1.5 - lz) / 3.0));
           const roofTop = s.y + 0.22 + t * 1.33;
-          if (currentY >= roofTop - 0.9 && roofTop > bestY) {
+          if (currentY >= roofTop - 1.1 && roofTop > bestY) {
             bestY = roofTop;
           }
         }
       } else if (s.pieceId === 'shrine_roof') {
         if (Math.abs(lx) <= 1.65 && Math.abs(lz) <= 1.65) {
           const roofTop = s.y + 1.15;
-          if (currentY >= roofTop - 0.9 && roofTop > bestY) {
+          if (currentY >= roofTop - 1.1 && roofTop > bestY) {
             bestY = roofTop;
           }
         }
       }
     }
 
+    return Number.isFinite(bestY) ? bestY : 0;
+  }
+
+  private getQuickSurfaceHeight(x: number, currentY: number, z: number, world: Archipelago): number {
+    let bestY = world.getGroundHeight(x, z);
+    for (let i = 0; i < world.walkableDecks.length; i++) {
+      const dk = world.walkableDecks[i];
+      const dx = x - dk.x;
+      const dz = z - dk.z;
+      const maxSpan = dk.halfW + dk.halfD + 1.5;
+      if (Math.abs(dx) > maxSpan || Math.abs(dz) > maxSpan) continue;
+      const cosR = Math.cos(dk.rotY);
+      const sinR = Math.sin(dk.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) <= dk.halfW && Math.abs(lz) <= dk.halfD) {
+        const t = dk.halfD > 0 ? THREE.MathUtils.clamp((dk.halfD - lz) / (dk.halfD * 2), 0, 1) : 0.5;
+        const deckY = THREE.MathUtils.lerp(dk.startY, dk.endY, t);
+        if (currentY >= deckY - 1.85 && deckY > bestY) {
+          bestY = deckY;
+        }
+      }
+    }
     return Number.isFinite(bestY) ? bestY : 0;
   }
 
@@ -152,19 +183,21 @@ export class PhysicsWorld {
     return maxH;
   }
 
-  private isOnWalkableDeck(x: number, y: number, z: number, world: Archipelago): boolean {
+  private isOnWalkableDeck(x: number, y: number, z: number, world: Archipelago, pad = 0.85): boolean {
     for (let i = 0; i < world.walkableDecks.length; i++) {
       const dk = world.walkableDecks[i];
       const dx = x - dk.x;
       const dz = z - dk.z;
+      const maxSpan = dk.halfW + dk.halfD + pad + 1.2;
+      if (Math.abs(dx) > maxSpan || Math.abs(dz) > maxSpan) continue;
       const cosR = Math.cos(dk.rotY);
       const sinR = Math.sin(dk.rotY);
       const lx = dx * cosR - dz * sinR;
       const lz = dx * sinR + dz * cosR;
-      if (Math.abs(lx) <= dk.halfW + 0.4 && Math.abs(lz) <= dk.halfD + 0.4) {
+      if (Math.abs(lx) <= dk.halfW + pad && Math.abs(lz) <= dk.halfD + pad) {
         const t = dk.halfD > 0 ? THREE.MathUtils.clamp((dk.halfD - lz) / (dk.halfD * 2), 0, 1) : 0.5;
         const deckY = THREE.MathUtils.lerp(dk.startY, dk.endY, t);
-        if (y >= deckY - 1.6 && y <= deckY + 2.2) return true;
+        if (y >= deckY - 1.9 && y <= deckY + 2.5) return true;
       }
     }
     return false;
@@ -189,31 +222,31 @@ export class PhysicsWorld {
     let x = nextX;
     let z = nextZ;
 
-    // 1. True lookahead slope + cliff wall blocking so entities cannot walk up or clip inside steep land/cliffs
-    if (!allowSteepSlope && !this.isOnWalkableDeck(curX, curY, curZ, world)) {
+    // 1. Sheer cliff wall blocking (allows normal hills, ramps & steps up to 0.85m smoothly, never hard-freezes)
+    if (!allowSteepSlope && !this.isOnWalkableDeck(curX, curY, curZ, world, 1.2)) {
       const moveX = x - curX;
       const moveZ = z - curZ;
       const stepDist = Math.hypot(moveX, moveZ);
       if (stepDist > 0.0008) {
         const dirX = moveX / stepDist;
         const dirZ = moveZ / stepDist;
-        const curGround = this.getSurfaceHeight(curX, curY, curZ, world, baseBuilder);
-        const probeDist = Math.max(radius * 0.92, stepDist);
-        const aheadGround = this.getSurfaceHeight(
+        const curGround = this.getQuickSurfaceHeight(curX, curY, curZ, world);
+        const probeDist = Math.max(radius * 0.95, stepDist);
+        const aheadGround = this.getQuickSurfaceHeight(
           curX + dirX * probeDist,
           curY,
           curZ + dirZ * probeDist,
-          world,
-          baseBuilder
+          world
         );
-        const slope = (aheadGround - curGround) / probeDist;
-        if (slope > 1.05 && aheadGround > curY + 0.55) {
+        const rise = aheadGround - curGround;
+        const slope = rise / probeDist;
+        if (slope > 2.2 && rise > 1.35 && aheadGround > curY + 1.25) {
           const hx =
-            this.getSurfaceHeight(curX + 0.65, curY, curZ, world, baseBuilder) -
-            this.getSurfaceHeight(curX - 0.65, curY, curZ, world, baseBuilder);
+            this.getQuickSurfaceHeight(curX + 0.65, curY, curZ, world) -
+            this.getQuickSurfaceHeight(curX - 0.65, curY, curZ, world);
           const hz =
-            this.getSurfaceHeight(curX, curY, curZ + 0.65, world, baseBuilder) -
-            this.getSurfaceHeight(curX, curY, curZ - 0.65, world, baseBuilder);
+            this.getQuickSurfaceHeight(curX, curY, curZ + 0.65, world) -
+            this.getQuickSurfaceHeight(curX, curY, curZ - 0.65, world);
           const gLen = Math.hypot(hx, hz);
           if (gLen > 0.05) {
             const nx = hx / gLen;
@@ -224,8 +257,8 @@ export class PhysicsWorld {
               z = curZ + (moveZ - nz * intoSlope);
             }
           } else {
-            x = curX;
-            z = curZ;
+            x = curX + moveX * 0.35;
+            z = curZ + moveZ * 0.35;
           }
         }
       }
@@ -258,7 +291,8 @@ export class PhysicsWorld {
     const resolveBoxes = (list: BoxCollider[]) => {
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
-        if (curY + 1.65 < b.y || curY >= b.y + b.height - 0.15) continue;
+        // Allow stepping cleanly over low curbs/steps/foundations up to 0.78m high
+        if (curY + 1.65 < b.y || b.y + b.height <= curY + 0.78) continue;
 
         const dx = x - b.x;
         const dz = z - b.z;
@@ -307,6 +341,27 @@ export class PhysicsWorld {
       resolveBoxes(world.buildingColliders);
     }
 
+    // Re-run quick cylinder check so box walls never pinch player inside a nearby rock/tree collider
+    for (let pass = 0; pass < 2; pass++) {
+      let pinched = false;
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        if (c.y < -50 || curY > c.y + c.height + 0.05 || curY + 1.85 < c.y - 0.4) continue;
+        const dx = x - c.x;
+        const dz = z - c.z;
+        const minD = radius + c.radius + 0.06;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD) {
+          const d = Math.sqrt(dSq) || 0.001;
+          const push = Math.min(3.5, minD - d);
+          x += (dx / d) * push;
+          z += (dz / d) * push;
+          pinched = true;
+        }
+      }
+      if (!pinched) break;
+    }
+
     // 4. Dynamic Body-to-Body Separation (Player <-> Creatures)
     for (let i = 0; i < dynamicEntities.length; i++) {
       const other = dynamicEntities[i];
@@ -324,9 +379,9 @@ export class PhysicsWorld {
       }
     }
 
-    // 5. Post-collision perimeter cliff wall check so rock push-out never embeds entity inside steep terrain
-    if (!allowSteepSlope && !this.isOnWalkableDeck(x, curY, z, world)) {
-      const centerSurface = this.getSurfaceHeight(x, curY, z, world, baseBuilder);
+    // 5. Gentle post-collision cliff check (skips decks/stairs & only guards genuine vertical cliffs)
+    if (!allowSteepSlope && !this.isOnWalkableDeck(x, curY, z, world, 1.5)) {
+      const centerSurface = this.getQuickSurfaceHeight(x, curY, z, world);
       let pushX = 0;
       let pushZ = 0;
       const sampleR = radius * 0.96;
@@ -334,10 +389,10 @@ export class PhysicsWorld {
         const [ox, oz] = PhysicsWorld.PERIM_OFFSETS[i];
         const sx = x + ox * sampleR;
         const sz = z + oz * sampleR;
-        const sh = this.getSurfaceHeight(sx, curY, sz, world, baseBuilder);
+        const sh = this.getQuickSurfaceHeight(sx, curY, sz, world);
         const localSlope = (sh - centerSurface) / sampleR;
-        if (localSlope > 0.88 && sh > curY + 0.45) {
-          const pen = Math.min(0.45, (sh - centerSurface - 0.35) * 0.4);
+        if (localSlope > 2.2 && sh > curY + 1.35) {
+          const pen = Math.min(0.24, (sh - centerSurface - 0.88) * 0.28);
           pushX -= ox * pen;
           pushZ -= oz * pen;
         }
@@ -346,7 +401,7 @@ export class PhysicsWorld {
         x += pushX;
         z += pushZ;
         // Re-verify we remain outside nearby solid rock cylinders
-        for (let pass = 0; pass < 3; pass++) {
+        for (let pass = 0; pass < 2; pass++) {
           for (let i = 0; i < cols.length; i++) {
             const c = cols[i];
             if (c.y < -50 || curY > c.y + c.height || curY + 1.85 < c.y - 0.4) continue;

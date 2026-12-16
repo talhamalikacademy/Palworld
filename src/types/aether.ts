@@ -238,7 +238,7 @@ export const ISLANDS: IslandConfig[] = [
   {
     id: 'emerald_ruins',
     name: 'Green Haven',
-    subtitle: 'Island 1 • Lv 1-35 Open World (Villages, Beaches, Waterfalls, Hills & Bosses)',
+    subtitle: 'Island 1 • Lv 1-35 Open World (Villages, Beaches, Coal Mesas, Oasis & Bosses)',
     biomeKind: 'emerald',
     col: 1,
     row: 1,
@@ -246,7 +246,7 @@ export const ISLANDS: IslandConfig[] = [
     clusterSize: 1,
     centerX: 0,
     centerZ: 0,
-    radius: 3600,
+    radius: 2250,
     baseElevation: 0.4,
     levelRange: [1, 35],
     mapColor: '#4ade80',
@@ -264,7 +264,7 @@ export const ISLANDS: IslandConfig[] = [
     clusterSize: 1,
     centerX: 600,
     centerZ: -7800,
-    radius: 2100,
+    radius: 1450,
     baseElevation: 3.8,
     levelRange: [24, 50],
     mapColor: '#e2e8f0',
@@ -283,7 +283,7 @@ export const ISLANDS: IslandConfig[] = [
     clusterSize: 1,
     centerX: -7600,
     centerZ: 6200,
-    radius: 2100,
+    radius: 1450,
     baseElevation: 3.4,
     levelRange: [28, 55],
     mapColor: '#f87171',
@@ -302,7 +302,7 @@ export const ISLANDS: IslandConfig[] = [
     clusterSize: 1,
     centerX: 8200,
     centerZ: -2200,
-    radius: 2100,
+    radius: 1450,
     baseElevation: 2.1,
     levelRange: [20, 48],
     mapColor: '#f59e0b',
@@ -434,11 +434,25 @@ export const SHRINE_CONFIGS: ShrineConfig[] = [
     z: -320,
   },
   {
+    id: 'shrine_oasis_sanctuary',
+    name: 'Guardian Oasis',
+    islandId: 'emerald_ruins',
+    x: 0,
+    z: -565,
+  },
+  {
+    id: 'shrine_redrock_mesa',
+    name: 'Redrock Coal Mesa',
+    islandId: 'emerald_ruins',
+    x: 640,
+    z: -620,
+  },
+  {
     id: 'shrine_emerald_vault',
     name: 'Giant Tree',
     islandId: 'emerald_ruins',
-    x: 80,
-    z: -2450,
+    x: 0,
+    z: -1060,
   },
   {
     id: 'shrine_frostcrown',
@@ -2444,25 +2458,33 @@ export interface GameHudSnapshot {
     role: string;
     villageName?: string;
     personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
+    isMerchant?: boolean;
+    step: 'greeting' | 'conversation' | 'offer' | 'agree' | 'declined' | 'completed';
+    greetingLine: string;
+    conversationLine: string;
     dialogue: string;
     nextGoal: string;
-    shopStock?: {
-      itemKey: keyof Inventory;
-      label: string;
-      priceGold: number;
-      batchQty: number;
-    }[];
-    barterDeals?: {
-      id: string;
-      giveLabel: string;
-      giveItem?: keyof Inventory;
-      giveWeaponId?: WeaponId;
-      giveQty: number;
-      receiveItem: keyof Inventory;
-      receiveLabel: string;
-      receiveQty: number;
-    }[];
+    currentOfferIndex: number;
+    offers?: MerchantOffer[];
   } | null;
+}
+
+export type GuideConversationStep =
+  | 'greeting'
+  | 'conversation'
+  | 'offer'
+  | 'agree'
+  | 'declined'
+  | 'completed';
+
+export interface MerchantOffer {
+  id: string;
+  productItem: keyof Inventory;
+  productLabel: string;
+  productQty: number;
+  costItem: keyof Inventory;
+  costLabel: string;
+  costQty: number;
 }
 
 export const ITEM_GOLD_VALUE: Partial<Record<keyof Inventory, number>> = {

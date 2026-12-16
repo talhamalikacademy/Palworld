@@ -8,10 +8,10 @@ import {
   Inventory,
   IslandConfig,
   IslandId,
+  MerchantOffer,
   PalSpeciesId,
   SHRINE_CONFIGS,
   STRANGER_CAMPS,
-  WeaponId,
   getCoreIslandCoords,
 } from '../types/aether';
 import {
@@ -31,6 +31,9 @@ import {
   DESERT_OASIS_Z,
   FROST_LAKE_X,
   FROST_LAKE_Z,
+  OASIS_SANCTUARY_X,
+  OASIS_SANCTUARY_Z,
+  REDROCK_MESAS,
   SAKURA_CRATERS,
   VOLCANO_X,
   VOLCANO_Z,
@@ -175,27 +178,15 @@ export interface GuideNpcObject {
   role: string;
   villageName?: string;
   personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
+  isMerchant?: boolean;
+  greetingLine?: string;
+  conversationLine?: string;
   x: number;
   y: number;
   z: number;
   dialogue: string;
   nextGoal: string;
-  shopStock?: {
-    itemKey: keyof Inventory;
-    label: string;
-    priceGold: number;
-    batchQty: number;
-  }[];
-  barterDeals?: {
-    id: string;
-    giveLabel: string;
-    giveItem?: keyof Inventory;
-    giveWeaponId?: WeaponId;
-    giveQty: number;
-    receiveItem: keyof Inventory;
-    receiveLabel: string;
-    receiveQty: number;
-  }[];
+  offers?: MerchantOffer[];
   mesh: THREE.Group;
   haloMesh: THREE.Mesh;
 }
@@ -368,6 +359,19 @@ export class Archipelago {
   private lavaUniforms: { uTime: { value: number } };
   private grassUniforms: { uTime: { value: number } };
   private worldTreeParticles: THREE.Points | null = null;
+  private oasisWaterfalls: { streaks: THREE.Mesh[]; foam: THREE.Mesh; ringA: THREE.Mesh; ringB: THREE.Mesh }[] = [];
+  private oasisFountainJet: THREE.Mesh | null = null;
+  private oasisFountainRing: THREE.Mesh | null = null;
+  private oasisStrollers: {
+    npc: GuideNpcObject;
+    homeX: number;
+    homeZ: number;
+    rx: number;
+    rz: number;
+    phase: number;
+    speed: number;
+    baseY: number;
+  }[] = [];
   private sparkleBursts: SparkleBurst[] = [];
   private updateTick = 0;
   private oceanMesh: THREE.Mesh | null = null;
@@ -376,8 +380,9 @@ export class Archipelago {
   private terrainGridHeights: Float32Array | null = null;
   private streamedChunks = new Map<string, StreamedTerrainChunk>();
   private lastStreamCenterKey = '';
+  private streamChunkCooldown = 0;
   private readonly streamChunkSize = 220;
-  private readonly streamChunkSegs = 44;
+  private readonly streamChunkSegs = 26;
   private readonly starterChunkW = 560;
   private readonly starterChunkD = 560;
   private readonly starterChunkCX = 0;
@@ -708,6 +713,8 @@ export class Archipelago {
       runStep(() => this.buildCrimsonCanyonOutpost());
       runStep(() => this.buildWestbridgeStockade());
       runStep(() => this.buildTurquoiseMarshVillage());
+      runStep(() => this.buildOasisCanyonSanctuary());
+      runStep(() => this.buildRedrockCoalMesas());
     } else if (region === 'frostcrown') {
       runStep(() => this.buildFrostcrownWorldTree());
       runStep(() => this.buildFrostCrystalSpires());
@@ -820,6 +827,12 @@ export class Archipelago {
     }
     if (bundle.hasWorldTreeParticles) {
       this.worldTreeParticles = null;
+    }
+    if (region === 'emerald_outer') {
+      this.oasisWaterfalls = [];
+      this.oasisStrollers = [];
+      this.oasisFountainJet = null;
+      this.oasisFountainRing = null;
     }
 
     this.regionBundles.delete(region);
@@ -1051,6 +1064,9 @@ export class Archipelago {
     const h10 = h[iz * cols + ix + 1];
     const h01 = h[(iz + 1) * cols + ix];
     const h11 = h[(iz + 1) * cols + ix + 1];
+    if (!Number.isFinite(h00) || !Number.isFinite(h10) || !Number.isFinite(h01) || !Number.isFinite(h11)) {
+      return null;
+    }
     if (u + v <= 1) {
       return h00 + u * (h10 - h00) + v * (h01 - h00);
     }
@@ -1233,38 +1249,49 @@ export class Archipelago {
     const cJade = new THREE.Color();
     const cTwilight = new THREE.Color();
     const rockCol = new THREE.Color();
-    const slopeStep = recordGrid ? 3.0 : outHeights ? 4.5 : 8.0;
+    const rawHeights =
+      outHeights ?? (recordGrid && this.terrainGridHeights ? this.terrainGridHeights : new Float32Array(pos.count));
+    const cols = segX + 1;
+    const cellW = width / Math.max(1, segX);
+    const cellD = depth / Math.max(1, segZ);
 
+    // Pass 1: Sample terrain height once per vertex (avoids 3x redundant calls per vertex)
     for (let i = 0; i < pos.count; i++) {
       const wx = pos.getX(i) + cx;
       const wz = pos.getZ(i) + cz;
-      let wy = sampleContinentGroundHeight(wx, wz);
+      const wy = sampleContinentGroundHeight(wx, wz);
+      rawHeights[i] = wy;
       if (recordGrid) {
         this.terrainGridHeights![i] = wy;
       }
+      let renderY = wy;
       if (outHeights) {
-        outHeights[i] = wy;
-        if (
-          Math.abs(wx - this.starterChunkCX) <= this.starterChunkW * 0.5 &&
-          Math.abs(wz - this.starterChunkCZ) <= this.starterChunkD * 0.5
-        ) {
-          wy -= 8.0;
+        const marginX = this.starterChunkW * 0.5 - Math.abs(wx - this.starterChunkCX);
+        const marginZ = this.starterChunkD * 0.5 - Math.abs(wz - this.starterChunkCZ);
+        const insideDist = Math.min(marginX, marginZ);
+        if (insideDist > 4.0) {
+          // Smoothly tuck streamed mesh gently beneath starter high-res mesh only deep inside it (zero border seam!)
+          renderY -= THREE.MathUtils.smoothstep(insideDist, 4.0, 24.0) * 3.5;
         }
       } else if (visualDropOffset !== 0) {
-        if (
-          Math.abs(wx - this.starterChunkCX) <= this.starterChunkW * 0.56 &&
-          Math.abs(wz - this.starterChunkCZ) <= this.starterChunkD * 0.56
-        ) {
-          wy -= 18.0;
-        } else {
-          wy += visualDropOffset;
-        }
+        // Keep coarse horizon backdrop cleanly below active high-res starter & streamed meshes
+        const outerDist = Math.max(Math.abs(wx - this.starterChunkCX), Math.abs(wz - this.starterChunkCZ));
+        const activeFade = 1 - THREE.MathUtils.smoothstep(outerDist, 460, 720);
+        renderY += visualDropOffset - activeFade * 14.0;
       }
-      pos.setY(i, wy);
+      pos.setY(i, renderY);
+    }
 
-      const hx = sampleContinentGroundHeight(wx + slopeStep, wz);
-      const hz = sampleContinentGroundHeight(wx, wz + slopeStep);
-      const slope = Math.hypot(hx - wy, hz - wy) / slopeStep;
+    // Pass 2: Compute slope from cached grid neighbors & assign biome vertex colors
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + cx;
+      const wz = pos.getZ(i) + cz;
+      const wy = rawHeights[i];
+      const ix = i % cols;
+      const iz = (i - ix) / cols;
+      const dHx = ix < segX ? (rawHeights[i + 1] - wy) / cellW : (wy - rawHeights[i - 1]) / cellW;
+      const dHz = iz < segZ ? (rawHeights[i + cols] - wy) / cellD : (wy - rawHeights[i - cols]) / cellD;
+      const slope = Math.hypot(dHx, dHz);
       const sakura = isSakuraZone(wx, wz);
       const marshM = getMarshMask(wx, wz);
       const pinkShore = Math.abs(wx) < 1650 && wz > -1700 && wz < 1300 && isSakuraBeachSand(wx, wz);
@@ -1359,11 +1386,16 @@ export class Archipelago {
 
         if (w.cinder > 0.3 && isMagmaVein(wx, wz)) {
           tmpCol.copy(colMagma);
-        } else if (slope > 0.48) {
-          const cliffAmt = THREE.MathUtils.clamp((slope - 0.46) * 1.45, 0, 0.88);
-          const strata = Math.sin(wy * 1.45 + wx * 0.08) * 0.04;
-          rockCol.copy(colSlate).offsetHSL(0, 0, strata);
-          tmpCol.lerp(rockCol, cliffAmt);
+        } else {
+          const highPeakRock = THREE.MathUtils.clamp((wy - 22.0) / 26.0, 0, 0.55);
+          const slopeRock = slope > 0.24 ? THREE.MathUtils.clamp((slope - 0.24) * 1.9, 0, 0.92) : 0;
+          const cliffAmt = Math.max(slopeRock, highPeakRock);
+          if (cliffAmt > 0.02) {
+            const strata = Math.sin(wy * 1.35 + wx * 0.06) * 0.055;
+            rockCol.setHex(0x525a64).lerp(colSlate, THREE.MathUtils.clamp(slope * 0.85, 0.18, 0.72));
+            rockCol.offsetHSL(0, 0, strata);
+            tmpCol.lerp(rockCol, cliffAmt);
+          }
         }
 
         if (wy > 1.8 && w.emerald + w.zephyr + w.jade > 0.4) {
@@ -1371,6 +1403,44 @@ export class Archipelago {
           if (pathMask > 0.08) {
             tmpCol.lerp(colDirtPath, THREE.MathUtils.clamp(pathMask * 0.9, 0, 0.88));
           }
+        }
+      }
+
+      const oDx = wx - OASIS_SANCTUARY_X;
+      const oDz = wz - OASIS_SANCTUARY_Z;
+      const oDist = Math.hypot(oDx, oDz);
+      if (oDist < 232) {
+        const wedgeHalfW = 46 + Math.max(0, oDz) * 0.36;
+        const landXMask = 1 - THREE.MathUtils.smoothstep(Math.abs(oDx), wedgeHalfW * 0.65, wedgeHalfW);
+        const landZMask = THREE.MathUtils.smoothstep(oDz, 48, 125);
+        const southGrassFade = 1 - landXMask * landZMask * 0.85;
+        const oBlend = (1 - THREE.MathUtils.smoothstep(oDist, 185, 232)) * southGrassFade;
+        if (wy < 0.7) {
+          _rockCol.setHex(0x1da8ad);
+        } else if (wy < 2.2) {
+          _rockCol.setHex(0xdeb98a);
+        } else {
+          const strata = Math.sin(wy * 1.35) * 0.045;
+          _rockCol.setHex(slope > 0.42 ? 0x9b5336 : 0xc6764c).offsetHSL(0, 0, strata);
+        }
+        tmpCol.lerp(_rockCol, oBlend);
+      }
+
+      for (let m = 0; m < REDROCK_MESAS.length; m++) {
+        const rm = REDROCK_MESAS[m];
+        const mDist = Math.hypot((wx - rm.x) / rm.scale, (wz - rm.z) / rm.scale);
+        if (mDist < 122) {
+          const mBlend = 1 - THREE.MathUtils.smoothstep(mDist, 92, 122);
+          if (wy < 0.65) {
+            _rockCol.setHex(0x20b9c4);
+          } else if (wy < 2.6) {
+            _rockCol.setHex(0xe8d5b0);
+          } else {
+            const strata = Math.sin(wy * 1.45 + wx * 0.04) * 0.055;
+            _rockCol.setHex(slope > 0.36 ? 0x9b5134 : 0xc97b50).offsetHSL(0, 0, strata);
+          }
+          tmpCol.lerp(_rockCol, mBlend);
+          break;
         }
       }
 
@@ -1430,20 +1500,20 @@ export class Archipelago {
     const mat = this.terrainMat;
     if (region === 'emerald_outer') {
       const quads: [number, number][] = [
-        [-1200, -1500],
-        [1200, -1500],
-        [-1200, 900],
-        [1200, 900],
+        [-925, -925],
+        [925, -925],
+        [-925, 825],
+        [925, 825],
       ];
       for (const [qx, qz] of quads) {
-        const mesh = this.buildTerrainChunkMesh(qx, qz, 2400, 2400, 48, 48, mat, false, -4.2);
+        const mesh = this.buildTerrainChunkMesh(qx, qz, 1850, 1850, 52, 52, mat, false, -11.5);
         this.registerTerrainChunk({ cx: qx, cz: qz, mesh });
       }
       return;
     }
     const isl = ISLANDS.find((x) => x.id === region);
     if (!isl) return;
-    const mesh = this.buildTerrainChunkMesh(isl.centerX, isl.centerZ, 4200, 4200, 68, 68, mat, false, -4.2);
+    const mesh = this.buildTerrainChunkMesh(isl.centerX, isl.centerZ, 2800, 2800, 56, 56, mat, false, -11.5);
     this.registerTerrainChunk({ cx: isl.centerX, cz: isl.centerZ, mesh });
   }
 
@@ -1468,10 +1538,18 @@ export class Archipelago {
       if (SHRINE_CONFIGS.some((s) => Math.hypot(wx - s.x, wz - s.z) < 58.0)) return true;
       if (STRANGER_CAMPS.some((c) => Math.hypot(wx - c.x, wz - c.z) < 20.0)) return true;
       if (BOSS_CAVES.some((bc) => Math.hypot(wx - bc.overworldX, wz - bc.overworldZ) < 22.0)) return true;
-      if (Math.hypot(wx + 120, wz + 140) < 68) return true;
-      if (Math.hypot(wx + 52, wz + 74) < 52) return true;
+      if (Math.hypot(wx + 120, wz + 140) < 76) return true;
+      if (Math.hypot(wx + 52, wz + 74) < 56) return true;
       if (Math.hypot(wx - 245, wz + 245) < 42) return true;
       if (Math.hypot(wx + 680, wz - 240) < 64) return true;
+      if (Math.hypot(wx - OASIS_SANCTUARY_X, wz - OASIS_SANCTUARY_Z) < 175) return true;
+      if (REDROCK_MESAS.some((rm) => Math.hypot((wx - rm.x) / rm.scale, (wz - rm.z) / rm.scale) < 105)) return true;
+      // Clear side jungle on the wide direct South land-approach corridor between Green Village and Guardian Oasis
+      if (wz > OASIS_SANCTUARY_Z - 10 && wz < -115) {
+        const tCorridor = THREE.MathUtils.clamp((wz - OASIS_SANCTUARY_Z) / (-140 - OASIS_SANCTUARY_Z), 0, 1);
+        const roadCenterX = THREE.MathUtils.lerp(OASIS_SANCTUARY_X, -120, tCorridor);
+        if (Math.abs(wx - roadCenterX) < 58) return true;
+      }
       if (getTrailMask(wx, wz) > 0.14) return true;
       return false;
     };
@@ -1516,7 +1594,7 @@ export class Archipelago {
             [-2.4, 2.4].forEach((ox, idx) => {
               const col = new THREE.Mesh(pGeo, this.sharedStreamRuinMat);
               col.position.set(ox, 2.5, 0);
-              col.castShadow = true;
+              col.castShadow = false;
               col.receiveShadow = true;
               arch.add(col);
               const worldCol = new THREE.Vector3(ox, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), arch.rotation.y);
@@ -1531,7 +1609,7 @@ export class Archipelago {
             });
             const lintel = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.1, 1.7), this.sharedStreamRuinMat);
             lintel.position.y = 5.3;
-            lintel.castShadow = true;
+            lintel.castShadow = false;
             arch.add(lintel);
             propGroup.add(arch);
           } else {
@@ -1541,13 +1619,13 @@ export class Archipelago {
             house.rotation.y = hash2D(hx, hz) * Math.PI * 2;
             const body = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.8, 4.8), this.sharedCottageWallMat);
             body.position.y = 1.9;
-            body.castShadow = true;
+            body.castShadow = false;
             body.receiveShadow = true;
             house.add(body);
             const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 2.6, 4), this.sharedCottageRoofMat);
             roof.position.y = 5.05;
             roof.rotation.y = Math.PI / 4;
-            roof.castShadow = true;
+            roof.castShadow = false;
             house.add(roof);
             const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.4, 0.95), this.sharedStreamRuinMat);
             chimney.position.set(1.6, 5.2, -1.0);
@@ -1574,11 +1652,11 @@ export class Archipelago {
       }
     }
 
-    // 2. Biome Trees, Crystal Spires & Solid Boulders (dense cohesive groves)
-    const treeCount = 28;
+    // 2. Biome Trees, Crystal Spires & Solid Boulders (streamlined for high FPS)
+    const treeCount = 14;
     for (let i = 0; i < treeCount; i++) {
       const clusterAngle = hash2D(cx * 9.1, cz * 4.3) * Math.PI * 2;
-      const usePocket = i < 12;
+      const usePocket = i < 6;
       const pocketCx = worldCx + Math.cos(clusterAngle) * scSize * 0.22;
       const pocketCz = worldCz + Math.sin(clusterAngle) * scSize * 0.22;
       const rx = usePocket
@@ -1591,7 +1669,7 @@ export class Archipelago {
       if (ry < 1.55 || ry > 36 || isBlocked(rx, rz)) continue;
       const bw = getBiomeWeights(rx, rz);
 
-      const isBoulder = i >= 21;
+      const isBoulder = i >= 10;
       if (isBoulder) {
         const sc = 1.15 + hash2D(rx, rz) * 1.15;
         const boulderGroup = new THREE.Group();
@@ -1600,7 +1678,7 @@ export class Archipelago {
         rock.position.set(0, sc * 0.38, 0);
         rock.scale.set(sc * 1.15, sc * 0.78, sc);
         rock.rotation.set(i * 0.4, i * 1.2, 0.15);
-        rock.castShadow = true;
+        rock.castShadow = false;
         rock.receiveShadow = true;
         boulderGroup.add(rock);
         propGroup.add(boulderGroup);
@@ -1638,7 +1716,7 @@ export class Archipelago {
         spire.scale.set(1, hScale, 1);
         spire.position.set(rx, ry + hScale * 0.42, rz);
         spire.rotation.z = Math.sin(i) * 0.14;
-        spire.castShadow = true;
+        spire.castShadow = false;
         propGroup.add(spire);
         colliders.push({
           id: `chunk_${cx}_${cz}_spire_${i}`,
@@ -1657,7 +1735,7 @@ export class Archipelago {
 
         const trunk = new THREE.Mesh(STREAM_SHARED_GEOS.treeTrunk, this.sharedStreamWoodMat);
         trunk.position.y = 2.8;
-        trunk.castShadow = true;
+        trunk.castShadow = false;
         trunk.receiveShadow = true;
         treeG.add(trunk);
 
@@ -1688,16 +1766,15 @@ export class Archipelago {
         const leafMatA = this.getStreamLeafMat(canopyHex);
         const leafMatB = this.getStreamLeafMat(topHex);
         const tiers = [
-          { geo: STREAM_SHARED_GEOS.tier0, y: 3.35, m: leafMatA },
-          { geo: STREAM_SHARED_GEOS.tier1, y: 4.55, m: variant === 4 ? leafMatA : leafMatB },
-          { geo: STREAM_SHARED_GEOS.tier2, y: 5.7, m: variant === 4 ? leafMatB : leafMatA },
-          { geo: STREAM_SHARED_GEOS.tier3, y: 6.75, m: leafMatB },
+          { geo: STREAM_SHARED_GEOS.tier0, y: 3.45, m: leafMatA },
+          { geo: STREAM_SHARED_GEOS.tier2, y: 5.55, m: variant === 4 ? leafMatB : leafMatB },
         ];
         tiers.forEach((tr, ti) => {
           const cone = new THREE.Mesh(tr.geo, tr.m);
           cone.position.y = tr.y;
-          cone.rotation.y = ti * 0.55;
-          cone.castShadow = true;
+          cone.scale.set(1.08, 1.32, 1.08);
+          cone.rotation.y = ti * 0.6;
+          cone.castShadow = false;
           cone.receiveShadow = true;
           treeG.add(cone);
         });
@@ -1720,7 +1797,7 @@ export class Archipelago {
     const key = `${cx},${cz}`;
     if (this.streamedChunks.has(key)) return false;
     const scSize = this.streamChunkSize;
-    const segs = this.lowSpecMode ? 28 : 36;
+    const segs = this.streamChunkSegs;
     const heights = new Float32Array((segs + 1) * (segs + 1));
     const mesh = this.buildTerrainChunkMesh(
       cx * scSize,
@@ -1750,9 +1827,15 @@ export class Archipelago {
     const scSize = this.streamChunkSize;
     const centerCx = Math.round(px / scSize);
     const centerCz = Math.round(pz / scSize);
+    const centerKey = `${centerCx},${centerCz}`;
+    if (!force && centerKey === this.lastStreamCenterKey && this.streamChunkCooldown > 0) {
+      return;
+    }
+
     const radiusChunks = this.lowSpecMode ? 1 : 2;
     const keepKeys = new Set<string>();
-    const missing: { cx: number; cz: number; distSq: number }[] = [];
+    const urgentMissing: { cx: number; cz: number; distSq: number }[] = [];
+    const outerMissing: { cx: number; cz: number; distSq: number }[] = [];
 
     for (let dz = -radiusChunks; dz <= radiusChunks; dz++) {
       for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
@@ -1763,21 +1846,34 @@ export class Archipelago {
         if (!this.streamedChunks.has(key)) {
           const ddx = cx * scSize - px;
           const ddz = cz * scSize - pz;
-          missing.push({ cx, cz, distSq: ddx * ddx + ddz * ddz });
+          const item = { cx, cz, distSq: ddx * ddx + ddz * ddz };
+          if (dx === 0 && dz === 0) {
+            urgentMissing.push(item);
+          } else {
+            outerMissing.push(item);
+          }
         }
       }
     }
 
-    // Build all missing chunks when teleporting (force=true), otherwise at most 1 closest chunk per frame for zero hitching
-    if (missing.length > 0) {
-      missing.sort((a, b) => a.distSq - b.distSq);
-      const limit = force ? missing.length : 1;
-      for (let m = 0; m < limit; m++) {
-        this.buildSingleStreamedChunk(missing[m].cx, missing[m].cz);
+    // Build ONLY the immediate chunk under player synchronously; stagger all surrounding chunks 1 per 0.07s to prevent frame hangs
+    if (urgentMissing.length > 0) {
+      for (let m = 0; m < urgentMissing.length; m++) {
+        this.buildSingleStreamedChunk(urgentMissing[m].cx, urgentMissing[m].cz);
       }
     }
 
-    const centerKey = `${centerCx},${centerCz}`;
+    if (outerMissing.length > 0 && (force || this.streamChunkCooldown <= 0)) {
+      outerMissing.sort((a, b) => a.distSq - b.distSq);
+      const limit = force ? outerMissing.length : 1;
+      for (let m = 0; m < limit; m++) {
+        this.buildSingleStreamedChunk(outerMissing[m].cx, outerMissing[m].cz);
+      }
+      if (!force) this.streamChunkCooldown = 0.07;
+    }
+
+    const missing = outerMissing;
+
     if (force || centerKey !== this.lastStreamCenterKey || missing.length === 0) {
       let unloadedCount = 0;
       const unloadLimit = force ? 999 : 2;
@@ -2525,21 +2621,19 @@ export class Archipelago {
       vz + 6.5,
       0.35,
       0xdb2777,
-      'Welcome traveler! I pay fair value for spare weapons and stock fresh Travel Balls, Mega Spheres, and Medicine.',
-      'Need Leather or Travel Balls? Check my trade counter anytime.',
+      'These blossoms keep our craft lively. I prepare spheres and medicine by hand.',
+      'Bring stone, sticks, or coal anytime for a fair exchange.',
       {
         villageName: 'Sakura Shrine Village',
         personality: 'merchant',
-        shopStock: [
-          { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
-          { itemKey: 'spheresMega', label: 'Mega Sphere', priceGold: 58, batchQty: 1 },
-          { itemKey: 'firstAid', label: 'First-Aid Pack', priceGold: 35, batchQty: 1 },
-          { itemKey: 'leather', label: 'Refined Leather', priceGold: 18, batchQty: 1 },
-        ],
-        barterDeals: [
-          { id: 'mei_bow_leather', giveLabel: 'Hunting Bow', giveWeaponId: 'bow', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 6 },
-          { id: 'mei_spear_ball', giveLabel: 'Stone Spear', giveWeaponId: 'spear', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 2 },
-          { id: 'mei_shards_ball', giveLabel: '3x Crystal Shards', giveItem: 'aetherShard', giveQty: 3, receiveItem: 'spheresTravel', receiveLabel: 'Travel Ball', receiveQty: 1 },
+        isMerchant: true,
+        greetingLine: 'Warm greetings under the sakura petals, traveler! Welcome to my stand.',
+        conversationLine: 'I sort fresh herbs and capture orbs every morning for riders passing through the north coast.',
+        offers: [
+          { id: 'mei_orb', productItem: 'spheresStandard', productLabel: 'Capture Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 10 },
+          { id: 'mei_aid', productItem: 'firstAid', productLabel: 'First-Aid Pack', productQty: 1, costItem: 'sticks', costLabel: 'Sticks', costQty: 10 },
+          { id: 'mei_mega', productItem: 'spheresMega', productLabel: 'Mega Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 18 },
+          { id: 'mei_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
         ],
       }
     );
@@ -2717,22 +2811,19 @@ export class Archipelago {
       bz + 4,
       -0.8,
       0x0284c7,
-      'Welcome to Coral Tide Resort Cove! Relax by the hot springs or check our harbor pier for Travel Balls, Aquatic Supplies, and fair weapon barters.',
-      'Explore south along the coast to reach Cascade Gorge Fortress by the towering waterfall!',
+      'The harbor tides bring plenty of fish and coastal supplies.',
+      'Explore south along the coast to reach Cascade Gorge Fortress.',
       {
         villageName: 'Coral Tide Resort Cove',
         personality: 'merchant',
-        shopStock: [
-          { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
-          { itemKey: 'spheresMega', label: 'Mega Sphere', priceGold: 58, batchQty: 1 },
-          { itemKey: 'aquaticFluids', label: 'Pal Fluids', priceGold: 24, batchQty: 1 },
-          { itemKey: 'cookedFood', label: 'Grilled Feast', priceGold: 14, batchQty: 1 },
-          { itemKey: 'firstAid', label: 'First-Aid Pack', priceGold: 35, batchQty: 1 },
-        ],
-        barterDeals: [
-          { id: 'kai_musket_travel', giveLabel: 'Coarse Musket', giveWeaponId: 'musket', giveQty: 1, receiveItem: 'spheresTravel', receiveLabel: 'Travel Balls', receiveQty: 2 },
-          { id: 'kai_spear_fluids', giveLabel: 'Stone Spear', giveWeaponId: 'spear', giveQty: 1, receiveItem: 'aquaticFluids', receiveLabel: 'Pal Fluids', receiveQty: 2 },
-          { id: 'kai_bow_ingot', giveLabel: 'Hunting Bow', giveWeaponId: 'bow', giveQty: 1, receiveItem: 'ingot', receiveLabel: 'Metal Ingots', receiveQty: 4 },
+        isMerchant: true,
+        greetingLine: 'Ahoy there, traveler! Welcome down to Coral Tide Harbor.',
+        conversationLine: 'Our piers have been busy all morning curing seafood and packing travel spheres for long sea crossings.',
+        offers: [
+          { id: 'kai_food', productItem: 'cookedFood', productLabel: 'Cooked Meal', productQty: 1, costItem: 'sticks', costLabel: 'Sticks', costQty: 5 },
+          { id: 'kai_fluids', productItem: 'aquaticFluids', productLabel: 'Pal Fluids', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 12 },
+          { id: 'kai_mega', productItem: 'spheresMega', productLabel: 'Mega Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 18 },
+          { id: 'kai_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
         ],
       }
     );
@@ -2865,22 +2956,19 @@ export class Archipelago {
       fz + 10,
       0.25,
       0xb45309,
-      'This three-story timber lodge harnesses the Cascade Gorge waterfall! Need Ingots, Leather, or Travel Balls for the high peaks?',
-      'Ride a flying Vanwyrm or climb the gorge stairs to survey the Emerald Sanctuary.',
+      'Our gorge waterwheel powers the forge from dawn until dusk.',
+      'Gather stones, coal, or wood if you need forged goods.',
       {
         villageName: 'Cascade Gorge Fortress',
         personality: 'merchant',
-        shopStock: [
-          { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
-          { itemKey: 'spheresGiga', label: 'Giga Sphere', priceGold: 125, batchQty: 1 },
-          { itemKey: 'ingot', label: 'Forged Ingot', priceGold: 28, batchQty: 1 },
-          { itemKey: 'leather', label: 'Tanned Leather', priceGold: 18, batchQty: 1 },
-          { itemKey: 'gunpowder', label: 'Black Gunpowder', priceGold: 26, batchQty: 1 },
-        ],
-        barterDeals: [
-          { id: 'vance_axe_leather', giveLabel: 'Stone Axe', giveWeaponId: 'axe', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 2 },
-          { id: 'vance_firebow_ingot', giveLabel: 'Fire Bow', giveWeaponId: 'fire_bow', giveQty: 1, receiveItem: 'ingot', receiveLabel: 'Metal Ingots', receiveQty: 7 },
-          { id: 'vance_wood_gold', giveLabel: '10x Wood Timber', giveItem: 'wood', giveQty: 10, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 1 },
+        isMerchant: true,
+        greetingLine: 'Good day, builder! Step up from the falls and catch your breath.',
+        conversationLine: 'We keep the timber lodge stocked with ingots, leather, and heavy-duty spheres for highland climbs.',
+        offers: [
+          { id: 'vance_leather', productItem: 'leather', productLabel: 'Leather Hide', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 8 },
+          { id: 'vance_ingot', productItem: 'ingot', productLabel: 'Refined Ingot', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 10 },
+          { id: 'vance_gunpowder', productItem: 'gunpowder', productLabel: 'Black Gunpowder', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 12 },
+          { id: 'vance_giga', productItem: 'spheresGiga', productLabel: 'Giga Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 30 },
         ],
       }
     );
@@ -3216,11 +3304,1024 @@ export class Archipelago {
         role: 'Citadel Strategist',
         cloakHex: 0x1d4ed8,
         dialogue:
-          'Strong wild Pals never attack unprovoked—respect them and explore far across Coral Tide Cove, Cascade Gorge Fortress, and Goldenpine Peaks!',
+          'Strong wild Pals never attack unprovoked—respect them and explore far across Coral Tide Cove, Cascade Gorge Fortress, and Guardian Oasis far to the north!',
         nextGoal:
-          'Climb the Citadel Watchtower stairs for the sky chest, or venture east to Coral Tide Resort Cove.',
+          'Climb the Citadel Watchtower stairs for the sky chest, or follow the northern canyon trail to Guardian Oasis.',
       }
     );
+  }
+
+  private buildOasisCanyonSanctuary() {
+    // Far-North Oasis Waterfall Canyon Sanctuary (0, -1720) — faithful to both attached screenshots
+    const OX = OASIS_SANCTUARY_X;
+    const OZ = OASIS_SANCTUARY_Z;
+    const plateauY = 8.5;
+    const plazaY = 8.65;
+
+    const sandstoneMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      color: 0xc97b50,
+      roughness: 0.9,
+    });
+    const cliffStrataMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      color: 0xa45839,
+      roughness: 0.92,
+    });
+    const darkDamMat = new THREE.MeshStandardMaterial({
+      map: getStoneRuinTexture(),
+      color: 0x4b535e,
+      roughness: 0.88,
+    });
+    const flagstoneMat = new THREE.MeshStandardMaterial({
+      map: getStoneRuinTexture(),
+      color: 0xd4be9c,
+      roughness: 0.82,
+    });
+    const plazaTileMat = new THREE.MeshStandardMaterial({
+      map: getStoneRuinTexture(),
+      color: 0xbcb3a2,
+      roughness: 0.8,
+    });
+    const timberMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0x7c4a26,
+      roughness: 0.84,
+    });
+    const awningRedMat = new THREE.MeshStandardMaterial({ color: 0x8f2822, roughness: 0.78 });
+    const awningGoldMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.75 });
+    const statueStoneMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      color: 0xb89674,
+      roughness: 0.84,
+    });
+    const statueEyeMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    const glassSageMat = new THREE.MeshStandardMaterial({
+      color: 0x8fd4b2,
+      emissive: 0x2f6f58,
+      emissiveIntensity: 0.22,
+      transparent: true,
+      opacity: 0.68,
+      roughness: 0.18,
+      metalness: 0.12,
+    });
+    const glassFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x5c7c6f,
+      roughness: 0.68,
+      metalness: 0.22,
+    });
+    const turquoiseWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0e7490,
+      emissiveIntensity: 0.42,
+      transparent: true,
+      opacity: 0.84,
+      roughness: 0.14,
+      metalness: 0.12,
+    });
+    const waterfallSheetMat = new THREE.MeshStandardMaterial({
+      color: 0xa5f3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.48,
+      transparent: true,
+      opacity: 0.82,
+      roughness: 0.12,
+    });
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: 0xf0fdfa,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 0.42,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.35,
+    });
+    const palmTrunkMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x7c573c, roughness: 0.9 });
+    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x4d8c2a, roughness: 0.78, side: THREE.DoubleSide });
+
+    // 1. Bright Turquoise Lagoon Water Crescent on Water Side (East -> North -> West, ZERO water on South land approach!)
+    const lagoonGroup = new THREE.Group();
+    lagoonGroup.position.set(OX, 0.22, OZ);
+    const lagoonRing = new THREE.Mesh(
+      new THREE.RingGeometry(48, 114, 48, 1, -Math.PI * 0.12, Math.PI * 1.24),
+      turquoiseWaterMat
+    );
+    lagoonRing.rotation.x = -Math.PI / 2;
+    lagoonRing.receiveShadow = true;
+    lagoonGroup.add(lagoonRing);
+
+    const innerFoam = new THREE.Mesh(
+      new THREE.RingGeometry(51.5, 55.2, 42, 1, -Math.PI * 0.12, Math.PI * 1.24),
+      foamMat
+    );
+    innerFoam.rotation.x = -Math.PI / 2;
+    innerFoam.position.y = 0.04;
+    lagoonGroup.add(innerFoam);
+    this.addSceneObj(lagoonGroup);
+
+    // 2. Massive Carved Dark-Stone Dam Wall & Flanking Sandstone Cliffs on the Back / Water Side
+    const damGroup = new THREE.Group();
+    damGroup.position.set(OX, 0, OZ - 102);
+    const mainDamWall = new THREE.Mesh(new THREE.BoxGeometry(235, 62, 16), darkDamMat);
+    mainDamWall.position.set(0, 31, -4);
+    mainDamWall.receiveShadow = true;
+    damGroup.add(mainDamWall);
+
+    // Architectural stepped buttresses along the carved dam wall
+    for (let b = -4; b <= 4; b++) {
+      const buttress = new THREE.Mesh(new THREE.BoxGeometry(9.5, 58, 7.5), darkDamMat);
+      buttress.position.set(b * 24, 29, 4.5);
+      buttress.castShadow = true;
+      buttress.receiveShadow = true;
+      damGroup.add(buttress);
+    }
+    this.addSceneObj(damGroup);
+    this.registerStaticCollider({ id: 'oasis_dam_wall', x: OX, y: 0, z: OZ - 106, radius: 22, height: 64 });
+
+    // Stratified Sandstone Canyon Pillars flanking ONLY the North, West & East Water Sides (South land side left open!)
+    const cliffPillars: [number, number, number, number, number][] = [
+      [-92, -88, 19, 54, 18],
+      [92, -88, 19, 54, 18],
+      [-126, -34, 22, 46, 24],
+      [126, -34, 22, 46, 24],
+      [-118, 18, 20, 36, 22],
+      [118, 18, 20, 36, 22],
+    ];
+    cliffPillars.forEach(([lx, lz, rTop, h, rBot], idx) => {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, 9), idx % 2 === 0 ? sandstoneMat : cliffStrataMat);
+      col.position.set(OX + lx, h * 0.48, OZ + lz);
+      col.castShadow = false;
+      col.receiveShadow = true;
+      this.addSceneObj(col);
+      this.registerStaticCollider({ id: `oasis_cliff_${idx}`, x: OX + lx, y: 0, z: OZ + lz, radius: rBot * 0.85, height: h });
+    });
+
+    // 3. Roaring Tall Left Waterfall plunging into the Turquoise Lagoon
+    const wfX = OX - 52;
+    const wfZ = OZ - 88;
+    const wfGroup = new THREE.Group();
+    wfGroup.position.set(wfX, 0, wfZ);
+
+    const wfBackdrop = new THREE.Mesh(new THREE.BoxGeometry(26, 56, 4.2), darkDamMat);
+    wfBackdrop.position.set(0, 28, -5.5);
+    wfGroup.add(wfBackdrop);
+
+    const wfMain = new THREE.Mesh(new THREE.PlaneGeometry(21, 56, 1, 6), waterfallSheetMat);
+    wfMain.position.set(0, 28, -2.5);
+    wfGroup.add(wfMain);
+
+    const streaks: THREE.Mesh[] = [];
+    for (let s = 0; s < 5; s++) {
+      const st = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 54), foamMat);
+      st.position.set(-7.5 + s * 3.75, 27.5, -2.1 + (s % 2) * 0.35);
+      wfGroup.add(st);
+      streaks.push(st);
+    }
+
+    const wfFoam = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 13.5, 2.2, 18), foamMat);
+    wfFoam.position.set(0, 0.9, 1.5);
+    wfGroup.add(wfFoam);
+
+    const wfRingA = new THREE.Mesh(new THREE.RingGeometry(11, 14.5, 24), foamMat);
+    wfRingA.rotation.x = -Math.PI / 2;
+    wfRingA.position.set(0, 0.32, 2.0);
+    const wfRingB = new THREE.Mesh(new THREE.RingGeometry(15.5, 18.2, 24), foamMat);
+    wfRingB.rotation.x = -Math.PI / 2;
+    wfRingB.position.set(0, 0.29, 2.0);
+    wfGroup.add(wfRingA, wfRingB);
+
+    this.addSceneObj(wfGroup);
+    this.oasisWaterfalls.push({ streaks, foam: wfFoam, ringA: wfRingA, ringB: wfRingB });
+
+    // 4. Colossal Seated Stone Guardian Statue (behind the island facing South +Z)
+    const statX = OX;
+    const statZ = OZ - 66;
+    const statGroup = new THREE.Group();
+    statGroup.position.set(statX, plateauY, statZ);
+
+    // Stepped stone pedestal & flanking stair buttresses
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(28, 6.2, 22), cliffStrataMat);
+    plinth.position.set(0, 3.1, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    statGroup.add(plinth);
+
+    // Seated crossed/folded legs & knees
+    const seatBase = new THREE.Mesh(new THREE.BoxGeometry(22, 8.5, 16), statueStoneMat);
+    seatBase.position.set(0, 10.2, 0.5);
+    seatBase.castShadow = true;
+    statGroup.add(seatBase);
+
+    [-6.6, 6.6].forEach((kx) => {
+      const knee = new THREE.Mesh(new THREE.BoxGeometry(6.8, 10.5, 11.5), statueStoneMat);
+      knee.position.set(kx, 11.4, 5.2);
+      knee.castShadow = true;
+      statGroup.add(knee);
+    });
+
+    // Draped torso & broad carved shoulders
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.8, 16.5, 8), statueStoneMat);
+    torso.position.set(0, 21.5, -1.5);
+    torso.scale.set(1.15, 1, 0.82);
+    torso.castShadow = true;
+    statGroup.add(torso);
+
+    const chestCollar = new THREE.Mesh(new THREE.BoxGeometry(18.5, 4.4, 9.6), statueStoneMat);
+    chestCollar.position.set(0, 28.2, -0.8);
+    chestCollar.castShadow = true;
+    statGroup.add(chestCollar);
+
+    // Giant resting forearms & sculpted stone hands/fingers resting squarely over the knees
+    [-1, 1].forEach((side) => {
+      const upperArm = new THREE.Mesh(new THREE.BoxGeometry(4.4, 12.2, 4.8), statueStoneMat);
+      upperArm.position.set(side * 9.2, 22.8, 1.2);
+      upperArm.rotation.x = -0.35;
+      upperArm.rotation.z = side * -0.14;
+      upperArm.castShadow = true;
+      statGroup.add(upperArm);
+
+      const forearm = new THREE.Mesh(new THREE.BoxGeometry(4.6, 4.2, 10.2), statueStoneMat);
+      forearm.position.set(side * 7.0, 16.9, 5.6);
+      forearm.rotation.y = side * -0.18;
+      forearm.castShadow = true;
+      statGroup.add(forearm);
+
+      const handBase = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.8, 4.6), statueStoneMat);
+      handBase.position.set(side * 6.2, 16.6, 10.4);
+      statGroup.add(handBase);
+
+      for (let f = -1.5; f <= 1.5; f += 1) {
+        const finger = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.1, 3.2), statueStoneMat);
+        finger.position.set(side * 6.2 + f * 1.1, 15.6, 12.4);
+        finger.rotation.x = 0.42;
+        statGroup.add(finger);
+      }
+    });
+
+    // Hooded Guardian Head & Jackal/Crown Ears
+    const hood = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.8, 7.6, 8), statueStoneMat);
+    hood.position.set(0, 33.4, 0.2);
+    hood.castShadow = true;
+    statGroup.add(hood);
+
+    const helmDome = new THREE.Mesh(new THREE.SphereGeometry(4.4, 10, 8), statueStoneMat);
+    helmDome.position.set(0, 36.8, 0.6);
+    statGroup.add(helmDome);
+
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.6, 4.2), statueStoneMat);
+    snout.position.set(0, 34.4, 4.2);
+    statGroup.add(snout);
+
+    [-2.4, 2.4].forEach((ex) => {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(1.3, 6.2, 5), statueStoneMat);
+      ear.position.set(ex, 40.4, -0.3);
+      ear.rotation.z = ex < 0 ? 0.12 : -0.12;
+      statGroup.add(ear);
+
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.45, 0.35), statueEyeMat);
+      eye.position.set(ex * 0.55, 35.5, 4.8);
+      statGroup.add(eye);
+    });
+
+    this.addSceneObj(statGroup);
+    this.registerStaticCollider({ id: 'oasis_guardian_statue', x: statX, y: plateauY, z: statZ, radius: 13.5, height: 42 });
+
+    // Central stair ramp leading from the back of the plaza up toward the Guardian Statue base
+    this.registerWalkableDeck({
+      x: OX,
+      z: OZ - 44,
+      halfW: 5.5,
+      halfD: 8.5,
+      rotY: 0,
+      startY: plazaY,
+      endY: plateauY + 4.2,
+    });
+    const statStair = new THREE.Mesh(new THREE.BoxGeometry(10.5, 4.4, 16), cliffStrataMat);
+    statStair.position.set(OX, plateauY + 2.0, OZ - 44);
+    statStair.rotation.x = -0.24;
+    this.addSceneObj(statStair);
+
+    // 5. Direct Wide Open Land Avenue (South road straight onto central plaza — ZERO water crossing, ZERO cliffs!)
+    for (let st = 0; st < 7; st++) {
+      const pz = OZ + 42 + st * 11.5;
+      const py = this.getGroundHeight(OX, pz);
+      const paver = new THREE.Mesh(new THREE.BoxGeometry(18, 0.36, 9.2), flagstoneMat);
+      paver.position.set(OX, py + 0.04, pz);
+      paver.receiveShadow = true;
+      this.addSceneObj(paver);
+    }
+
+    // Scenic East Waterside Viewing Pier projecting out over the turquoise lagoon (optional scenic overlook)
+    const pierX = OX + 56;
+    const pierZ = OZ - 8;
+    const pierY = 2.6;
+    const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(30, 0.45, 5.4), timberMat);
+    pierDeck.position.set(pierX, pierY, pierZ);
+    pierDeck.receiveShadow = true;
+    this.addSceneObj(pierDeck);
+    for (let px = OX + 44; px <= OX + 68; px += 8) {
+      [-2.1, 2.1].forEach((oz) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 6.0, 6), timberMat);
+        post.position.set(px, 0.2, pierZ + oz);
+        this.addSceneObj(post);
+      });
+    }
+    this.registerWalkableDeck({
+      x: pierX,
+      z: pierZ,
+      halfW: 15.5,
+      halfD: 2.8,
+      rotY: 0,
+      startY: pierY + 0.22,
+      endY: pierY + 0.22,
+    });
+
+    // 6. Central Plateau Flagstone Plaza & Island Water Fountain Feature
+    const plazaDeck = new THREE.Mesh(new THREE.CylinderGeometry(42, 43.5, 0.65, 28), plazaTileMat);
+    plazaDeck.position.set(OX, plazaY - 0.3, OZ);
+    plazaDeck.receiveShadow = true;
+    this.addSceneObj(plazaDeck);
+    this.registerWalkableDeck({
+      x: OX,
+      z: OZ,
+      halfW: 40,
+      halfD: 40,
+      rotY: 0,
+      startY: plazaY,
+      endY: plazaY,
+    });
+
+    // Stone perimeter curb posts & warm plaza braziers (excluding South stairway entrance)
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      if (Math.sin(ang) > 0.85 && Math.abs(Math.cos(ang)) < 0.35) continue;
+      const px = OX + Math.cos(ang) * 39;
+      const pz = OZ + Math.sin(ang) * 39;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 1.1), flagstoneMat);
+      post.position.set(px, plazaY + 0.68, pz);
+      this.addSceneObj(post);
+      if (i % 4 === 0) {
+        const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), this.sharedWindowGlowMat);
+        lamp.position.set(px, plazaY + 1.65, pz);
+        this.addSceneObj(lamp);
+      }
+    }
+
+    // Island Water Feature: Central Octagonal Reflecting Fountain & Water Basin (OX - 3, OZ + 12)
+    const ftnX = OX - 3;
+    const ftnZ = OZ + 12;
+    const ftnGroup = new THREE.Group();
+    ftnGroup.position.set(ftnX, plazaY, ftnZ);
+    const basinOuter = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.0, 0.9, 8), flagstoneMat);
+    basinOuter.position.y = 0.45;
+    const basinWater = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.72, 8), turquoiseWaterMat);
+    basinWater.position.y = 0.48;
+    const ftnColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.0, 2.8, 8), sandstoneMat);
+    ftnColumn.position.y = 1.4;
+    const ftnBowl = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 0.9, 0.65, 8), flagstoneMat);
+    ftnBowl.position.y = 2.6;
+    const ftnJet = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.65, 2.2, 8), waterfallSheetMat);
+    ftnJet.position.y = 3.5;
+    const ftnRing = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.8, 16), foamMat);
+    ftnRing.rotation.x = -Math.PI / 2;
+    ftnRing.position.y = 0.88;
+    ftnGroup.add(basinOuter, basinWater, ftnColumn, ftnBowl, ftnJet, ftnRing);
+    this.addSceneObj(ftnGroup);
+    this.oasisFountainJet = ftnJet;
+    this.oasisFountainRing = ftnRing;
+    this.registerStaticCollider({ id: 'oasis_fountain', x: ftnX, y: plazaY, z: ftnZ, radius: 5.5, height: 3.5 });
+
+    // 7. North Main Stone Pavilion & Awning Lookout (focal plaza building from Screenshot 2)
+    const pavX = OX;
+    const pavZ = OZ - 28;
+    const pavG = new THREE.Group();
+    pavG.position.set(pavX, plazaY, pavZ);
+    const pavBase = new THREE.Mesh(new THREE.BoxGeometry(19, 4.6, 9.5), flagstoneMat);
+    pavBase.position.set(0, 2.3, -1.5);
+    pavBase.castShadow = true;
+    pavBase.receiveShadow = true;
+    pavG.add(pavBase);
+    [-7.5, -2.5, 2.5, 7.5].forEach((px) => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.85, 4.6, 0.85), sandstoneMat);
+      col.position.set(px, 2.3, 4.2);
+      pavG.add(col);
+    });
+    const pavRoofDeck = new THREE.Mesh(new THREE.BoxGeometry(20.5, 0.55, 13.5), plazaTileMat);
+    pavRoofDeck.position.set(0, 4.85, 0.5);
+    pavG.add(pavRoofDeck);
+    const redAwning = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.35, 5.2), awningRedMat);
+    redAwning.position.set(0, 7.2, 1.5);
+    pavG.add(redAwning);
+    [-4.8, 4.8].forEach((ax) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 2.3, 6), timberMat);
+      post.position.set(ax, 6.0, 3.6);
+      pavG.add(post);
+    });
+    const balconyRail = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.14, 6, 18, Math.PI), timberMat);
+    balconyRail.rotation.x = Math.PI / 2;
+    balconyRail.position.set(0, 5.55, 4.6);
+    pavG.add(balconyRail);
+    this.addSceneObj(pavG);
+    this.addOrientedBuildingBox('oasis_pavilion', pavX, plazaY, pavZ - 1.5, 9.5, 6.5, 5.0, 0);
+
+    // Market awnings & spice stalls flanking the plaza
+    [
+      [-11, -14, awningGoldMat],
+      [11, -14, awningRedMat],
+    ].forEach(([sx, sz, mat], idx) => {
+      const stall = new THREE.Group();
+      stall.position.set(OX + (sx as number), plazaY, OZ + (sz as number));
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.25, 3.6), mat as THREE.Material);
+      canopy.position.set(0, 2.9, 0);
+      canopy.rotation.x = 0.16;
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(5.0, 1.05, 1.4), timberMat);
+      counter.position.set(0, 0.52, 0.4);
+      stall.add(canopy, counter);
+      [-2.4, 2.4].forEach((px) => {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.0, 6), timberMat);
+        p.position.set(px, 1.5, 1.2);
+        stall.add(p);
+      });
+      this.addSceneObj(stall);
+      this.registerStaticCollider({ id: `oasis_stall_${idx}`, x: OX + (sx as number), y: plazaY, z: OZ + (sz as number), radius: 2.2, height: 3.2 });
+    });
+
+    // 8. East Multi-Tier Sage-Green Glass Conservatory Hall (Screenshot 1!) — Enterable with Merchant Layla inside
+    const consX = OX + 22;
+    const consZ = OZ - 2;
+    const consRot = -Math.PI * 0.5; // doorway faces West (-X) toward the central plaza
+    const cW = 16.0;
+    const cD = 15.0;
+    const cWallH = 6.2;
+    const cFloorT = 0.52;
+    const cDoorW = 4.8;
+    const cCos = Math.cos(consRot);
+    const cSin = Math.sin(consRot);
+    const consToWorld = (lx: number, lz: number): [number, number] => [
+      consX + lx * cCos + lz * cSin,
+      consZ - lx * cSin + lz * cCos,
+    ];
+
+    const consG = new THREE.Group();
+    consG.position.set(consX, plazaY, consZ);
+    consG.rotation.y = consRot;
+
+    const consFloor = new THREE.Mesh(new THREE.BoxGeometry(cW + 1.2, cFloorT, cD + 1.2), flagstoneMat);
+    consFloor.position.y = cFloorT * 0.5;
+    consFloor.receiveShadow = true;
+    consG.add(consFloor);
+    this.registerWalkableDeck({
+      x: consX,
+      z: consZ,
+      halfW: cW * 0.5 + 0.6,
+      halfD: cD * 0.5 + 0.6,
+      rotY: consRot,
+      startY: plazaY + cFloorT,
+      endY: plazaY + cFloorT,
+    });
+    const [consStepX, consStepZ] = consToWorld(0, cD * 0.5 + 1.0);
+    const consStepMesh = new THREE.Mesh(new THREE.BoxGeometry(cDoorW + 1.4, cFloorT * 0.7, 1.6), flagstoneMat);
+    consStepMesh.position.set(0, cFloorT * 0.35, cD * 0.5 + 0.9);
+    consG.add(consStepMesh);
+    this.registerWalkableDeck({
+      x: consStepX,
+      z: consStepZ,
+      halfW: cDoorW * 0.5 + 0.7,
+      halfD: 1.0,
+      rotY: consRot,
+      startY: plazaY + 0.1,
+      endY: plazaY + cFloorT,
+    });
+
+    // Conservatory glass & stone frame walls
+    const cBack = new THREE.Mesh(new THREE.BoxGeometry(cW, cWallH, 0.45), glassSageMat);
+    cBack.position.set(0, cFloorT + cWallH * 0.5, -cD * 0.5);
+    consG.add(cBack);
+    const [cbx, cbz] = consToWorld(0, -cD * 0.5);
+    this.addOrientedBuildingBox('oasis_cons_back', cbx, plazaY, cbz, cW * 0.5, cWallH + cFloorT, 0.35, consRot);
+
+    [-1, 1].forEach((side, sIdx) => {
+      const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.45, cWallH, cD), glassSageMat);
+      sWall.position.set(side * (cW * 0.5), cFloorT + cWallH * 0.5, 0);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.55, cD + 0.4), glassFrameMat);
+      beam.position.set(side * (cW * 0.5), cFloorT + cWallH, 0);
+      consG.add(sWall, beam);
+      const [sx, sz] = consToWorld(side * (cW * 0.5), 0);
+      this.addOrientedBuildingBox(`oasis_cons_side_${sIdx}`, sx, plazaY, sz, 0.35, cWallH + cFloorT, cD * 0.5, consRot);
+    });
+
+    const cJambW = (cW - cDoorW) * 0.5;
+    [-1, 1].forEach((side, jIdx) => {
+      const lx = side * (cDoorW * 0.5 + cJambW * 0.5);
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(cJambW, cWallH, 0.45), glassSageMat);
+      jamb.position.set(lx, cFloorT + cWallH * 0.5, cD * 0.5);
+      consG.add(jamb);
+      const [jx, jz] = consToWorld(lx, cD * 0.5);
+      this.addOrientedBuildingBox(`oasis_cons_jamb_${jIdx}`, jx, plazaY, jz, cJambW * 0.5, cWallH + cFloorT, 0.35, consRot);
+    });
+
+    // Multi-tier sage-green glass roof + upper conservatory tower (matching Screenshot 1!)
+    const cRoof = new THREE.Mesh(new THREE.ConeGeometry(cW * 0.72, 3.2, 4), glassSageMat);
+    cRoof.rotation.y = Math.PI / 4;
+    cRoof.position.set(0, cFloorT + cWallH + 1.6, 0);
+    consG.add(cRoof);
+    const upperTower = new THREE.Mesh(new THREE.BoxGeometry(8.5, 5.5, 8.5), glassSageMat);
+    upperTower.position.set(-1.5, cFloorT + cWallH + 4.4, -1.5);
+    const upperFrame = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.45, 8.8), glassFrameMat);
+    upperFrame.position.set(-1.5, cFloorT + cWallH + 7.2, -1.5);
+    consG.add(upperTower, upperFrame);
+    this.addOrientedBuildingBox('oasis_cons_roof', consX, plazaY + cFloorT + cWallH, consZ, cW * 0.54, 7.5, cD * 0.54, consRot, true);
+
+    // Conservatory interior counter & glowing lantern
+    const laylaCounter = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.05, 1.15), timberMat);
+    laylaCounter.position.set(0, cFloorT + 0.52, -1.2);
+    const laylaLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), this.sharedWindowGlowMat);
+    laylaLantern.position.set(1.5, cFloorT + 1.32, -1.2);
+    consG.add(laylaCounter, laylaLantern);
+    this.registerInteriorZone({
+      id: 'oasis_conservatory',
+      minX: consX - 9,
+      maxX: consX + 9,
+      minZ: consZ - 9,
+      maxZ: consZ + 9,
+      minY: plazaY - 0.2,
+      ceilingY: plazaY + cFloorT + cWallH + 1.5,
+    });
+    this.addSceneObj(consG);
+
+    // Merchant Layla stationed INSIDE the Sage-Green Glass Conservatory
+    const [laylaX, laylaZ] = consToWorld(0, -2.5);
+    this.spawnGuideNpc(
+      'merchant_oasis_layla',
+      'Botanist Layla',
+      'Glasshouse Merchant',
+      laylaX,
+      plazaY + cFloorT,
+      laylaZ,
+      consRot,
+      0x0f766e,
+      'This green glasshouse channels cool mist straight from the canyon falls.',
+      'Bring stones, coal, or wood anytime for a fair trade.',
+      {
+        villageName: 'Guardian Oasis',
+        personality: 'merchant',
+        isMerchant: true,
+        greetingLine: 'Welcome inside the Oasis Glasshouse, traveler! Feel free to rest out of the desert sun.',
+        conversationLine: 'Our conservatory cultivates remedies and high-grade capture spheres powered by the lagoon waterfall.',
+        offers: [
+          { id: 'layla_aid', productItem: 'firstAid', productLabel: 'First-Aid Pack', productQty: 1, costItem: 'sticks', costLabel: 'Sticks', costQty: 10 },
+          { id: 'layla_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
+          { id: 'layla_giga', productItem: 'spheresGiga', productLabel: 'Giga Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 30 },
+          { id: 'layla_ultra', productItem: 'spheresUltra', productLabel: 'Ultra Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 45 },
+          { id: 'layla_parts', productItem: 'ancientCivParts', productLabel: 'Ancient Parts', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 24 },
+        ],
+      }
+    );
+
+    // 9. Enterable Stone Courtyard Houses on West & North-West Plaza + Merchants INSIDE!
+    // House A: West Courtyard House facing East (+X -> rotY = Math.PI * 0.5)
+    const houseAX = OX - 23;
+    const houseAZ = OZ + 6;
+    const houseARot = Math.PI * 0.5;
+    this.addEnterableHouse(
+      'oasis_house_west',
+      houseAX,
+      plazaY,
+      houseAZ,
+      houseARot,
+      6.8,
+      6.2,
+      3.9,
+      flagstoneMat,
+      awningRedMat,
+      timberMat,
+      'cottage'
+    );
+    const aCounter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.02, 1.05), timberMat);
+    aCounter.position.set(houseAX + Math.sin(houseARot) * -0.4, plazaY + 0.48 + 0.51, houseAZ + Math.cos(houseARot) * -0.4);
+    aCounter.rotation.y = houseARot;
+    this.addSceneObj(aCounter);
+
+    const zaraX = houseAX + Math.sin(houseARot) * -1.7;
+    const zaraZ = houseAZ + Math.cos(houseARot) * -1.7;
+    this.spawnGuideNpc(
+      'merchant_oasis_zara',
+      'Shopkeeper Zara',
+      'Oasis Provisioner',
+      zaraX,
+      plazaY + 0.48,
+      zaraZ,
+      houseARot,
+      0xb45309,
+      'Traveling north past Green Village takes plenty of food and spheres.',
+      'Collect rocks or sticks outside the canyon and trade fairly here.',
+      {
+        villageName: 'Guardian Oasis',
+        personality: 'merchant',
+        isMerchant: true,
+        greetingLine: 'Hello there, wanderer! Step right inside my shop and make yourself at home.',
+        conversationLine: 'Folks crossing the long bridge always stop by for fresh food, capture spheres, and bandages.',
+        offers: [
+          { id: 'zara_food', productItem: 'cookedFood', productLabel: 'Cooked Meal', productQty: 1, costItem: 'sticks', costLabel: 'Sticks', costQty: 5 },
+          { id: 'zara_orb', productItem: 'spheresStandard', productLabel: 'Capture Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 10 },
+          { id: 'zara_mega', productItem: 'spheresMega', productLabel: 'Mega Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 18 },
+          { id: 'zara_leather', productItem: 'leather', productLabel: 'Leather Hide', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 8 },
+        ],
+      }
+    );
+
+    // House B: North-West Stone House facing South (+Z -> rotY = 0)
+    const houseBX = OX - 18;
+    const houseBZ = OZ - 20;
+    this.addEnterableHouse(
+      'oasis_house_nw',
+      houseBX,
+      plazaY,
+      houseBZ,
+      0,
+      6.8,
+      6.2,
+      3.9,
+      flagstoneMat,
+      awningGoldMat,
+      timberMat,
+      'cottage'
+    );
+    const bCounter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.02, 1.05), timberMat);
+    bCounter.position.set(houseBX, plazaY + 0.48 + 0.51, houseBZ - 0.4);
+    this.addSceneObj(bCounter);
+
+    this.spawnGuideNpc(
+      'merchant_oasis_bilal',
+      'Forgemaster Bilal',
+      'Oasis Smith & Trader',
+      houseBX,
+      plazaY + 0.48,
+      houseBZ - 1.7,
+      0,
+      0x9a3412,
+      'Everything under the Guardian statue is crafted by hand.',
+      'Fair value only—more work means more materials, simple goods cost less.',
+      {
+        villageName: 'Guardian Oasis',
+        personality: 'merchant',
+        isMerchant: true,
+        greetingLine: 'Peace upon you, traveler! Welcome inside the Oasis smithy.',
+        conversationLine: 'I hammer out metal ingots and gunpowder right here beside the canyon waterfall.',
+        offers: [
+          { id: 'bilal_ingot', productItem: 'ingot', productLabel: 'Refined Ingot', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 10 },
+          { id: 'bilal_gunpowder', productItem: 'gunpowder', productLabel: 'Black Gunpowder', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 12 },
+          { id: 'bilal_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
+          { id: 'bilal_giga', productItem: 'spheresGiga', productLabel: 'Giga Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 30 },
+        ],
+      }
+    );
+
+    // 10. Palm Trees around Water-Side Lagoon Shores & Ledges (land approach side kept clear!)
+    const palmSpots: [number, number, number][] = [
+      [96, 12, 1.2],
+      [94, -18, 1.05],
+      [84, -46, 1.15],
+      [62, -74, 1.1],
+      [-92, 14, 1.05],
+      [-96, -16, 1.15],
+      [-88, -44, 1.0],
+      [-64, -74, 1.1],
+      [26, -34, 0.85],
+    ];
+    palmSpots.forEach(([lx, lz, sc], idx) => {
+      const wx = OX + lx;
+      const wz = OZ + lz;
+      const wy = Math.max(1.4, this.getGroundHeight(wx, wz));
+      const palm = new THREE.Group();
+      palm.position.set(wx, wy, wz);
+      palm.scale.setScalar(sc);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 7.6, 7), palmTrunkMat);
+      trunk.position.y = 3.8;
+      trunk.rotation.z = Math.sin(idx) * 0.14;
+      trunk.castShadow = false;
+      palm.add(trunk);
+      for (let f = 0; f < 6; f++) {
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.8, 4), palmLeafMat);
+        frond.position.set(Math.cos((f / 6) * Math.PI * 2) * 1.4, 7.3, Math.sin((f / 6) * Math.PI * 2) * 1.4);
+        frond.rotation.z = Math.PI * 0.42;
+        frond.rotation.y = -(f / 6) * Math.PI * 2;
+        palm.add(frond);
+      }
+      this.addSceneObj(palm);
+      this.registerStaticCollider({ id: `oasis_palm_${idx}`, x: wx, y: wy, z: wz, radius: 0.48 * sc, height: 7.5 * sc });
+    });
+
+    // 11. Oasis Entrance Greeter & Animated Strolling Townsfolk / People
+    this.spawnGuideNpc(
+      'guide_oasis_amir',
+      'Watchman Amir',
+      'Oasis Plaza Warden',
+      OX + 8.5,
+      plazaY,
+      OZ + 31,
+      -0.35,
+      0x0369a1,
+      'Welcome straight into Guardian Oasis! Visit Shopkeeper Zara in the west house, Forgemaster Bilal to the northwest, or Botanist Layla inside the green glasshouse.',
+      'Step inside any house on the plaza to speak and barter fairly with our merchants.',
+      {
+        villageName: 'Guardian Oasis',
+        personality: 'friendly',
+      }
+    );
+
+    const villagerConfigs: {
+      id: string;
+      name: string;
+      role: string;
+      cloak: number;
+      hx: number;
+      hz: number;
+      rx: number;
+      rz: number;
+      baseY: number;
+      speed: number;
+      line: string;
+    }[] = [
+      {
+        id: 'oasis_villager_0',
+        name: 'Villager Nadia',
+        role: 'Fountain Stroller',
+        cloak: 0xe11d48,
+        hx: ftnX,
+        hz: ftnZ,
+        rx: 7.5,
+        rz: 7.2,
+        baseY: plazaY,
+        speed: 0.34,
+        line: 'The fountain water sparkles all day from the canyon waterfall behind the statue.',
+      },
+      {
+        id: 'oasis_villager_1',
+        name: 'Villager Tariq-al',
+        role: 'Plaza Mason',
+        cloak: 0xd97706,
+        hx: OX + 4,
+        hz: OZ - 8,
+        rx: 9.0,
+        rz: 6.5,
+        baseY: plazaY,
+        speed: 0.28,
+        line: 'Those colossal stone hands have watched over our village lagoon for centuries.',
+      },
+      {
+        id: 'oasis_villager_2',
+        name: 'Villager Samira',
+        role: 'Glasshouse Helper',
+        cloak: 0x059669,
+        hx: OX + 10,
+        hz: OZ + 4,
+        rx: 5.5,
+        rz: 9.0,
+        baseY: plazaY,
+        speed: 0.31,
+        line: 'Botanist Layla is right inside the green glass building if you need Travel Balls or medicine!',
+      },
+      {
+        id: 'oasis_villager_3',
+        name: 'Villager Omar',
+        role: 'Avenue Greeter',
+        cloak: 0x2563eb,
+        hx: OX - 4,
+        hz: OZ + 34,
+        rx: 6.0,
+        rz: 4.5,
+        baseY: plazaY,
+        speed: 0.24,
+        line: 'The open South land avenue leads straight from Green Village right into our plaza!',
+      },
+      {
+        id: 'oasis_villager_4',
+        name: 'Villager Hana-Noor',
+        role: 'Market Resident',
+        cloak: 0x7c3aed,
+        hx: OX - 12,
+        hz: OZ - 4,
+        rx: 5.2,
+        rz: 8.0,
+        baseY: plazaY,
+        speed: 0.29,
+        line: 'Shopkeeper Zara inside the west house trades meals and capture spheres for sticks and rocks.',
+      },
+      {
+        id: 'oasis_villager_5',
+        name: 'Villager Kareem',
+        role: 'Bridge Traveler',
+        cloak: 0x0d9488,
+        hx: OX + 14,
+        hz: OZ - 20,
+        rx: 6.0,
+        rz: 5.0,
+        baseY: plazaY,
+        speed: 0.26,
+        line: 'It is a long journey straight north from the first village, so rest by our fountain!',
+      },
+    ];
+
+    villagerConfigs.forEach((v, idx) => {
+      const npc = this.spawnGuideNpc(
+        v.id,
+        v.name,
+        v.role,
+        v.hx + v.rx,
+        v.baseY,
+        v.hz,
+        0,
+        v.cloak,
+        v.line,
+        'Speak with the merchants inside our plaza houses whenever you need supplies.',
+        {
+          villageName: 'Guardian Oasis',
+          personality: 'friendly',
+          noCollider: true,
+        }
+      );
+      this.oasisStrollers.push({
+        npc,
+        homeX: v.hx,
+        homeZ: v.hz,
+        rx: v.rx,
+        rz: v.rz,
+        phase: idx * 1.15,
+        speed: v.speed,
+        baseY: v.baseY,
+      });
+    });
+
+    // Reward chest tucked along the sandy waterfall shore
+    this.spawnWorldChestDirect('chest_oasis_waterfall', OX - 62, 1.9, OZ - 36);
+  }
+
+  private buildRedrockCoalMesas() {
+    const sandstoneMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      color: 0xc97b50,
+      roughness: 0.9,
+    });
+    const cliffStrataMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      color: 0xa45839,
+      roughness: 0.92,
+    });
+    const coalOreMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.45,
+      color: 0x161922,
+      roughness: 0.85,
+      metalness: 0.16,
+    });
+    const palmTrunkMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x7c573c, roughness: 0.9 });
+    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x4d8c2a, roughness: 0.78, side: THREE.DoubleSide });
+    const turquoiseShallowMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0e7490,
+      emissiveIntensity: 0.36,
+      transparent: true,
+      opacity: 0.68,
+      roughness: 0.16,
+    });
+
+    REDROCK_MESAS.forEach((rm, mIdx) => {
+      const sc = rm.scale;
+
+      // 1. Turquoise shallow lagoon apron hugging the pale sandy shoreline
+      const lagoonApron = new THREE.Mesh(
+        new THREE.RingGeometry(56 * sc, 118 * sc, 32),
+        turquoiseShallowMat
+      );
+      lagoonApron.rotation.x = -Math.PI / 2;
+      lagoonApron.position.set(rm.x, 0.14, rm.z);
+      lagoonApron.receiveShadow = true;
+      this.addSceneObj(lagoonApron);
+
+      // 2. Sculpted red-sandstone terrace ledges & summit outcrop cap (matching stepped mesa profile)
+      const capX = rm.x + 8 * sc;
+      const capZ = rm.z - 20 * sc;
+      const capY = this.getGroundHeight(capX, capZ);
+      const summitCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(7.2 * sc, 10.5 * sc, 4.6 * sc, 9),
+        cliffStrataMat
+      );
+      summitCap.position.set(capX, capY - 1.2 * sc, capZ);
+      summitCap.receiveShadow = true;
+      this.addSceneObj(summitCap);
+
+      const lowerRimX = rm.x - 16 * sc;
+      const lowerRimZ = rm.z + 4 * sc;
+      const lowerRim = new THREE.Mesh(
+        new THREE.CylinderGeometry(11 * sc, 13.5 * sc, 2.6 * sc, 10),
+        sandstoneMat
+      );
+      lowerRim.position.set(lowerRimX, 5.8, lowerRimZ);
+      lowerRim.receiveShadow = true;
+      this.addSceneObj(lowerRim);
+
+      // 3. Clusters of Dark Mineable Rich Coal Ore Vein Boulders on the sandstone shelves!
+      const oreOffsets: [number, number, number][] = [
+        [-18, -6, 1.35],
+        [-4, -2, 1.25],
+        [10, -4, 1.3],
+        [-28, 6, 1.2],
+        [4, -14, 1.4],
+        [14, -12, 1.15],
+        [24, 12, 1.25],
+      ];
+      oreOffsets.forEach(([ox, oz, oSc], oIdx) => {
+        const wx = rm.x + ox * sc;
+        const wz = rm.z + oz * sc;
+        const wy = this.getGroundHeight(wx, wz);
+        if (wy < 3.0) return;
+
+        const boulderG = new THREE.Group();
+        boulderG.position.set(wx, wy, wz);
+        const mainOre = new THREE.Mesh(STREAM_SHARED_GEOS.boulder, coalOreMat);
+        mainOre.scale.set(oSc * 1.25, oSc * 0.92, oSc * 1.15);
+        mainOre.position.y = oSc * 0.45;
+        mainOre.rotation.set(oIdx * 0.4, oIdx * 1.15, 0.2);
+        mainOre.receiveShadow = true;
+        boulderG.add(mainOre);
+
+        const nodeId = `mesa_${rm.id}_coal_${oIdx}`;
+        const hCol: CylinderCollider = {
+          id: `col_${nodeId}`,
+          x: wx,
+          y: wy - 1.0,
+          z: wz,
+          radius: oSc * 1.18,
+          height: oSc * 2.1 + 1.4,
+        };
+        this.addSceneObj(boulderG);
+        this.registerStaticCollider(hCol);
+        this.harvestColliderMap.set(nodeId, hCol);
+        this.registerHarvestNode({
+          id: nodeId,
+          name: 'Rich Coal Ore Vein',
+          kind: 'stone',
+          x: wx,
+          y: wy,
+          z: wz,
+          hp: 75,
+          maxHp: 75,
+          cooldown: 0,
+          shakeTimer: 0,
+          radius: oSc * 1.18,
+          mesh: boulderG,
+        });
+      });
+
+      // 4. Tropical Palm Grove along the sandy shore at the base of the sandstone mesa
+      const palmCount = 14;
+      for (let p = 0; p < palmCount; p++) {
+        const ang = (p / palmCount) * Math.PI * 1.55 - Math.PI * 0.35;
+        const rad = (54 + (p % 3) * 8) * sc;
+        const px = rm.x + Math.cos(ang) * rad;
+        const pz = rm.z + Math.sin(ang) * rad;
+        const py = this.getGroundHeight(px, pz);
+        if (py < 0.7 || py > 5.8) continue;
+
+        const pSc = 0.85 + ((p + mIdx) % 3) * 0.16;
+        const palm = new THREE.Group();
+        palm.position.set(px, py, pz);
+        palm.scale.setScalar(pSc);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 7.2, 6), palmTrunkMat);
+        trunk.position.y = 3.6;
+        trunk.rotation.z = Math.sin(p + mIdx) * 0.16;
+        palm.add(trunk);
+        for (let f = 0; f < 5; f++) {
+          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.92, 3.6, 4), palmLeafMat);
+          const fAng = (f / 5) * Math.PI * 2;
+          frond.position.set(Math.cos(fAng) * 1.35, 7.0, Math.sin(fAng) * 1.35);
+          frond.rotation.z = Math.PI * 0.42;
+          frond.rotation.y = -fAng;
+          palm.add(frond);
+        }
+        this.addSceneObj(palm);
+        this.registerStaticCollider({
+          id: `mesa_${rm.id}_palm_${p}`,
+          x: px,
+          y: py,
+          z: pz,
+          radius: 0.44 * pSc,
+          height: 7.2 * pSc,
+        });
+      }
+
+      // Landmark beacon chest on the main Redrock Coal Mesa top shelf
+      if (mIdx === 0) {
+        const chestY = this.getGroundHeight(rm.x + 12, rm.z - 12);
+        this.spawnWorldChestDirect('chest_redrock_mesa', rm.x + 12, chestY, rm.z - 12);
+      }
+    });
   }
 
   private buildSunspirePyramid() {
@@ -3337,10 +4438,13 @@ export class Archipelago {
     extra?: {
       villageName?: string;
       personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
-      shopStock?: GuideNpcObject['shopStock'];
-      barterDeals?: GuideNpcObject['barterDeals'];
+      isMerchant?: boolean;
+      greetingLine?: string;
+      conversationLine?: string;
+      offers?: MerchantOffer[];
+      noCollider?: boolean;
     }
-  ) {
+  ): GuideNpcObject {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     g.rotation.y = yaw;
@@ -3374,49 +4478,72 @@ export class Archipelago {
     staff.position.set(0.45, 1.0, 0.14);
     g.add(staff);
 
-    const haloColor = extra?.personality === 'merchant' ? 0xfacc15 : extra?.personality === 'stern' ? 0xf97316 : 0x38bdf8;
+    const haloColor =
+      extra?.isMerchant || extra?.personality === 'merchant'
+        ? 0xfacc15
+        : extra?.personality === 'stern'
+        ? 0xf97316
+        : 0x38bdf8;
     const haloMat = new THREE.MeshBasicMaterial({ color: haloColor, transparent: true, opacity: 0.92 });
     const haloMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), haloMat);
     haloMesh.position.y = 2.38;
     g.add(haloMesh);
 
     this.addSceneObj(g);
-    this.registerStaticCollider({ id: `npc_${id}`, x, y, z, radius: 0.55, height: 2.1 });
-    this.registerGuideNpc({
+    if (!extra?.noCollider) {
+      this.registerStaticCollider({ id: `npc_${id}`, x, y, z, radius: 0.55, height: 2.1 });
+    }
+    const obj: GuideNpcObject = {
       id,
       name,
       role,
       villageName: extra?.villageName,
       personality: extra?.personality,
+      isMerchant: extra?.isMerchant,
+      greetingLine: extra?.greetingLine,
+      conversationLine: extra?.conversationLine,
       x,
       y,
       z,
       dialogue,
       nextGoal,
-      shopStock: extra?.shopStock,
-      barterDeals: extra?.barterDeals,
+      offers: extra?.offers,
       mesh: g,
       haloMesh,
-    });
+    };
+    this.registerGuideNpc(obj);
+    return obj;
   }
 
-  private buildVillagePalisade(cx: number, cz: number, radius: number, gateAngle: number, timberMat: THREE.Material) {
+  private buildVillagePalisade(
+    cx: number,
+    cz: number,
+    radius: number,
+    gateAngle: number,
+    timberMat: THREE.Material,
+    extraGateAngles: number[] = []
+  ) {
     const segCount = Math.max(16, Math.round((Math.PI * 2 * radius) / 8.5));
     const fenceGroup = new THREE.Group();
     const postGeo = new THREE.CylinderGeometry(0.28, 0.34, 3.6, 6);
     const railGeo = new THREE.BoxGeometry(8.6, 0.32, 0.28);
+    const allGates = [gateAngle, ...extraGateAngles];
 
     for (let i = 0; i < segCount; i++) {
       const ang = (i / segCount) * Math.PI * 2;
-      let dAng = Math.abs(((ang - gateAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      let dAng = Math.PI;
+      for (let g = 0; g < allGates.length; g++) {
+        const diff = Math.abs(((ang - allGates[g] + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+        if (diff < dAng) dAng = diff;
+      }
       const wx = cx + Math.cos(ang) * radius;
       const wz = cz + Math.sin(ang) * radius;
       const wy = this.getGroundHeight(wx, wz);
       if (wy < 1.0) continue;
 
-      if (dAng < 0.24) {
-        // Single Entrance Archway Pillars flanking the gate path
-        if (Math.abs(dAng - 0.16) < 0.08) {
+      if (dAng < 0.32) {
+        // Wide Entrance Archway Pillars flanking each gate path
+        if (Math.abs(dAng - 0.24) < 0.08) {
           const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 5.2, 7), timberMat);
           pillar.position.set(wx, wy + 2.6, wz);
           fenceGroup.add(pillar);
@@ -4137,7 +5264,7 @@ export class Archipelago {
       const vx = -120;
       const vz = -140;
       const vy = this.getGroundHeight(vx, vz);
-      this.buildVillagePalisade(vx, vz, 58, Math.PI * 0.25, this.sharedCottageTimberMat);
+      this.buildVillagePalisade(vx, vz, 58, Math.PI * 0.25, this.sharedCottageTimberMat, [-Math.PI * 0.38, Math.PI]);
       const villageOffsets: [number, number, number, number, number][] = [
         [-30, -30, 0, 7.2, 6.4],
         [0, -34, 0.02, 7.6, 6.6],
@@ -4200,24 +5327,20 @@ export class Archipelago {
         vz + 5.5,
         0.4,
         0xd97706,
-        'Fair trades only! Sell spare Clubs, Spears, or Bows for Leather & Ingots, or buy Travel Balls and Capture Spheres.',
-        'Find Gold Coin Stashes in abandoned villages to stock up on Travel Balls!',
+        'Fair trades only! Bring rocks, sticks, or wood and we will swap evenly.',
+        'Explore far north past the valley to find Guardian Oasis in the canyon!',
         {
           villageName: 'Green Village',
           personality: 'merchant',
-          shopStock: [
-            { itemKey: 'spheresStandard', label: 'Capture Sphere', priceGold: 22, batchQty: 1 },
-            { itemKey: 'spheresMega', label: 'Mega Sphere', priceGold: 58, batchQty: 1 },
-            { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
-            { itemKey: 'leather', label: 'Leather Hide', priceGold: 18, batchQty: 1 },
-            { itemKey: 'cookedFood', label: 'Cooked Meal', priceGold: 14, batchQty: 1 },
-            { itemKey: 'firstAid', label: 'First-Aid Pack', priceGold: 35, batchQty: 1 },
-          ],
-          barterDeals: [
-            { id: 'pip_club_leather', giveLabel: 'Wooden Club', giveWeaponId: 'club', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 1 },
-            { id: 'pip_spear_leather', giveLabel: 'Stone Spear', giveWeaponId: 'spear', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 3 },
-            { id: 'pip_bow_leather', giveLabel: 'Hunting Bow', giveWeaponId: 'bow', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 6 },
-            { id: 'pip_wood_food', giveLabel: '6x Wood', giveItem: 'wood', giveQty: 6, receiveItem: 'cookedFood', receiveLabel: 'Cooked Meal', receiveQty: 1 },
+          isMerchant: true,
+          greetingLine: 'Good to see you, traveler! Welcome to my Green Village stand.',
+          conversationLine: 'I prepare travel supplies and capture spheres for explorers heading into the wilds.',
+          offers: [
+            { id: 'pip_food', productItem: 'cookedFood', productLabel: 'Cooked Meal', productQty: 1, costItem: 'sticks', costLabel: 'Sticks', costQty: 5 },
+            { id: 'pip_orb', productItem: 'spheresStandard', productLabel: 'Capture Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 10 },
+            { id: 'pip_leather', productItem: 'leather', productLabel: 'Leather Hide', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 8 },
+            { id: 'pip_mega', productItem: 'spheresMega', productLabel: 'Mega Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 18 },
+            { id: 'pip_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
           ],
         }
       );
@@ -4286,22 +5409,20 @@ export class Archipelago {
           sz + 4,
           0,
           0xd97706,
-          'Sunspire Grand Bazaar welcomes peaceful travelers! Beware Sandstone Canyon Keep to the southwest—hostile raiders hold that fortress.',
-          'Explore Sandstone Canyon Keep or search Dustveil Caravanserai for abandoned coin stashes!',
+          'Sunspire Grand Bazaar welcomes peaceful travelers! Beware Sandstone Canyon Keep to the southwest.',
+          'Bring stones, coal, or wood whenever you need desert supplies.',
           {
             villageName: 'Sunspire Grand Bazaar',
-            personality: 'scholar',
-            shopStock: [
-              { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
-              { itemKey: 'spheresUltra', label: 'Ultra Sphere', priceGold: 260, batchQty: 1 },
-              { itemKey: 'ingot', label: 'Refined Ingot', priceGold: 28, batchQty: 1 },
-              { itemKey: 'leather', label: 'Desert Leather', priceGold: 18, batchQty: 1 },
-              { itemKey: 'ancientCivParts', label: 'Ancient Parts', priceGold: 85, batchQty: 1 },
-            ],
-            barterDeals: [
-              { id: 'tariq_rifle_travel', giveLabel: 'Tactical Rifle', giveWeaponId: 'assault_rifle', giveQty: 1, receiveItem: 'spheresTravel', receiveLabel: 'Travel Balls', receiveQty: 7 },
-              { id: 'tariq_handgun_ultra', giveLabel: 'Makeshift Handgun', giveWeaponId: 'handgun', giveQty: 1, receiveItem: 'spheresUltra', receiveLabel: 'Ultra Sphere', receiveQty: 1 },
-              { id: 'tariq_bow_leather', giveLabel: 'Hunting Bow', giveWeaponId: 'bow', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 6 },
+            personality: 'merchant',
+            isMerchant: true,
+            greetingLine: 'Greetings under the desert sun, friend! Welcome to Sunspire Bazaar.',
+            conversationLine: 'I study ancient desert ruins and trade fine tools and spheres with trustworthy travelers.',
+            offers: [
+              { id: 'tariq_leather', productItem: 'leather', productLabel: 'Leather Hide', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 8 },
+              { id: 'tariq_ingot', productItem: 'ingot', productLabel: 'Refined Ingot', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 10 },
+              { id: 'tariq_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
+              { id: 'tariq_ultra', productItem: 'spheresUltra', productLabel: 'Ultra Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 45 },
+              { id: 'tariq_parts', productItem: 'ancientCivParts', productLabel: 'Ancient Parts', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 24 },
             ],
           }
         );
@@ -4394,21 +5515,20 @@ export class Archipelago {
           fz + 12,
           -0.6,
           0x0284c7,
-          'High-altitude expeditions require warm pelts, Travel Balls, and Ultra Spheres. Bring weapons or Aether Shards for fair barter!',
-          'Need Leather or Spheres? Check my alpine trade crate.',
+          'High-altitude expeditions require warm pelts, medicine, and strong spheres.',
+          'Gather stones, sticks, or wood for a fair mountain barter.',
           {
             villageName: 'Frostcrown Alpine Citadel',
             personality: 'merchant',
-            shopStock: [
-              { itemKey: 'spheresTravel', label: 'Travel Ball', priceGold: 95, batchQty: 1 },
-              { itemKey: 'spheresUltra', label: 'Ultra Sphere', priceGold: 260, batchQty: 1 },
-              { itemKey: 'leather', label: 'Warm Leather', priceGold: 18, batchQty: 1 },
-              { itemKey: 'wool', label: 'Insulated Wool', priceGold: 14, batchQty: 1 },
-              { itemKey: 'firstAid', label: 'First-Aid Pack', priceGold: 35, batchQty: 1 },
-            ],
-            barterDeals: [
-              { id: 'freya_shock_leather', giveLabel: 'Shock Baton', giveWeaponId: 'shock_baton', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 15 },
-              { id: 'freya_musket_leather', giveLabel: 'Coarse Musket', giveWeaponId: 'musket', giveQty: 1, receiveItem: 'leather', receiveLabel: 'Leather', receiveQty: 10 },
+            isMerchant: true,
+            greetingLine: 'Stay warm, traveler! Welcome to our alpine supply outpost.',
+            conversationLine: 'I weave insulated wool and prepare mountain spheres for climbers braving the frozen ridge.',
+            offers: [
+              { id: 'freya_aid', productItem: 'firstAid', productLabel: 'First-Aid Pack', productQty: 1, costItem: 'sticks', costLabel: 'Sticks', costQty: 10 },
+              { id: 'freya_wool', productItem: 'wool', productLabel: 'Insulated Wool', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 7 },
+              { id: 'freya_leather', productItem: 'leather', productLabel: 'Warm Leather', productQty: 1, costItem: 'wood', costLabel: 'Wood', costQty: 8 },
+              { id: 'freya_travel', productItem: 'spheresTravel', productLabel: 'Travel Ball', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 25 },
+              { id: 'freya_ultra', productItem: 'spheresUltra', productLabel: 'Ultra Sphere', productQty: 1, costItem: 'stone', costLabel: 'Stone (Rocks)', costQty: 45 },
             ],
           }
         );
@@ -5677,10 +6797,17 @@ export class Archipelago {
       if (STRANGER_CAMPS.some((c) => Math.hypot(x - c.x, z - c.z) < 18.0)) return;
       if (BOSS_CAVES.some((bc) => Math.hypot(x - bc.overworldX, z - bc.overworldZ) < 18.0)) return;
       if (this.caveRoofVolumes.some((cv) => Math.hypot(x - cv.x, z - cv.z) < cv.radius + 3.5)) return;
-      if (Math.hypot(x + 120, z + 140) < 62) return;
+      if (Math.hypot(x + 120, z + 140) < 72) return;
       if (Math.hypot(x + 680, z - 240) < 60) return;
-      if (Math.hypot(x + 52, z + 74) < 46) return;
+      if (Math.hypot(x + 52, z + 74) < 52) return;
       if (Math.hypot(x - 245, z + 245) < 40) return;
+      if (Math.hypot(x - OASIS_SANCTUARY_X, z - OASIS_SANCTUARY_Z) < 175) return;
+      if (REDROCK_MESAS.some((rm) => Math.hypot((x - rm.x) / rm.scale, (z - rm.z) / rm.scale) < 105)) return;
+      if (z > OASIS_SANCTUARY_Z - 10 && z < -115) {
+        const tCorridor = THREE.MathUtils.clamp((z - OASIS_SANCTUARY_Z) / (-140 - OASIS_SANCTUARY_Z), 0, 1);
+        const roadCenterX = THREE.MathUtils.lerp(OASIS_SANCTUARY_X, -120, tCorridor);
+        if (Math.abs(x - roadCenterX) < 58) return;
+      }
       if (Math.abs(x) < 19.5 && z > -10 && z < 60) return;
       if (Math.hypot(x + 8, z - 52) < 15.5) return;
       if (Math.hypot(x + 34, z + 98) < 13 || Math.hypot(x - 46, z + 107) < 13) return;
@@ -5700,7 +6827,7 @@ export class Archipelago {
       visual.scale.setScalar(scaleVar);
       g.add(visual);
 
-      const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, cast = true) => {
+      const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, cast = false) => {
         const m = new THREE.Mesh(geo, mat);
         m.castShadow = cast;
         m.receiveShadow = true;
@@ -5761,7 +6888,7 @@ export class Archipelago {
 
           const flare = addPart(rootFlareGeo, barkMat);
           flare.position.y = 0.34;
-          const trunk = addPart(trunkGeo, barkMat);
+          const trunk = addPart(trunkGeo, barkMat, true);
           trunk.position.y = 2.65;
           const t0 = addPart(pineTier0Geo, matTier0);
           t0.position.y = 3.25;
@@ -5780,7 +6907,7 @@ export class Archipelago {
           const isAmberOak = palettePick === 2;
           const flare = addPart(rootFlareGeo, barkMat);
           flare.position.y = 0.38;
-          const trunk = addPart(trunkGeo, barkMat);
+          const trunk = addPart(trunkGeo, barkMat, true);
           trunk.position.y = 2.55;
           trunk.rotation.z = (hash2D(x, z) - 0.5) * 0.08;
           const cMain = addPart(
@@ -5806,7 +6933,7 @@ export class Archipelago {
         name = 'Apple Tree';
         const flare = addPart(rootFlareGeo, barkMat);
         flare.position.y = 0.34;
-        const trunk = addPart(trunkGeo, barkMat);
+        const trunk = addPart(trunkGeo, barkMat, true);
         trunk.position.y = 1.8;
         const cMain = addPart(oakCrownMainGeo, appleLeafMat);
         cMain.position.set(0, 4.15, 0);
@@ -6452,6 +7579,10 @@ export class Archipelago {
       this.oceanMesh.visible = Math.abs(pz - 48000) >= 350;
     }
 
+    if (this.streamChunkCooldown > 0) {
+      this.streamChunkCooldown = Math.max(0, this.streamChunkCooldown - dt);
+    }
+
     if (playerPos) {
       this.updateStreamedChunks(px, pz);
       if ((this.updateTick & 7) === 0) {
@@ -6577,6 +7708,43 @@ export class Archipelago {
       if (vis) {
         npc.haloMesh.rotation.y = elapsed * 2.0;
         npc.haloMesh.position.y = 2.35 + Math.sin(elapsed * 2.6) * 0.12;
+      }
+    }
+
+    // Animate Oasis waterfall cascade, fountain & peaceful strolling villagers (zero-GC)
+    if (this.oasisWaterfalls.length > 0 && Math.abs(pz - OASIS_SANCTUARY_Z) < 320) {
+      for (let i = 0; i < this.oasisWaterfalls.length; i++) {
+        const wf = this.oasisWaterfalls[i];
+        for (let s = 0; s < wf.streaks.length; s++) {
+          const cycle = ((elapsed * 1.1 + s * 0.21) % 1);
+          wf.streaks[s].position.y = 32 - cycle * 9;
+        }
+        const fScale = 1 + Math.sin(elapsed * 4.5) * 0.06;
+        wf.foam.scale.set(fScale, 1, fScale);
+        const rA = ((elapsed * 0.7) % 1);
+        wf.ringA.scale.setScalar(0.85 + rA * 0.35);
+        const rB = ((elapsed * 0.7 + 0.5) % 1);
+        wf.ringB.scale.setScalar(0.85 + rB * 0.35);
+      }
+      if (this.oasisFountainJet && this.oasisFountainRing) {
+        this.oasisFountainJet.scale.y = 0.9 + Math.sin(elapsed * 5.2) * 0.14;
+        const fr = 0.8 + ((elapsed * 0.65) % 1) * 0.55;
+        this.oasisFountainRing.scale.setScalar(fr);
+      }
+      for (let i = 0; i < this.oasisStrollers.length; i++) {
+        const st = this.oasisStrollers[i];
+        const ang = st.phase + elapsed * st.speed;
+        const nx = st.homeX + Math.cos(ang) * st.rx;
+        const nz = st.homeZ + Math.sin(ang) * st.rz;
+        const vx = -Math.sin(ang) * st.rx;
+        const vz = Math.cos(ang) * st.rz;
+        const yaw = Math.atan2(vx, vz);
+        const bob = Math.abs(Math.sin(elapsed * 5.4 + i)) * 0.07;
+        st.npc.x = nx;
+        st.npc.z = nz;
+        st.npc.y = st.npc.id === 'oasis_villager_3' ? Math.max(st.baseY - 0.4, this.getGroundHeight(nx, nz)) : st.baseY;
+        st.npc.mesh.position.set(nx, st.npc.y + bob, nz);
+        st.npc.mesh.rotation.y = yaw;
       }
     }
 
