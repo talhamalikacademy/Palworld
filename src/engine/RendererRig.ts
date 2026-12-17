@@ -245,8 +245,17 @@ export class RendererRig {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = true;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.15));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.2));
       this.renderer.shadowMap.enabled = true;
+    }
+  }
+
+  public prewarmShaders() {
+    if (this.isSoftwareGl) return;
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Ignore WebGL compile edge cases on restricted contexts
     }
   }
 

@@ -63,6 +63,7 @@ import {
 } from '../services/SaveSystem';
 import { SettingsManager, formatKeyCode } from '../services/SettingsManager';
 import { soundFX } from '../audio/SoundFX';
+import { getAreaGuideAtPos } from '../data/worldGuide';
 
 const _throwOrigin = new THREE.Vector3();
 const _throwVel = new THREE.Vector3();
@@ -214,7 +215,7 @@ export class AetherGameEngine {
   private watchRaiseTimer = 0;
   private sleepingInBed = false;
   private bedSleepTimer = 0;
-  private bedSleepTotalSec = 50;
+  private bedSleepTotalSec = 20;
   private bedSleepHourRate = 0;
   private bedSleepAdvancesNight = true;
   private bedWakePos: { x: number; y: number; z: number } | null = null;
@@ -241,6 +242,9 @@ export class AetherGameEngine {
   private readonly _hudProjVec = new THREE.Vector3();
   private readonly _previewAnchorVec = new THREE.Vector3();
   private idleSaveTimer: number | null = null;
+  private cachedBaseBedsCount = 0;
+  private cachedNearWarmHeal = false;
+  private cachedHasBreedingFarm = false;
 
   // Bound DOM listeners
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -253,6 +257,7 @@ export class AetherGameEngine {
   private onPointerLockChangeBound: () => void;
   private onResizeBound: () => void;
   private onVisibilityChangeBound: () => void;
+  private onWindowBlurBound: () => void;
   private onPageHideBound: () => void;
 
   constructor(container: HTMLElement, onHudUpdate: (hud: GameHudSnapshot) => void) {
@@ -294,17 +299,25 @@ export class AetherGameEngine {
       );
     };
     this.onVisibilityChangeBound = () => {
-      if (document.hidden && this.phase === 'playing') {
-        this.persistState();
+      if (document.hidden) {
+        this.resetTransientInputs();
+        if (this.phase === 'playing') {
+          this.persistState();
+        }
       }
     };
+    this.onWindowBlurBound = () => {
+      this.resetTransientInputs();
+    };
     this.onPageHideBound = () => {
+      this.resetTransientInputs();
       this.persistState();
     };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('blur', this.onWindowBlurBound);
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('pagehide', this.onPageHideBound);
@@ -317,13 +330,20 @@ export class AetherGameEngine {
     canvas.addEventListener('wheel', this.onWheelBound, { passive: true });
     canvas.addEventListener('contextmenu', this.onContextMenuBound);
 
+    this.rig.prewarmShaders();
     this.emitHudSnapshot();
     this.loop();
   }
 
   private syncOuterWorldIfNeeded(px: number, pz: number, force = false) {
     const worldLoaded = this.world.ensureDistantWorldLoaded(px, pz, force);
-    const palsLoaded = this.palAI.ensureOuterIslandPalsLoaded(this.world, px, pz, force);
+    const palsLoaded = this.palAI.ensureOuterIslandPalsLoaded(
+      this.world,
+      px,
+      pz,
+      force,
+      !force && this.world.didWorkThisFrame()
+    );
     if (worldLoaded) {
       this.world.shrines.forEach((s) =>
         this.world.setShrineDiscovered(s.id, this.state.discoveredShrines.includes(s.id))
@@ -752,6 +772,9 @@ export class AetherGameEngine {
 
   private resetTransientInputs() {
     this.keys.clear();
+    this.jumpQueued = false;
+    this.dodgeQueued = false;
+    this.isDraggingLook = false;
     this.isHoldingLmb = false;
     this.lmbHoldTimer = 0;
     this.isHoldingSphereAim = false;
@@ -2432,6 +2455,13 @@ export class AetherGameEngine {
     return null;
   }
 
+  private syncModifierState(e: { shiftKey: boolean }) {
+    if (!e.shiftKey) {
+      this.keys.delete('ShiftLeft');
+      this.keys.delete('ShiftRight');
+    }
+  }
+
   private handleKeyDown(e: KeyboardEvent) {
     if (this.modalOpen || this.phase !== 'playing') return;
     if (this.introActive) {
@@ -2451,7 +2481,30 @@ export class AetherGameEngine {
       }
       return;
     }
-    this.keys.add(e.code);
+    if (
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight'
+    ) {
+      e.preventDefault();
+    }
+    this.syncModifierState(e);
+    const normalizedCode =
+      e.key === 'ArrowLeft'
+        ? 'ArrowLeft'
+        : e.key === 'ArrowRight'
+        ? 'ArrowRight'
+        : e.key === 'ArrowUp'
+        ? 'ArrowUp'
+        : e.key === 'ArrowDown'
+        ? 'ArrowDown'
+        : e.code;
+    this.keys.add(normalizedCode);
 
     if (SettingsManager.isActionCode('jumpGlide', e.code)) {
       e.preventDefault();
@@ -2572,6 +2625,23 @@ export class AetherGameEngine {
 
   private handleKeyUp(e: KeyboardEvent) {
     this.keys.delete(e.code);
+    if (e.code === 'ArrowLeft' || e.code === 'Numpad4' || e.key === 'ArrowLeft') {
+      this.keys.delete('ArrowLeft');
+      this.keys.delete('Numpad4');
+    } else if (e.code === 'ArrowRight' || e.code === 'Numpad6' || e.key === 'ArrowRight') {
+      this.keys.delete('ArrowRight');
+      this.keys.delete('Numpad6');
+    } else if (e.code === 'ArrowUp' || e.code === 'Numpad8' || e.key === 'ArrowUp') {
+      this.keys.delete('ArrowUp');
+      this.keys.delete('Numpad8');
+    } else if (e.code === 'ArrowDown' || e.code === 'Numpad2' || e.key === 'ArrowDown') {
+      this.keys.delete('ArrowDown');
+      this.keys.delete('Numpad2');
+    }
+    if (e.key === 'Shift' || !e.shiftKey) {
+      this.keys.delete('ShiftLeft');
+      this.keys.delete('ShiftRight');
+    }
     if (SettingsManager.isActionCode('interact', e.code) && this.player.isFluffyShield) {
       this.player.isFluffyShield = false;
       this.palAI.setFluffyShieldActive(false, undefined, this.player.position);
@@ -2586,6 +2656,7 @@ export class AetherGameEngine {
   }
 
   private handleMouseDown(e: MouseEvent) {
+    this.syncModifierState(e);
     if (this.modalOpen || this.phase !== 'playing' || this.pendingBossCavePrompt) return;
 
     if (e.button === 2) {
@@ -2691,6 +2762,7 @@ export class AetherGameEngine {
   }
 
   private handleMouseMove(e: MouseEvent) {
+    this.syncModifierState(e);
     if (this.modalOpen || this.phase !== 'playing') return;
     if (this.isPointerLocked) {
       this.player.cameraYaw -= e.movementX * 0.0028;
@@ -2733,8 +2805,10 @@ export class AetherGameEngine {
     );
     if (res.ok) {
       soundFX.playBuild();
-      const pieceName = BUILD_PIECES.find((b) => b.id === this.selectedBuildPiece)?.name ?? 'Structure';
-      this.showBanner(`Placed ${pieceName} Blueprint — Hammer 4x [LMB] or let Camp Pals build!`);
+      const pieceName = BUILD_PIECES.find((b) => b.id === this.selectedBuildPiece)?.name ?? 'Block';
+      this.showBanner(
+        `Blue lines placed for ${pieceName}! Close [B] or walk close & click [Left Click] or press [F] on the blue lines to finish it.`
+      );
       this.persistState();
     } else if (res.reason) {
       this.showBanner(res.reason);
@@ -2850,47 +2924,9 @@ export class AetherGameEngine {
     const hammerRes = this.baseBuilder.hammerStructureNear(
       this.player.position,
       this.player.cameraYaw,
-      Math.max(4.4, wep.range + 1.4)
+      Math.max(4.6, wep.range + 1.5)
     );
-    if (hammerRes.hit && hammerRes.structure) {
-      soundFX.playBuild();
-      this.palAI.spawnBurst(
-        new THREE.Vector3(hammerRes.structure.x, hammerRes.structure.y + 0.9, hammerRes.structure.z),
-        hammerRes.completed ? '#4ade80' : '#38bdf8',
-        hammerRes.completed ? 16 : 7
-      );
-      const pieceName =
-        BUILD_PIECES.find((b) => b.id === hammerRes.structure!.pieceId)?.name ?? 'Structure';
-      if (hammerRes.completed) {
-        const buildXp = hammerRes.structure.pieceId === 'palbox' ? 80 : 30;
-        this.grantXp(buildXp);
-        this.palAI.addDamagePopup(
-          new THREE.Vector3(hammerRes.structure.x, hammerRes.structure.y + 1.6, hammerRes.structure.z),
-          `+${buildXp} XP`,
-          '#facc15',
-          1.15,
-          'BUILT'
-        );
-        this.showBanner(`Built ${pieceName}! (+${buildXp} XP)`);
-        if (hammerRes.structure.pieceId === 'palbox') {
-          const workers = this.state.pals.filter((p) => p.slot === 'base');
-          this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
-          if (!this.completedFirstPalboxBanner) {
-            this.completedFirstPalboxBanner = true;
-            this.showMissionBanner(
-              'completed',
-              'Completed',
-              'Home Camp Established',
-              '[Tab] View Mission Info'
-            );
-          }
-        }
-      } else {
-        this.showBanner(`Hammering ${pieceName} (${hammerRes.progress}/${hammerRes.required})`);
-      }
-      this.persistState();
-      this.updateProximityInteractions();
-      this.emitHudSnapshot();
+    if (this.applyStructureBuildHit(hammerRes)) {
       return;
     }
 
@@ -2941,6 +2977,57 @@ export class AetherGameEngine {
       },
       { woodBonus: wep.woodBonus, stoneBonus: wep.stoneBonus }
     );
+  }
+
+  private applyStructureBuildHit(hammerRes: {
+    hit: boolean;
+    completed: boolean;
+    structure?: { id: string; pieceId: BuildPieceId; x: number; y: number; z: number };
+    progress: number;
+    required: number;
+  }): boolean {
+    if (!hammerRes.hit || !hammerRes.structure) return false;
+    soundFX.playBuild();
+    this.palAI.spawnBurst(
+      new THREE.Vector3(hammerRes.structure.x, hammerRes.structure.y + 0.9, hammerRes.structure.z),
+      hammerRes.completed ? '#4ade80' : '#38bdf8',
+      hammerRes.completed ? 16 : 7
+    );
+    const pieceName =
+      BUILD_PIECES.find((b) => b.id === hammerRes.structure!.pieceId)?.name ?? 'Block';
+    if (hammerRes.completed) {
+      const buildXp = hammerRes.structure.pieceId === 'palbox' ? 80 : 30;
+      this.grantXp(buildXp);
+      this.palAI.addDamagePopup(
+        new THREE.Vector3(hammerRes.structure.x, hammerRes.structure.y + 1.6, hammerRes.structure.z),
+        `+${buildXp} XP`,
+        '#facc15',
+        1.15,
+        'BUILT'
+      );
+      this.showBanner(`Finished building ${pieceName}! (+${buildXp} XP)`);
+      if (hammerRes.structure.pieceId === 'palbox') {
+        const workers = this.state.pals.filter((p) => p.slot === 'base');
+        this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+        if (!this.completedFirstPalboxBanner) {
+          this.completedFirstPalboxBanner = true;
+          this.showMissionBanner(
+            'completed',
+            'Completed',
+            'Home Camp Established',
+            '[Tab] View Mission Info'
+          );
+        }
+      }
+    } else {
+      this.showBanner(
+        `Building ${pieceName} (${hammerRes.progress}/${hammerRes.required}) — Click [Left Click] or press [F] again to finish!`
+      );
+    }
+    this.persistState();
+    this.updateProximityInteractions();
+    this.emitHudSnapshot();
+    return true;
   }
 
   private performThrowSphere() {
@@ -3276,11 +3363,11 @@ export class AetherGameEngine {
 
       if (isNightOrEvening) {
         const hoursUntilDawn = hr >= 6 ? 24 - hr + 6 : 6 - hr;
-        this.bedSleepTotalSec = 50;
-        this.bedSleepTimer = 50;
+        this.bedSleepTotalSec = 20;
+        this.bedSleepTimer = 20;
         this.bedSleepAdvancesNight = true;
-        this.bedSleepHourRate = Math.max(0.02, hoursUntilDawn / 50);
-        this.showBanner('Sleeping in Bed — Night will finish at 6:00 AM in 50 seconds...');
+        this.bedSleepHourRate = Math.max(0.02, hoursUntilDawn / 20);
+        this.showBanner('Sleeping in Bed — Night will finish at 6:00 AM in 20 seconds...');
       } else {
         this.bedSleepTotalSec = 8;
         this.bedSleepTimer = 8;
@@ -3404,6 +3491,13 @@ export class AetherGameEngine {
         this.emitHudSnapshot();
       }
       return;
+    }
+    // Hammer & finish nearby incomplete blueprint ("blue lines") via [F] key
+    const nearbyBp = this.baseBuilder.getNearestIncompleteBlueprint(this.player.position, 5.2);
+    if (nearbyBp) {
+      this.player.triggerAttackAnim(1, false);
+      const bpRes = this.baseBuilder.addStructureBuildHit(nearbyBp.id, 1);
+      if (this.applyStructureBuildHit(bpRes)) return;
     }
     // Mount rideable summoned companion (Land Saddle or Sky & Turbo Saddle)
     const comp = this.palAI.getCompanionInfo(this.player.position);
@@ -3636,9 +3730,9 @@ export class AetherGameEngine {
           }
         } else {
           // Day 06:00 -> 21:00 = 15 game hours in 40 real min (2400s)
-          // Night 21:00 -> 06:00 = 9 game hours in 20 real min (1200s)
+          // Night 21:00 -> 06:00 = 9 game hours in 7 real min (420s, within 5–9 min range)
           const isNightClock = prevHour >= 21 || prevHour < 6;
-          const rate = isNightClock ? 9 / 1200 : 15 / 2400;
+          const rate = isNightClock ? 9 / 420 : 15 / 2400;
           const nextHour = (prevHour + dt * rate) % 24;
           this.state.gameHourFloat = nextHour;
 
@@ -3696,8 +3790,8 @@ export class AetherGameEngine {
         if (SettingsManager.isActionCode('moveRight', code) || code === 'ArrowRight') strafe += 1;
         if (SettingsManager.isActionCode('moveLeft', code) || code === 'ArrowLeft') strafe -= 1;
       }
-      fwd += this.touchMoveY;
-      strafe += this.touchMoveX;
+      fwd = THREE.MathUtils.clamp(fwd + this.touchMoveY, -1, 1);
+      strafe = THREE.MathUtils.clamp(strafe + this.touchMoveX, -1, 1);
 
       let sprint = false;
       for (const code of this.keys) {
@@ -4024,6 +4118,16 @@ export class AetherGameEngine {
       if (this.proximityTimer >= 0.1) {
         this.proximityTimer = 0;
         this.updateProximityInteractions();
+        this.cachedBaseBedsCount = this.baseBuilder.getStationsByKind('pal_bed').length;
+        this.cachedHasBreedingFarm = this.baseBuilder.getStationsByKind('breeding_farm').length > 0;
+        this.cachedNearWarmHeal = this.baseBuilder.structures.some(
+          (st) =>
+            (st.pieceId === 'campfire' ||
+              st.pieceId === 'wooden_bed' ||
+              st.pieceId === 'luxury_bed' ||
+              st.pieceId === 'sauna') &&
+            Math.hypot(st.x - this.player.position.x, st.z - this.player.position.z) <= 10
+        );
       }
 
       this.baseBuilder.update(this.elapsed);
@@ -4052,11 +4156,11 @@ export class AetherGameEngine {
       this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
 
       // Breeding Farm pasture egg-laying loop when 2+ Camp Pals live in camp
-      const hasBreedingFarm = this.baseBuilder.getStationsByKind('breeding_farm').length > 0;
-      const aliveBaseWorkers = this.state.pals.filter((p) => p.slot === 'base' && p.hp > 0);
-      if (hasBreedingFarm && aliveBaseWorkers.length >= 2) {
-        this.breedingTimer += dt;
-        if (this.breedingTimer >= 36) {
+      if (this.cachedHasBreedingFarm) {
+        const aliveBaseWorkers = this.state.pals.filter((p) => p.slot === 'base' && p.hp > 0);
+        if (aliveBaseWorkers.length >= 2) {
+          this.breedingTimer += dt;
+          if (this.breedingTimer >= 36) {
           this.breedingTimer = 0;
           const parentA = aliveBaseWorkers[Math.floor(Math.random() * aliveBaseWorkers.length)];
           const parentB = aliveBaseWorkers[Math.floor(Math.random() * aliveBaseWorkers.length)];
@@ -4098,6 +4202,7 @@ export class AetherGameEngine {
             `${specA.name} & ${specB.name} laid a ${spec.name} at the Breeding Farm! Hatch it in an Egg Incubator.`
           );
           this.scheduleAsyncSave();
+          }
         }
       }
 
@@ -4178,16 +4283,8 @@ export class AetherGameEngine {
       }
 
       // Pet recovery: timed gradual heal countdown, 600s KO Pet Box revival timer & passive regen
-      const baseBedsCount = this.baseBuilder.getStationsByKind('pal_bed').length;
-      const nearWarmHeal = this.baseBuilder.structures.some(
-        (st) =>
-          (st.pieceId === 'campfire' ||
-            st.pieceId === 'wooden_bed' ||
-            st.pieceId === 'luxury_bed' ||
-            st.pieceId === 'sauna') &&
-          Math.hypot(st.x - this.player.position.x, st.z - this.player.position.z) <= 10
-      );
-      const healSpeed = nearWarmHeal ? 2.5 : 1.0;
+      const baseBedsCount = this.cachedBaseBedsCount;
+      const healSpeed = this.cachedNearWarmHeal ? 2.5 : 1.0;
 
       for (const p of this.state.pals) {
         if ((p.pendingHealHp ?? 0) > 0 && (p.healTimerSec ?? 0) > 0 && p.hp > 0) {
@@ -4526,7 +4623,7 @@ export class AetherGameEngine {
           this.interactionPrompt = this.sleepingInBed
             ? `Sleeping in Bed (${Math.ceil(this.bedSleepTimer)}s remaining)...`
             : hr >= 18 || hr < 5.95
-            ? '[F] Lie Down & Sleep (Finish Night in 50s)'
+            ? '[F] Lie Down & Sleep (Finish Night in 20s)'
             : '[F] Lie Down & Rest in Bed';
           return;
         }
@@ -4553,10 +4650,10 @@ export class AetherGameEngine {
       }
     }
 
-    const nearestBp = this.baseBuilder.getNearestIncompleteBlueprint(this.player.position, 4.6);
+    const nearestBp = this.baseBuilder.getNearestIncompleteBlueprint(this.player.position, 5.2);
     if (nearestBp) {
-      const bpName = BUILD_PIECES.find((b) => b.id === nearestBp.pieceId)?.name ?? 'Structure';
-      this.interactionPrompt = `[LMB] Hammer ${bpName} Blueprint (${nearestBp.buildProgress ?? 0}/${nearestBp.buildRequired ?? 4})`;
+      const bpName = BUILD_PIECES.find((b) => b.id === nearestBp.pieceId)?.name ?? 'Block';
+      this.interactionPrompt = `Blue Lines: Click [Left Click] or press [F] on ${bpName} to craft & finish (${nearestBp.buildProgress ?? 0}/${nearestBp.buildRequired ?? 4})`;
       return;
     }
 
@@ -4868,6 +4965,28 @@ export class AetherGameEngine {
       }
     }
 
+    let nearbyBlueprintScreen: GameHudSnapshot['nearbyBlueprintScreen'] = null;
+    if (this.phase === 'playing') {
+      const nearestBp = this.baseBuilder.getNearestIncompleteBlueprint(this.player.position, 6.2);
+      if (nearestBp) {
+        this._hudProjVec.set(nearestBp.x, nearestBp.y + 1.25, nearestBp.z).project(this.rig.camera);
+        if (this._hudProjVec.z < 1) {
+          const xPct = THREE.MathUtils.clamp((this._hudProjVec.x * 0.5 + 0.5) * 100, 16, 84);
+          const yPct = THREE.MathUtils.clamp((-this._hudProjVec.y * 0.5 + 0.5) * 100, 14, 72);
+          const bpName = BUILD_PIECES.find((b) => b.id === nearestBp.pieceId)?.name ?? 'Block';
+          nearbyBlueprintScreen = {
+            xPct,
+            yPct,
+            pieceName: bpName,
+            progress: nearestBp.buildProgress ?? 0,
+            required: nearestBp.buildRequired ?? 4,
+          };
+        }
+      }
+    }
+
+    const areaGuide = getAreaGuideAtPos(this.player.position.x, this.player.position.z);
+
     this.onHudUpdate({
       phase: this.phase,
       playerName: this.state.appearance.name,
@@ -5046,6 +5165,14 @@ export class AetherGameEngine {
         ? this.getBossCaveGateInfo(this.pendingBossCavePrompt)
         : null,
       buildPreviewScreen,
+      nearbyBlueprintScreen,
+      currentArea: {
+        id: areaGuide.id,
+        name: areaGuide.name,
+        kind: areaGuide.kind,
+        elements: areaGuide.elements,
+        levelRange: areaGuide.levelRange,
+      },
       activeGuide: this.activeGuide
         ? {
             ...this.activeGuide,
@@ -5072,6 +5199,7 @@ export class AetherGameEngine {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('blur', this.onWindowBlurBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);

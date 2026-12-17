@@ -435,14 +435,14 @@ export const SHRINE_CONFIGS: ShrineConfig[] = [
   },
   {
     id: 'shrine_oasis_sanctuary',
-    name: 'Guardian Oasis',
+    name: 'Green Oasis',
     islandId: 'emerald_ruins',
     x: 0,
     z: -565,
   },
   {
     id: 'shrine_redrock_mesa',
-    name: 'Redrock Coal Mesa',
+    name: 'Red Coal Hill',
     islandId: 'emerald_ruins',
     x: 640,
     z: -620,
@@ -453,6 +453,34 @@ export const SHRINE_CONFIGS: ShrineConfig[] = [
     islandId: 'emerald_ruins',
     x: 0,
     z: -1060,
+  },
+  {
+    id: 'shrine_western_waterfall',
+    name: 'Waterfall Ranch',
+    islandId: 'emerald_ruins',
+    x: -248,
+    z: 72,
+  },
+  {
+    id: 'shrine_slanted_spire',
+    name: 'Spire Canyon',
+    islandId: 'emerald_ruins',
+    x: -415,
+    z: -162,
+  },
+  {
+    id: 'shrine_west_mesa_isle',
+    name: 'West Sand Isle',
+    islandId: 'emerald_ruins',
+    x: -790,
+    z: -48,
+  },
+  {
+    id: 'shrine_gold_boss_mountain',
+    name: 'Gold Boss Peak',
+    islandId: 'emerald_ruins',
+    x: 158,
+    z: 118,
   },
   {
     id: 'shrine_frostcrown',
@@ -523,7 +551,7 @@ const DESERT_C = getCoreIslandCoords('sunspire_desert', 8200, -2200);
 export const STRANGER_CAMPS: StrangerCampConfig[] = [
   {
     id: 'camp_emerald_east',
-    name: 'East Forest Poacher Compound',
+    name: 'East Forest Camp',
     x: 118,
     z: 42,
     guardCount: 5,
@@ -533,7 +561,7 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   },
   {
     id: 'camp_emerald_west',
-    name: 'West Meadow Poacher Base',
+    name: 'West Grass Camp',
     x: -145,
     z: -62,
     guardCount: 5,
@@ -543,7 +571,7 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   },
   {
     id: 'camp_emerald_north_ruins',
-    name: 'North Fortress Poacher Base',
+    name: 'North Ruin Camp',
     x: -210,
     z: -520,
     guardCount: 6,
@@ -553,7 +581,7 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   },
   {
     id: 'camp_emerald_south',
-    name: 'South Grove Poacher Base',
+    name: 'South Woods Camp',
     x: 260,
     z: 490,
     guardCount: 6,
@@ -563,7 +591,7 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   },
   {
     id: 'camp_desert',
-    name: 'Sunspire Syndicate Cage',
+    name: 'Desert Cage Camp',
     x: DESERT_C.x + 80,
     z: DESERT_C.z + 65,
     guardCount: 4,
@@ -573,7 +601,7 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   },
   {
     id: 'camp_cinder',
-    name: 'Cinderpeak Syndicate Cage',
+    name: 'Volcano Cage Camp',
     x: CINDER_C.x + 75,
     z: CINDER_C.z - 70,
     guardCount: 5,
@@ -583,7 +611,7 @@ export const STRANGER_CAMPS: StrangerCampConfig[] = [
   },
   {
     id: 'camp_frost',
-    name: 'Frostcrown Fortress Jail',
+    name: 'Ice Fort Camp',
     x: FROST_C.x + 75,
     z: FROST_C.z + 75,
     guardCount: 5,
@@ -614,8 +642,8 @@ export interface BossCaveConfig {
 export const BOSS_CAVES: BossCaveConfig[] = [
   {
     id: 'cave_anubis',
-    bossName: 'Sand Guard',
-    title: 'Far-End Emerald Boss Vault',
+    bossName: 'Desert Wolf',
+    title: 'North Vault Arena',
     speciesId: 'anubis',
     level: 34,
     overworldX: 0,
@@ -632,7 +660,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   {
     id: 'cave_mammorest',
     bossName: 'Forest Giant',
-    title: 'Ancient Forest Colossus',
+    title: 'Forest Giant Arena',
     speciesId: 'mammorest',
     level: 32,
     overworldX: -620,
@@ -647,7 +675,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   {
     id: 'cave_anubis_desert',
     bossName: 'Sky Dragon',
-    title: 'Stormwing Canyon Sanctum',
+    title: 'Sky Dragon Arena',
     speciesId: 'sky_dragon',
     level: 44,
     overworldX: DESERT_C.x - 140,
@@ -662,7 +690,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   {
     id: 'cave_sibelyx',
     bossName: 'Gold Lady',
-    title: 'Blizzard Veil Empress',
+    title: 'Gold Lady Arena',
     speciesId: 'sibelyx_primo',
     level: 48,
     overworldX: FROST_C.x - 140,
@@ -677,7 +705,7 @@ export const BOSS_CAVES: BossCaveConfig[] = [
   {
     id: 'cave_cinder',
     bossName: 'Fire Duck',
-    title: 'Obsidian Magma Lord',
+    title: 'Fire Duck Arena',
     speciesId: 'fuack_ignis',
     level: 42,
     overworldX: CINDER_C.x - 140,
@@ -1199,6 +1227,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     cooldown: 0.38,
     isRanged: false,
     requiresWorkbench: false,
+    woodBonus: 1.5,
+    stoneBonus: 1.2,
     element: 'Fire',
     cost: { wood: 3, fiber: 2 },
     summary: 'Lights up pitch-dark nights and Boss Caves! Press [T] anytime to toggle flame.',
@@ -1529,7 +1559,7 @@ export const BUILD_PIECES: BuildPieceSpec[] = [
   },
   {
     id: 'wood_dock',
-    name: 'Waterfront Pier Deck',
+    name: 'Water Dock',
     category: 'Structure',
     width: 3.6,
     height: 0.45,
@@ -1550,7 +1580,7 @@ export const BUILD_PIECES: BuildPieceSpec[] = [
   },
   {
     id: 'stone_pillar',
-    name: 'Carved Pillar',
+    name: 'Stone Pillar',
     category: 'Structure',
     width: 0.6,
     height: 3.0,
@@ -1600,17 +1630,17 @@ export const BUILD_PIECES: BuildPieceSpec[] = [
   },
   {
     id: 'shrine_roof',
-    name: 'Pagoda Eaves Roof',
+    name: 'Pagoda Roof',
     category: 'Structure',
     width: 3.4,
     height: 1.7,
     depth: 3.4,
     cost: { wood: 5, stone: 2 },
-    description: 'Curved dark-tiled traditional Japanese gable roof for grand manor homes.',
+    description: 'Curved dark-tiled traditional roof for grand manor homes.',
   },
   {
     id: 'torii_gate',
-    name: 'Vermilion Torii Gate',
+    name: 'Red Gate',
     category: 'Structure',
     width: 3.8,
     height: 3.6,
@@ -1650,17 +1680,17 @@ export const BUILD_PIECES: BuildPieceSpec[] = [
   },
   {
     id: 'luxury_bed',
-    name: 'American King Bed',
+    name: 'Big King Bed',
     category: 'Bedroom',
     width: 2.4,
     height: 1.45,
     depth: 2.5,
     cost: { wood: 10, fiber: 6, leather: 2 },
-    description: 'Plush American-style King Bed with tufted headboard & pillows. Press F for full rest!',
+    description: 'Plush King Bed with tufted headboard & pillows. Press F for full rest!',
   },
   {
     id: 'drawer_chest',
-    name: '3-Drawer Dresser',
+    name: 'Drawer Chest',
     category: 'Bedroom',
     width: 1.5,
     height: 1.15,
@@ -1846,7 +1876,7 @@ export const BUILD_PIECES: BuildPieceSpec[] = [
   },
   {
     id: 'sauna',
-    name: 'Stone Waterfall Hot Spring',
+    name: 'Hot Spring',
     category: 'Station',
     width: 3.4,
     height: 1.5,
@@ -2452,6 +2482,20 @@ export interface GameHudSnapshot {
     pieceName: string;
     reason: string | null;
   } | null;
+  nearbyBlueprintScreen?: {
+    xPct: number;
+    yPct: number;
+    pieceName: string;
+    progress: number;
+    required: number;
+  } | null;
+  currentArea?: {
+    id: string;
+    name: string;
+    kind: string;
+    elements: ElementType[];
+    levelRange: [number, number];
+  };
   activeGuide?: {
     id: string;
     name: string;

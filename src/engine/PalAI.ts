@@ -30,12 +30,18 @@ import {
   DESERT_OASIS_Z,
   FROST_LAKE_X,
   FROST_LAKE_Z,
+  GOLD_MOUNTAIN_X,
+  GOLD_MOUNTAIN_Z,
   JADE_POND_X,
   JADE_POND_Z,
   OASIS_SANCTUARY_X,
   OASIS_SANCTUARY_Z,
+  SLANTED_SPIRE_X,
+  SLANTED_SPIRE_Z,
   VOLCANO_X,
   VOLCANO_Z,
+  WATERFALL_RANCH_X,
+  WATERFALL_RANCH_Z,
   getBiomeWeights,
   getIslandAtWorldPos,
 } from './worldTerrain';
@@ -165,7 +171,7 @@ function clampWildLevel(
   if (!isAlpha && !TITAN_SPECIES.has(speciesId)) {
     return THREE.MathUtils.clamp(rawLevel, 6, 15);
   }
-  return THREE.MathUtils.clamp(rawLevel, 12, 34);
+  return THREE.MathUtils.clamp(rawLevel, 12, 40);
 }
 
 type ProjectileShape =
@@ -1191,10 +1197,38 @@ export class PalAIManager {
     this.spawnHerdCluster(world, 'knocklem', 2, 230, -260, 16, 22, 12, true);
     this.spawnHerdCluster(world, 'gorirat', 2, 106, -68, 10, 14, 9, true);
     this.spawnHerdCluster(world, 'mossanda_lux', 2, -195, -340, 16, 22, 11, true);
-    // Winged Beakons, Vanwyrms & Ragnahawks soaring across Island 1
+    // Winged Beakons & Vanwyrms soaring across Island 1
     this.spawnAmbientFlyer(world, 'beakon', 12, -240, -180, 38, 18, 0.7);
-    this.spawnAmbientFlyer(world, 'ragnahawk', 14, 240, 160, 42, 20, 2.1);
     this.spawnAmbientFlyer(world, 'vanwyrm', 15, -310, 210, 36, 21, 3.8);
+
+    // Suncrest Boss Peak (Golden Sandstone Mountain at 240, 95) — Flying Bosses & Guards!
+    const gmToWorld = (lx: number, lz: number): [number, number] => [
+      GOLD_MOUNTAIN_X + lx * 0.961 + lz * -0.276,
+      GOLD_MOUNTAIN_Z - lx * -0.276 + lz * 0.961,
+    ];
+    const [b1x, b1z] = gmToWorld(-4, -6);
+    const b1y = Math.max(50, world.getGroundHeight(b1x, b1z));
+    const bossVanwyrm = this.spawnWildPal('vanwyrm', 37, b1x, b1y, b1z, true);
+    bossVanwyrm.respawnTimer = 60;
+
+    const [b2x, b2z] = gmToWorld(10, -2);
+    const b2y = Math.max(50, world.getGroundHeight(b2x, b2z));
+    const bossRagnahawk = this.spawnWildPal('ragnahawk', 35, b2x, b2y, b2z, true);
+    bossRagnahawk.respawnTimer = 60;
+
+    // Tier 3 & West Overhang Winged Sentinels
+    const [g1x, g1z] = gmToWorld(-14, 10);
+    this.spawnWildPal('beakon', 28, g1x, Math.max(36, world.getGroundHeight(g1x, g1z)), g1z, false);
+    const [g2x, g2z] = gmToWorld(22, -6);
+    this.spawnWildPal('vanwyrm', 26, g2x, Math.max(36, world.getGroundHeight(g2x, g2z)), g2z, false);
+    const [g3x, g3z] = gmToWorld(-62, 8);
+    this.spawnWildPal('vanwyrm', 22, g3x, Math.max(12, world.getGroundHeight(g3x, g3z)), g3z, false);
+    const [g4x, g4z] = gmToWorld(30, 8);
+    this.spawnWildPal('ragnahawk', 24, g4x, Math.max(24, world.getGroundHeight(g4x, g4z)), g4z, false);
+
+    // Low-altitude Boss Flyers circling the Golden Summit Pinnacle
+    this.spawnAmbientFlyer(world, 'ragnahawk', 30, GOLD_MOUNTAIN_X, GOLD_MOUNTAIN_Z, 28, 8, 1.1);
+    this.spawnAmbientFlyer(world, 'sky_dragon', 32, GOLD_MOUNTAIN_X, GOLD_MOUNTAIN_Z, 34, 11, 4.2);
     // Nocturnal Night-Only Guardians (hidden cleanly in daylight, glowing at night!)
     this.spawnHerdCluster(world, 'shadow_cat', 2, 76, -98, 7, 11, 9);
     this.spawnHerdCluster(world, 'gloopie', 2, JADE_POND_X - 18, JADE_POND_Z - 22, 7, 11, 8);
@@ -1203,6 +1237,14 @@ export class PalAIManager {
 
     // Winged Sky Wyrm circling Emerald Ridge peak & descending to Jade Pond to drink
     this.spawnSkyDragonPeakToRiver(world, 16, -110, -140, JADE_POND_X + 18, JADE_POND_Z - 14, 26);
+
+    // Western Waterfall Ranch & Turquoise Lagoon Pals (on left side from spawn!)
+    this.spawnHerdCluster(world, 'lamball', 3, WATERFALL_RANCH_X - 40, WATERFALL_RANCH_Z - 15, 2, 4, 8);
+    this.spawnHerdCluster(world, 'chikipi', 3, WATERFALL_RANCH_X - 36, WATERFALL_RANCH_Z - 12, 2, 4, 7);
+    this.spawnHerdCluster(world, 'eikthyrdeer', 2, WATERFALL_RANCH_X - 42, WATERFALL_RANCH_Z - 18, 5, 8, 7);
+    this.spawnHerdCluster(world, 'cattiva', 2, WATERFALL_RANCH_X - 33, WATERFALL_RANCH_Z - 14, 3, 6, 7);
+    this.spawnHerdCluster(world, 'fuack', 3, WATERFALL_RANCH_X + 12, WATERFALL_RANCH_Z + 18, 4, 7, 8);
+    this.spawnAmbientFlyer(world, 'celaray', 5, WATERFALL_RANCH_X + 4, WATERFALL_RANCH_Z + 2, 24, 15, 0.8);
 
     // Starter Island Stranger Jail Camps & Egg Nest Guardians
     this.spawnStrangerGuards(world, false);
@@ -1412,8 +1454,15 @@ export class PalAIManager {
       pushTask(() => this.spawnHerdCluster(world, 'lifmunk', 5, -1180, -960, 10, 15, 18));
       pushTask(() => this.spawnHerdCluster(world, 'melpaca', 3, 340, -340, 10, 15, 12));
       pushTask(() => this.spawnHerdCluster(world, 'jormuntide', 1, 1220, -720, 26, 34, 12, true));
-      // Flying Vanwyrms, Ragnahawks, Sky Dragons & Beakons soaring over Gorge Fortress, Red Canyon, Sakura Shrine & Eastern Citadel
+      // Slanted Jagged Monolith Plain & Coastal SW/W/NW Sandstone Water Island Flyers (Images 2 & 3!)
+      pushTask(() => this.spawnHerdCluster(world, 'foxparks', 3, SLANTED_SPIRE_X + 18, SLANTED_SPIRE_Z + 44, 8, 13, 12));
+      pushTask(() => this.spawnHerdCluster(world, 'fenglope', 2, SLANTED_SPIRE_X - 18, SLANTED_SPIRE_Z + 38, 12, 16, 12, true));
+      pushTask(() => this.spawnHerdCluster(world, 'anubis', 2, SLANTED_SPIRE_X + 4, SLANTED_SPIRE_Z + 12, 18, 24, 10, true));
       pushTask(() => {
+        this.spawnAmbientFlyer(world, 'vanwyrm', 19, -460, 360, 38, 22, 0.5);
+        this.spawnAmbientFlyer(world, 'vanwyrm', 22, -790, -90, 42, 24, 2.1);
+        this.spawnAmbientFlyer(world, 'vanwyrm', 23, -640, -560, 40, 23, 3.8);
+        this.spawnAmbientFlyer(world, 'beakon', 20, SLANTED_SPIRE_X, SLANTED_SPIRE_Z, 44, 26, 1.3);
         this.spawnAmbientFlyer(world, 'vanwyrm', 20, -1650, 880, 42, 20, 0.3);
         this.spawnAmbientFlyer(world, 'vanwyrm', 21, -1620, 910, 34, 24, 3.1);
         this.spawnAmbientFlyer(world, 'ragnahawk', 21, -980, -1550, 46, 22, 1.2);
@@ -1469,7 +1518,13 @@ export class PalAIManager {
     pushTask(() => this.spawnEggGuardiansForWorld(world, true, region));
   }
 
-  public ensureOuterIslandPalsLoaded(world: Archipelago, px: number, pz: number, force = false): boolean {
+  public ensureOuterIslandPalsLoaded(
+    world: Archipelago,
+    px: number,
+    pz: number,
+    force = false,
+    deferWork = false
+  ): boolean {
     if (Math.abs(pz - 48000) < 350 && !force) return false;
 
     const frostC = getCoreIslandCoords('frostcrown', 600, -7800);
@@ -1480,7 +1535,6 @@ export class PalAIManager {
     const dFrost = Math.hypot(px - frostC.x, pz - frostC.z);
     const dCinder = Math.hypot(px - cinderC.x, pz - cinderC.z);
     const dDesert = Math.hypot(px - desertC.x, pz - desertC.z);
-    const originDist = Math.hypot(px, pz);
 
     // 1. Unload distant outer Pal regions (> 5 km) behind the player to keep memory/FPS optimal
     if (Math.abs(pz - 48000) >= 350) {
@@ -1490,9 +1544,10 @@ export class PalAIManager {
       if (dDesert > 5000) this.unloadPalRegion('sunspire_desert');
     }
 
-    // 2. Enqueue regions within 3.8–4.2 km ahead of the player
+    // 2. Enqueue regions within 3.8–4.2 km ahead of the player (keep immediate spawn radius < 160m smooth)
     let queued = false;
-    if (dEmerald < 4200 && originDist >= 220 && !this.loadedPalRegions.has('emerald_outer')) {
+    const originDist = Math.hypot(px, pz);
+    if ((force || originDist >= 160) && dEmerald < 4200 && !this.loadedPalRegions.has('emerald_outer')) {
       this.enqueuePalRegion(world, 'emerald_outer');
       queued = true;
     }
@@ -1509,13 +1564,13 @@ export class PalAIManager {
       queued = true;
     }
 
-    // 3. Execute synchronously only on teleport/restore (force=true); otherwise 1 micro-cluster per frame!
+    // 3. Execute synchronously only on teleport/restore (force=true); otherwise stagger when world builder is idle
     if (force && this.pendingPalTasks.length > 0) {
       while (this.pendingPalTasks.length > 0) {
         this.pendingPalTasks.shift()!.run();
       }
       return true;
-    } else if (this.pendingPalTasks.length > 0) {
+    } else if (!deferWork && this.pendingPalTasks.length > 0) {
       this.pendingPalTasks.shift()!.run();
       return true;
     }
@@ -3498,7 +3553,7 @@ export class PalAIManager {
       const surfaceDist = Math.max(0, centerDist - (node.radius ?? 0.65));
       if (surfaceDist <= maxHarvestDist) {
         const dot = (dx * fwdX + dz * fwdZ) / Math.max(0.01, centerDist);
-        if (dot > -0.1 || surfaceDist <= 2.8) {
+        if (dot > -0.25 || surfaceDist <= 3.0) {
           const score = surfaceDist - dot * 1.6;
           if (score < bestNodeScore) {
             bestNodeScore = score;
@@ -3894,11 +3949,14 @@ export class PalAIManager {
     for (const node of world.harvestNodes) {
       if (node.cooldown > 0 || !node.mesh.visible) continue;
       const dist = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
-      if (dist > 5.2) continue;
-      _projVec.set(node.x, node.y + 1.1, node.z).sub(camera.position).normalize();
+      const surfaceDist = Math.max(0, dist - (node.radius ?? 0.65));
+      if (surfaceDist > 4.8) continue;
+      const isTreeNode = node.kind === 'wood' || node.kind === 'apples';
+      _projVec.set(node.x, node.y + (isTreeNode ? 1.45 : 1.0), node.z).sub(camera.position).normalize();
       const angle = Math.acos(THREE.MathUtils.clamp(_camDir.dot(_projVec), -1, 1));
-      if (angle < 0.42 && dist * (1 + angle * 3.5) < bestScore) {
-        bestScore = dist * (1 + angle * 3.5);
+      const maxAng = surfaceDist < 2.4 ? 0.68 : 0.46;
+      if (angle < maxAng && surfaceDist * (1 + angle * 2.8) < bestScore) {
+        bestScore = surfaceDist * (1 + angle * 2.8);
         best = node;
       }
     }
@@ -4490,6 +4548,15 @@ export class PalAIManager {
       } else if (playerInBaseSafeZone && !p.isRaider) {
         if (p.aiState === 'aggro') p.aiState = 'wander';
       } else {
+        if (
+          p.isAlpha &&
+          p.pos.y > 46 &&
+          Math.hypot(p.pos.x - GOLD_MOUNTAIN_X, p.pos.z - GOLD_MOUNTAIN_Z) < 42 &&
+          distToPlayer < 22 &&
+          Math.abs(p.pos.y - playerPos.y) < 9
+        ) {
+          p.aiState = 'aggro';
+        }
         if (p.isStranger) {
           if (distToPlayer < 24) p.aiState = 'aggro';
           else if (p.aiState === 'aggro' && distToPlayer > 40) p.aiState = 'wander';
@@ -4956,7 +5023,7 @@ export class PalAIManager {
       const followOffsetX = Math.cos(slotAngle + 0.6) * followRadius;
       const followOffsetZ = Math.sin(slotAngle + 0.6) * followRadius;
 
-      if (distToPlayer > 34) {
+      if (distToPlayer > 30) {
         nextCX = playerPos.x + followOffsetX;
         nextCZ = playerPos.z + followOffsetZ;
         c.pos.set(nextCX, playerPos.y, nextCZ);
@@ -5115,7 +5182,7 @@ export class PalAIManager {
           const dz = followZ - c.pos.z;
           const d = Math.hypot(dx, dz);
           if (d > 1.6) {
-            moveSpeed = spec.speed * (d > 7 ? 1.25 : 0.85);
+            moveSpeed = Math.max(d > 7 ? 13.5 : 8.5, spec.speed * (d > 7 ? 1.5 : 1.08));
             c.yaw = Math.atan2(dx, dz);
             nextCX += (dx / d) * moveSpeed * dt;
             nextCZ += (dz / d) * moveSpeed * dt;

@@ -602,7 +602,7 @@ export class PhysicsWorld {
     this.safeTarget.copy(shoulderTarget);
     const shDist = spineOrigin.distanceTo(shoulderTarget);
     if (shDist > 0.05) {
-      const shSteps = 8;
+      const shSteps = 4;
       let safeSh = 1.0;
       for (let i = 1; i <= shSteps; i++) {
         const t = i / shSteps;
@@ -631,9 +631,11 @@ export class PhysicsWorld {
       this.safeTarget.lerpVectors(spineOrigin, shoulderTarget, safeSh);
     }
 
-    // Step 2: Sweep safeTarget -> goal in 48 fine steps
-    const steps = 48;
+    // Step 2: Sweep safeTarget -> goal in 16 steps + 3 binary refinement steps (~3x faster & smoother)
+    const steps = 16;
     let safeT = 1.0;
+    const camRad = indoor.indoors ? 0.24 : 0.36;
+    const camClear = indoor.indoors ? 0.35 : 0.58;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       const sx = THREE.MathUtils.lerp(this.safeTarget.x, goal.x, t);
@@ -648,13 +650,40 @@ export class PhysicsWorld {
           rockCols,
           boxes,
           targetCave,
-          indoor.indoors ? 0.24 : 0.36,
-          indoor.indoors ? 0.35 : 0.58,
+          camRad,
+          camClear,
           indoor.indoors,
           indoor.ceilingY
         )
       ) {
-        safeT = Math.max(0.18, (i - 1.2) / steps);
+        let lo = (i - 1) / steps;
+        let hi = t;
+        for (let b = 0; b < 3; b++) {
+          const mid = (lo + hi) * 0.5;
+          const mx = THREE.MathUtils.lerp(this.safeTarget.x, goal.x, mid);
+          const my = THREE.MathUtils.lerp(this.safeTarget.y, goal.y, mid);
+          const mz = THREE.MathUtils.lerp(this.safeTarget.z, goal.z, mid);
+          if (
+            this.isCameraPointBlocked(
+              mx,
+              my,
+              mz,
+              world,
+              rockCols,
+              boxes,
+              targetCave,
+              camRad,
+              camClear,
+              indoor.indoors,
+              indoor.ceilingY
+            )
+          ) {
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+        safeT = Math.max(0.18, lo);
         break;
       }
     }

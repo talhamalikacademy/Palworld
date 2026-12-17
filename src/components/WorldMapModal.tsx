@@ -1,6 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Globe, Home, LocateFixed, Lock, RotateCcw, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { GameHudSnapshot, ISLANDS, PalSpeciesId, SHRINE_CONFIGS, isIslandLocked } from '../types/aether';
+import {
+  Compass,
+  Globe,
+  Home,
+  LocateFixed,
+  Lock,
+  MapPin,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  ELEMENT_COLORS,
+  ELEMENT_ORDER,
+  ElementType,
+  GameHudSnapshot,
+  ISLANDS,
+  PAL_SPECIES,
+  PAL_SPECIES_LIST,
+  PalSpeciesId,
+  SHRINE_CONFIGS,
+  isIslandLocked,
+} from '../types/aether';
+import { WORLD_AREA_GUIDES, WorldAreaGuide, getAreasForElement, getAreasForSpecies } from '../data/worldGuide';
 import {
   SAKURA_MAP_BOUNDS,
   WORLD_MAP_BOUNDS,
@@ -138,23 +163,39 @@ function ExplorerHandGrip({ side }: { side: 'left' | 'right' }) {
 export function WorldMapModal({
   hud,
   canFastTravel = false,
+  initialSpeciesId = null,
   onFastTravel,
   onClose,
 }: WorldMapModalProps) {
   const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
-  // Default camera matches Sakurajima starter island framing
-  const [cam, setCam] = useState({
-    x: Number(SAKURA_MAP_BOUNDS.centerX),
-    z: Number(SAKURA_MAP_BOUNDS.centerZ),
-    spanX: Number(SAKURA_MAP_BOUNDS.spanX),
+  // Default camera matches Sakurajima starter island framing (or focuses highlighted Pal area if opened from Beastdex)
+  const [cam, setCam] = useState(() => {
+    if (initialSpeciesId) {
+      const areas = getAreasForSpecies(initialSpeciesId);
+      if (areas.length > 0) {
+        return { x: areas[0].x, z: areas[0].z, spanX: 2400 };
+      }
+    }
+    return {
+      x: Number(SAKURA_MAP_BOUNDS.centerX),
+      z: Number(SAKURA_MAP_BOUNDS.centerZ),
+      spanX: Number(SAKURA_MAP_BOUNDS.spanX),
+    };
   });
   const [isDragging, setIsDragging] = useState(false);
   const [unrolled, setUnrolled] = useState(false);
   const [travelWarning, setTravelWarning] = useState<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(() => isWorldMapBaked());
   const [bakePct, setBakePct] = useState(() => getWorldMapBakeProgress());
+
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => Boolean(initialSpeciesId));
+  const [selectedElement, setSelectedElement] = useState<ElementType | 'ALL'>('ALL');
+  const [selectedSpeciesId, setSelectedSpeciesId] = useState<PalSpeciesId | 'ALL'>(
+    () => initialSpeciesId ?? 'ALL'
+  );
+  const [areaSearch, setAreaSearch] = useState('');
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setUnrolled(true));
@@ -163,6 +204,36 @@ export function WorldMapModal({
 
   const travelBalls = hud.inventory.spheresTravel || 0;
   const exploredSet = useMemo(() => new Set(hud.exploredCells), [hud.exploredCells]);
+
+  const matchingAreas = useMemo(() => {
+    let base: WorldAreaGuide[] = WORLD_AREA_GUIDES;
+    if (selectedSpeciesId !== 'ALL') {
+      base = getAreasForSpecies(selectedSpeciesId);
+    } else if (selectedElement !== 'ALL') {
+      base = getAreasForElement(selectedElement);
+    }
+    const q = areaSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((area) => {
+      const islName = ISLANDS.find((i) => i.id === area.islandId)?.name.toLowerCase() ?? '';
+      const palHit = area.palIds.some((pid) => PAL_SPECIES[pid]?.name.toLowerCase().includes(q));
+      const elHit = area.elements.some((el) => el.toLowerCase().includes(q));
+      return (
+        area.name.toLowerCase().includes(q) ||
+        area.kind.toLowerCase().includes(q) ||
+        islName.includes(q) ||
+        palHit ||
+        elHit
+      );
+    });
+  }, [areaSearch, selectedElement, selectedSpeciesId]);
+
+  const highlightedAreaIds = useMemo(
+    () => new Set(matchingAreas.map((a) => a.id)),
+    [matchingAreas]
+  );
+  const isFilterActive =
+    selectedElement !== 'ALL' || selectedSpeciesId !== 'ALL' || areaSearch.trim().length > 0;
 
   const dragRef = useRef<{
     clientX: number;
@@ -271,6 +342,13 @@ export function WorldMapModal({
     setCam((prev) => clampCamera(hud.playerX, hud.playerZ, Math.min(prev.spanX, 1500)));
   }, [clampCamera, hud.playerX, hud.playerZ]);
 
+  const handleFocusArea = useCallback(
+    (area: WorldAreaGuide) => {
+      setCam(clampCamera(area.x, area.z, area.radius > 500 ? 3200 : 1450));
+    },
+    [clampCamera]
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === '1') {
@@ -349,7 +427,7 @@ export function WorldMapModal({
   );
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/35 backdrop-blur-[2px] px-1 sm:px-4 py-2 select-none overflow-hidden">
+    <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/55 px-1 sm:px-4 py-2 select-none overflow-hidden">
       {/* First-Person Held-in-Both-Hands Animated Unfolding Map Stage (zero external box) */}
       <div
         className={`relative flex-1 w-full max-w-[1340px] flex items-center justify-center min-h-0 transition-all duration-300 ease-out origin-bottom ${
@@ -542,6 +620,51 @@ export function WorldMapModal({
                     );
                   })}
 
+                  {/* Element & Area Highlight Rings (shown when filtering by Element, Pal, or Area search) */}
+                  {WORLD_AREA_GUIDES.map((area) => {
+                    if (!isFilterActive && area.shrineId) return null;
+                    if (isFilterActive && !highlightedAreaIds.has(area.id)) return null;
+                    const pt = projectMarker(area.x, area.z);
+                    if (!pt.visible) return null;
+                    const accentEl =
+                      selectedElement !== 'ALL'
+                        ? selectedElement
+                        : selectedSpeciesId !== 'ALL'
+                        ? PAL_SPECIES[selectedSpeciesId]?.element ?? area.elements[0]
+                        : area.elements[0];
+                    const ringColor = accentEl ? ELEMENT_COLORS[accentEl] : '#38bdf8';
+                    return (
+                      <button
+                        key={`guide_${area.id}`}
+                        type="button"
+                        data-map-interactive="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleFocusArea(area);
+                          setGuideOpen(true);
+                        }}
+                        style={{ left: `${pt.leftPct}%`, top: `${pt.topPct}%` }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-auto flex flex-col items-center z-20 cursor-pointer group"
+                      >
+                        <div
+                          className="w-7 h-7 rounded-full border-2 animate-pulse flex items-center justify-center shadow-lg"
+                          style={{
+                            borderColor: ringColor,
+                            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+                          }}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: ringColor }}
+                          />
+                        </div>
+                        <span className="mt-0.5 px-1.5 py-0.5 rounded bg-slate-950/92 border border-white/25 text-[9.5px] font-bold text-white whitespace-nowrap shadow">
+                          {area.name} · {area.elements.slice(0, 2).join('/')}
+                        </span>
+                      </button>
+                    );
+                  })}
+
                   {/* Home Base (Palbox) Diamond Marker */}
                   {palboxPt && palboxPt.visible && (
                     <button
@@ -639,30 +762,231 @@ export function WorldMapModal({
               </div>
             )}
 
-            {/* On-Map Corner Info Badge (Top-Left directly on Parchment) */}
+            {/* On-Map Corner Info Badge + Element & Area Guide Toggle (Top-Left directly on Parchment) */}
             <div
               data-map-interactive="true"
-              className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-amber-200/30 text-[11px] text-amber-100 backdrop-blur-sm shadow-lg"
+              className="absolute top-2.5 left-2.5 z-25 flex flex-col items-start gap-1.5 max-w-[calc(100%-260px)]"
             >
-              <span className="font-bold text-amber-300">{hud.currentIsland.name}</span>
-              <span className="text-slate-400">·</span>
-              <span className="font-mono-num text-slate-200">
-                {Math.round(hud.playerX)}, {Math.round(hud.playerZ)}
-              </span>
-              <span className="text-slate-400">·</span>
-              <span className="font-semibold text-cyan-300">
-                Shrines {hud.discoveredShrines.length}/{SHRINE_CONFIGS.length}
-              </span>
-              <span className="text-slate-400">·</span>
-              <span className={travelBalls > 0 ? 'font-bold text-emerald-300' : 'font-bold text-rose-300'}>
-                Travel Balls {travelBalls}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/92 border border-amber-200/30 text-[11px] text-amber-100 shadow-lg">
+                <span className="font-bold text-amber-300">
+                  {hud.currentArea ? `${hud.currentArea.name} (${hud.currentIsland.name})` : hud.currentIsland.name}
+                </span>
+                <span className="text-slate-400">·</span>
+                <span className="font-mono-num text-slate-200">
+                  {Math.round(hud.playerX)}, {Math.round(hud.playerZ)}
+                </span>
+                <span className="text-slate-400">·</span>
+                <span className="font-semibold text-cyan-300">
+                  Shrines {hud.discoveredShrines.length}/{SHRINE_CONFIGS.length}
+                </span>
+                <span className="text-slate-400">·</span>
+                <span className={travelBalls > 0 ? 'font-bold text-emerald-300' : 'font-bold text-rose-300'}>
+                  Travel Balls {travelBalls}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGuideOpen((v) => !v)}
+                  className={`ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold cursor-pointer border transition-colors ${
+                    guideOpen || isFilterActive
+                      ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                      : 'bg-slate-800/95 text-cyan-200 border-cyan-400/40 hover:bg-slate-700'
+                  }`}
+                >
+                  <Compass className="w-3 h-3" />
+                  <span>{guideOpen ? 'Hide Element Guide' : 'Find Elements & Pets'}</span>
+                </button>
+              </div>
+
+              {/* Quick Element Filter Strip */}
+              <div className="flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/92 border border-white/15 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedElement('ALL');
+                    setSelectedSpeciesId('ALL');
+                  }}
+                  className={`px-2 py-0.5 rounded text-[10.5px] font-bold cursor-pointer transition-colors ${
+                    selectedElement === 'ALL' && selectedSpeciesId === 'ALL'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  All
+                </button>
+                {ELEMENT_ORDER.map((el) => {
+                  const active = selectedElement === el && selectedSpeciesId === 'ALL';
+                  return (
+                    <button
+                      key={el}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSpeciesId('ALL');
+                        setSelectedElement(active ? 'ALL' : el);
+                        if (!active) setGuideOpen(true);
+                      }}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-semibold cursor-pointer border transition-colors ${
+                        active
+                          ? 'bg-white text-slate-950 border-white font-bold'
+                          : 'bg-slate-900/90 text-slate-200 border-white/15 hover:bg-slate-800'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: ELEMENT_COLORS[el] }}
+                      />
+                      <span>{el}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Collapsible Area & Element Locator Drawer */}
+              {guideOpen && (
+                <div className="w-[330px] max-w-[85vw] max-h-[56vh] flex flex-col bg-slate-950/96 border border-cyan-400/35 rounded-xl shadow-2xl overflow-hidden">
+                  <div className="p-2 border-b border-white/10 space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={areaSearch}
+                          onChange={(e) => setAreaSearch(e.target.value)}
+                          placeholder="Search area, village, or pet..."
+                          className="w-full pl-7 pr-2 py-1 rounded bg-slate-900 border border-white/15 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                      <select
+                        value={selectedSpeciesId}
+                        onChange={(e) => {
+                          const val = e.target.value as PalSpeciesId | 'ALL';
+                          setSelectedSpeciesId(val);
+                          if (val !== 'ALL') {
+                            setSelectedElement('ALL');
+                            const first = getAreasForSpecies(val)[0];
+                            if (first) handleFocusArea(first);
+                          }
+                        }}
+                        aria-label="Filter by Pet"
+                        className="max-w-[125px] px-1.5 py-1 rounded bg-slate-900 border border-white/15 text-[11px] text-cyan-200 focus:outline-none focus:border-cyan-400"
+                      >
+                        <option value="ALL">Any Pet</option>
+                        {PAL_SPECIES_LIST.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            {sp.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-300 px-0.5">
+                      <span>
+                        {selectedSpeciesId !== 'ALL'
+                          ? `Where to find ${PAL_SPECIES[selectedSpeciesId]?.name}:`
+                          : selectedElement !== 'ALL'
+                          ? `${selectedElement} Areas (${matchingAreas.length})`
+                          : `All Areas & Villages (${matchingAreas.length})`}
+                      </span>
+                      {isFilterActive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedElement('ALL');
+                            setSelectedSpeciesId('ALL');
+                            setAreaSearch('');
+                          }}
+                          className="text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+                        >
+                          Clear Filter
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto divide-y divide-white/8 p-1.5 space-y-1">
+                    {matchingAreas.map((area) => {
+                      const isl = ISLANDS.find((i) => i.id === area.islandId);
+                      const islLocked = isIslandLocked(area.islandId, hud.defeatedBossCaves ?? []);
+                      const distM = Math.round(Math.hypot(area.x - hud.playerX, area.z - hud.playerZ));
+                      return (
+                        <div
+                          key={area.id}
+                          className="p-2 rounded-lg bg-slate-900/85 hover:bg-slate-800/90 border border-white/8 space-y-1 transition-colors"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-bold text-white truncate">{area.name}</span>
+                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 border border-white/10 shrink-0">
+                                  {area.kind}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                                <span className={islLocked ? 'text-rose-300 font-semibold' : 'text-emerald-300'}>
+                                  {isl?.name}
+                                  {islLocked ? ' (Locked)' : ''}
+                                </span>
+                                <span>·</span>
+                                <span>Lv.{area.levelRange[0]}-{area.levelRange[1]}</span>
+                                <span>·</span>
+                                <span className="font-mono-num text-amber-200">{distM}m away</span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleFocusArea(area)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-[10px] font-bold text-cyan-200 cursor-pointer shrink-0"
+                            >
+                              <MapPin className="w-3 h-3" />
+                              View
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1">
+                            {area.elements.map((el) => (
+                              <span
+                                key={el}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/90 border border-white/10 text-[9.5px] font-semibold text-slate-100"
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: ELEMENT_COLORS[el] }}
+                                />
+                                {el}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="text-[10.5px] text-slate-200 leading-snug">
+                            <span className="text-slate-400 font-semibold">Pets: </span>
+                            {area.palIds
+                              .slice(0, 6)
+                              .map((pid) => PAL_SPECIES[pid]?.name ?? pid)
+                              .join(', ')}
+                          </div>
+
+                          {area.bossLabel && (
+                            <div className="text-[10px] font-semibold text-amber-300">
+                              Boss: {area.bossLabel}
+                            </div>
+                          )}
+
+                          <div className="text-[10px] text-slate-400 leading-snug">{area.tip}</div>
+                        </div>
+                      );
+                    })}
+                    {matchingAreas.length === 0 && (
+                      <div className="p-4 text-center text-xs text-slate-400">
+                        No matching areas found. Try clearing the search filter.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* On-Map Shortcut Controls Directly on Top-Right Corner */}
             <div
               data-map-interactive="true"
-              className="absolute top-2.5 right-2.5 z-20 flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/75 border border-amber-200/30 backdrop-blur-sm shadow-lg"
+              className="absolute top-2.5 right-2.5 z-20 flex flex-wrap items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/90 border border-amber-200/30 shadow-lg"
             >
               <button
                 type="button"
@@ -725,7 +1049,7 @@ export function WorldMapModal({
             </div>
 
             {/* Compact Map Legend & Key Shortcuts Bar directly on Parchment */}
-            <div className="hidden sm:flex items-center gap-3 absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-slate-950/80 border border-amber-200/30 text-[10.5px] text-amber-100 shadow-lg pointer-events-none backdrop-blur-sm whitespace-nowrap">
+            <div className="hidden sm:flex items-center gap-3 absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-slate-950/90 border border-amber-200/30 text-[10.5px] text-amber-100 shadow-lg pointer-events-none whitespace-nowrap">
               <span className="flex items-center gap-1">
                 <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
                 Current Shrine

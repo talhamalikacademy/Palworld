@@ -31,12 +31,18 @@ import {
   DESERT_OASIS_Z,
   FROST_LAKE_X,
   FROST_LAKE_Z,
+  GOLD_MOUNTAIN_X,
+  GOLD_MOUNTAIN_Z,
   OASIS_SANCTUARY_X,
   OASIS_SANCTUARY_Z,
   REDROCK_MESAS,
   SAKURA_CRATERS,
+  SLANTED_SPIRE_X,
+  SLANTED_SPIRE_Z,
   VOLCANO_X,
   VOLCANO_Z,
+  WATERFALL_RANCH_X,
+  WATERFALL_RANCH_Z,
   WORLD_TRAIL_SEGMENTS,
   fbm2D,
   getBiomeWeights,
@@ -360,6 +366,14 @@ export class Archipelago {
   private grassUniforms: { uTime: { value: number } };
   private worldTreeParticles: THREE.Points | null = null;
   private oasisWaterfalls: { streaks: THREE.Mesh[]; foam: THREE.Mesh; ringA: THREE.Mesh; ringB: THREE.Mesh }[] = [];
+  private westernWaterfalls: {
+    streaks: THREE.Mesh[];
+    foam: THREE.Mesh;
+    ringA: THREE.Mesh;
+    ringB: THREE.Mesh;
+    topY: number;
+    dropH: number;
+  }[] = [];
   private oasisFountainJet: THREE.Mesh | null = null;
   private oasisFountainRing: THREE.Mesh | null = null;
   private oasisStrollers: {
@@ -500,6 +514,9 @@ export class Archipelago {
       }
     }
     this.buildEmeraldRuinsLandmarks();
+    this.buildWesternWaterfallRanch();
+    this.buildWesternSlantedSpireCanyon();
+    this.buildGoldenSandstoneBossMountain();
     this.buildCastlesAndVillages(false);
     this.buildCaves(false);
     this.buildBossCaves(false);
@@ -701,9 +718,16 @@ export class Archipelago {
       });
     };
 
-    runStep(() => this.buildRegionHorizonTerrain(region));
-
     if (region === 'emerald_outer') {
+      const quads: [number, number][] = [
+        [-925, -925],
+        [925, -925],
+        [-925, 825],
+        [925, 825],
+      ];
+      for (const [qx, qz] of quads) {
+        runStep(() => this.buildEmeraldHorizonQuadrant(qx, qz));
+      }
       runStep(() => this.buildZephyrWindTurbines());
       runStep(() => this.buildEasternCitadel());
       runStep(() => this.buildSakuraShrineVillage());
@@ -716,14 +740,17 @@ export class Archipelago {
       runStep(() => this.buildOasisCanyonSanctuary());
       runStep(() => this.buildRedrockCoalMesas());
     } else if (region === 'frostcrown') {
+      runStep(() => this.buildRegionHorizonTerrain(region));
       runStep(() => this.buildFrostcrownWorldTree());
       runStep(() => this.buildFrostCrystalSpires());
       runStep(() => this.buildRegionVillage('frostcrown', 'main'));
       runStep(() => this.buildRegionVillage('frostcrown', 'outpost'));
     } else if (region === 'cinderpeak') {
+      runStep(() => this.buildRegionHorizonTerrain(region));
       runStep(() => this.buildCinderpeakVolcanoDetails());
       runStep(() => this.buildRegionVillage('cinderpeak', 'main'));
     } else if (region === 'sunspire_desert') {
+      runStep(() => this.buildRegionHorizonTerrain(region));
       runStep(() => this.buildSunspirePyramid());
       runStep(() => this.buildRegionVillage('sunspire_desert', 'main'));
       runStep(() => this.buildRegionVillage('sunspire_desert', 'outpost'));
@@ -855,7 +882,7 @@ export class Archipelago {
     const cinderC = getCoreIslandCoords('cinderpeak', -7600, 6200);
     const desertC = getCoreIslandCoords('sunspire_desert', 8200, -2200);
 
-    if (Math.hypot(px, pz + 300) < 4200 && Math.hypot(px, pz) >= 200) {
+    if (Math.hypot(px, pz) >= 160 && Math.hypot(px, pz + 300) < 4200) {
       this.enqueueRegion('emerald_outer');
     }
     if (Math.hypot(px - frostC.x, pz - frostC.z) < 4200) {
@@ -901,9 +928,9 @@ export class Archipelago {
       }
     }
 
-    // 2. Enqueue regions within 3.8 km - 4.2 km so new lands stream smoothly while traveling
+    // 2. Enqueue regions within 3.8 km - 4.2 km (keep immediate spawn radius < 160m hitch-free)
     const originDist = Math.hypot(px, pz);
-    if (dEmerald < 4200 && (originDist >= 200 || (force && originDist >= 200 && dFrost > 4200 && dCinder > 4200 && dDesert > 4200))) {
+    if ((force || originDist >= 160) && dEmerald < 4200) {
       this.enqueueRegion('emerald_outer');
     }
     if (dFrost < 4200) {
@@ -925,9 +952,7 @@ export class Archipelago {
           ? 'cinderpeak'
           : dDesert < 4200
           ? 'sunspire_desert'
-          : originDist >= 200
-          ? 'emerald_outer'
-          : null;
+          : 'emerald_outer';
       if (targetRegion) {
         this.enqueueRegion(targetRegion);
         for (let i = 0; i < this.pendingRegionTasks.length; i++) {
@@ -953,6 +978,10 @@ export class Archipelago {
     }
 
     return this.completedRegionsThisFrame;
+  }
+
+  public didWorkThisFrame(): boolean {
+    return this.builtRegionTaskThisFrame;
   }
 
   private insertColliderToGrid(c: CylinderCollider) {
@@ -1426,11 +1455,39 @@ export class Archipelago {
         tmpCol.lerp(_rockCol, oBlend);
       }
 
+      const wDist = Math.hypot(wx - WATERFALL_RANCH_X, wz - WATERFALL_RANCH_Z);
+      if (wDist < 120) {
+        const wBlend = 1 - THREE.MathUtils.smoothstep(wDist, 92, 120);
+        if (wy < 0.25) {
+          _rockCol.setHex(0x16bdd6);
+        } else if (slope > 0.34 || wy > 10.5) {
+          const strata = Math.sin(wy * 1.1 + wx * 0.05) * 0.04;
+          _rockCol.setHex(0x635f64).offsetHSL(0, 0, strata);
+        } else {
+          _rockCol.setHex(0x4c8a32);
+        }
+        tmpCol.lerp(_rockCol, wBlend);
+      }
+
+      const sDist = Math.hypot(wx - SLANTED_SPIRE_X, wz - SLANTED_SPIRE_Z);
+      if (sDist < 148) {
+        const sBlend = 1 - THREE.MathUtils.smoothstep(sDist, 112, 148);
+        if (slope > 0.3 || wy > 11.5) {
+          const strata = Math.sin(wy * 1.2 + wx * 0.04) * 0.045;
+          _rockCol.setHex(0x433e42).offsetHSL(0, 0, strata);
+        } else {
+          const patch = fbm2D(wx * 0.05, wz * 0.05) * 0.06;
+          _rockCol.setHex(0xc4a260).offsetHSL(0, 0, patch - 0.03);
+        }
+        tmpCol.lerp(_rockCol, sBlend);
+      }
+
       for (let m = 0; m < REDROCK_MESAS.length; m++) {
         const rm = REDROCK_MESAS[m];
         const mDist = Math.hypot((wx - rm.x) / rm.scale, (wz - rm.z) / rm.scale);
-        if (mDist < 122) {
-          const mBlend = 1 - THREE.MathUtils.smoothstep(mDist, 92, 122);
+        const maxC = rm.waterIsland ? 142 : 122;
+        if (mDist < maxC) {
+          const mBlend = 1 - THREE.MathUtils.smoothstep(mDist, rm.waterIsland ? 102 : 92, maxC);
           if (wy < 0.65) {
             _rockCol.setHex(0x20b9c4);
           } else if (wy < 2.6) {
@@ -1442,6 +1499,20 @@ export class Archipelago {
           tmpCol.lerp(_rockCol, mBlend);
           break;
         }
+      }
+
+      const gmDist = Math.hypot(wx - GOLD_MOUNTAIN_X, wz - GOLD_MOUNTAIN_Z);
+      if (gmDist < 142) {
+        const gmBlend = 1 - THREE.MathUtils.smoothstep(gmDist, 108, 142);
+        if (wy < 0.35) {
+          _rockCol.setHex(0x20b9c4);
+        } else if (wy < 4.5 && slope < 0.25) {
+          _rockCol.setHex(0xe8d4a6);
+        } else {
+          const strata = Math.sin(wy * 1.35 + wx * 0.03) * 0.05;
+          _rockCol.setHex(slope > 0.34 ? 0xa85f36 : 0xe0b363).offsetHSL(0, 0, strata);
+        }
+        tmpCol.lerp(_rockCol, gmBlend);
       }
 
       colors[i * 3] = tmpCol.r;
@@ -1496,6 +1567,11 @@ export class Archipelago {
     void ISLANDS;
   }
 
+  private buildEmeraldHorizonQuadrant(qx: number, qz: number) {
+    const mesh = this.buildTerrainChunkMesh(qx, qz, 1850, 1850, 52, 52, this.terrainMat, false, -11.5);
+    this.registerTerrainChunk({ cx: qx, cz: qz, mesh });
+  }
+
   private buildRegionHorizonTerrain(region: 'emerald_outer' | 'frostcrown' | 'cinderpeak' | 'sunspire_desert') {
     const mat = this.terrainMat;
     if (region === 'emerald_outer') {
@@ -1506,8 +1582,7 @@ export class Archipelago {
         [925, 825],
       ];
       for (const [qx, qz] of quads) {
-        const mesh = this.buildTerrainChunkMesh(qx, qz, 1850, 1850, 52, 52, mat, false, -11.5);
-        this.registerTerrainChunk({ cx: qx, cz: qz, mesh });
+        this.buildEmeraldHorizonQuadrant(qx, qz);
       }
       return;
     }
@@ -1543,6 +1618,9 @@ export class Archipelago {
       if (Math.hypot(wx - 245, wz + 245) < 42) return true;
       if (Math.hypot(wx + 680, wz - 240) < 64) return true;
       if (Math.hypot(wx - OASIS_SANCTUARY_X, wz - OASIS_SANCTUARY_Z) < 175) return true;
+      if (Math.hypot(wx - WATERFALL_RANCH_X, wz - WATERFALL_RANCH_Z) < 92) return true;
+      if (Math.hypot(wx - SLANTED_SPIRE_X, wz - SLANTED_SPIRE_Z) < 98) return true;
+      if (Math.hypot(wx - GOLD_MOUNTAIN_X, wz - GOLD_MOUNTAIN_Z) < 118) return true;
       if (REDROCK_MESAS.some((rm) => Math.hypot((wx - rm.x) / rm.scale, (wz - rm.z) / rm.scale) < 105)) return true;
       // Clear side jungle on the wide direct South land-approach corridor between Green Village and Guardian Oasis
       if (wz > OASIS_SANCTUARY_Z - 10 && wz < -115) {
@@ -1590,51 +1668,50 @@ export class Archipelago {
             const arch = new THREE.Group();
             arch.position.set(hx, hy, hz);
             arch.rotation.y = villageSeed * Math.PI;
-            const pGeo = new THREE.BoxGeometry(1.4, 5.2, 1.4);
             [-2.4, 2.4].forEach((ox, idx) => {
-              const col = new THREE.Mesh(pGeo, this.sharedStreamRuinMat);
+              const col = new THREE.Mesh(STREAM_SHARED_GEOS.archPillar, this.sharedStreamRuinMat);
               col.position.set(ox, 2.5, 0);
               col.castShadow = false;
               col.receiveShadow = true;
               arch.add(col);
-              const worldCol = new THREE.Vector3(ox, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), arch.rotation.y);
+              _streamTmpVec.set(ox, 0, 0).applyAxisAngle(_streamAxisY, arch.rotation.y);
               colliders.push({
                 id: `chunk_${cx}_${cz}_arch_${h}_${idx}`,
-                x: hx + worldCol.x,
+                x: hx + _streamTmpVec.x,
                 y: hy,
-                z: hz + worldCol.z,
+                z: hz + _streamTmpVec.z,
                 radius: 1.0,
                 height: 5.5,
               });
             });
-            const lintel = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.1, 1.7), this.sharedStreamRuinMat);
+            const lintel = new THREE.Mesh(STREAM_SHARED_GEOS.archLintel, this.sharedStreamRuinMat);
             lintel.position.y = 5.3;
             lintel.castShadow = false;
             arch.add(lintel);
             propGroup.add(arch);
           } else {
-            // Timber-framed Village Cottage
+            // Timber-framed Village Cottage (shared zero-GC geometries)
             const house = new THREE.Group();
             house.position.set(hx, hy, hz);
             house.rotation.y = hash2D(hx, hz) * Math.PI * 2;
-            const body = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.8, 4.8), this.sharedCottageWallMat);
+            const body = new THREE.Mesh(STREAM_SHARED_GEOS.cottageBody, this.sharedCottageWallMat);
             body.position.y = 1.9;
             body.castShadow = false;
             body.receiveShadow = true;
             house.add(body);
-            const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 2.6, 4), this.sharedCottageRoofMat);
+            const roof = new THREE.Mesh(STREAM_SHARED_GEOS.cottageRoof, this.sharedCottageRoofMat);
             roof.position.y = 5.05;
             roof.rotation.y = Math.PI / 4;
             roof.castShadow = false;
             house.add(roof);
-            const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.4, 0.95), this.sharedStreamRuinMat);
+            const chimney = new THREE.Mesh(STREAM_SHARED_GEOS.cottageChimney, this.sharedStreamRuinMat);
             chimney.position.set(1.6, 5.2, -1.0);
             house.add(chimney);
-            const door = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.2, 0.16), this.sharedCottageTimberMat);
+            const door = new THREE.Mesh(STREAM_SHARED_GEOS.cottageDoor, this.sharedCottageTimberMat);
             door.position.set(0, 1.1, 2.44);
             house.add(door);
             [-1.7, 1.7].forEach((wx) => {
-              const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.15), this.sharedWindowGlowMat);
+              const win = new THREE.Mesh(STREAM_SHARED_GEOS.cottageWin, this.sharedWindowGlowMat);
               win.position.set(wx, 2.15, 2.43);
               house.add(win);
             });
@@ -1727,21 +1804,24 @@ export class Archipelago {
           height: hScale,
         });
       } else {
-        // Proportionate Multi-Tier Conifer (never engulfs shrines or houses!)
+        // Proportionate Multi-Tier Conifer (fully choppable & never engulfs shrines or houses!)
         const treeG = new THREE.Group();
         treeG.position.set(rx, ry, rz);
         const s = 0.62 + hash2D(rz, rx) * 0.34;
-        treeG.scale.setScalar(s);
+        const treeVisual = new THREE.Group();
+        treeVisual.scale.setScalar(s);
+        treeG.add(treeVisual);
 
         const trunk = new THREE.Mesh(STREAM_SHARED_GEOS.treeTrunk, this.sharedStreamWoodMat);
         trunk.position.y = 2.8;
         trunk.castShadow = false;
         trunk.receiveShadow = true;
-        treeG.add(trunk);
+        treeVisual.add(trunk);
 
         const variant = i % 5;
         let canopyHex = variant === 2 ? 0x2f632b : variant === 3 ? 0xd46a20 : 0x1a4726;
         let topHex = variant === 2 ? 0xdfb131 : variant === 3 ? 0xebb636 : 0x2f7033;
+        const sakuraMask = isSakuraZone(rx, rz);
         if (variant === 4 && bw.desert <= 0.45) {
           canopyHex = 0x204b3b;
           topHex = 0xeaf3f8;
@@ -1752,7 +1832,7 @@ export class Archipelago {
         } else if (bw.twilight > 0.4) {
           canopyHex = 0x7e22ce;
           topHex = 0xa855f7;
-        } else if (isSakuraZone(rx, rz) > 0.25) {
+        } else if (sakuraMask > 0.25) {
           canopyHex = 0xec4899;
           topHex = 0xf9a8d4;
         } else if (bw.desert > 0.45) {
@@ -1767,7 +1847,7 @@ export class Archipelago {
         const leafMatB = this.getStreamLeafMat(topHex);
         const tiers = [
           { geo: STREAM_SHARED_GEOS.tier0, y: 3.45, m: leafMatA },
-          { geo: STREAM_SHARED_GEOS.tier2, y: 5.55, m: variant === 4 ? leafMatB : leafMatB },
+          { geo: STREAM_SHARED_GEOS.tier2, y: 5.55, m: leafMatB },
         ];
         tiers.forEach((tr, ti) => {
           const cone = new THREE.Mesh(tr.geo, tr.m);
@@ -1776,16 +1856,35 @@ export class Archipelago {
           cone.rotation.y = ti * 0.6;
           cone.castShadow = false;
           cone.receiveShadow = true;
-          treeG.add(cone);
+          treeVisual.add(cone);
         });
         propGroup.add(treeG);
-        colliders.push({
-          id: `chunk_${cx}_${cz}_tree_${i}`,
+
+        const nodeId = `chunk_${cx}_${cz}_tree_${i}`;
+        const hCol: CylinderCollider = {
+          id: `col_${nodeId}`,
+          x: rx,
+          y: ry - 1.1,
+          z: rz,
+          radius: 0.72 * s,
+          height: 7.4 * s + 1.4,
+        };
+        colliders.push(hCol);
+        this.harvestColliderMap.set(nodeId, hCol);
+        this.harvestNodes.push({
+          id: nodeId,
+          name: sakuraMask > 0.25 ? 'Sakura Blossom Tree' : 'Highland Conifer',
+          kind: 'wood',
           x: rx,
           y: ry,
           z: rz,
+          hp: 90,
+          maxHp: 90,
+          cooldown: 0,
+          shakeTimer: 0,
           radius: 0.72 * s,
-          height: 7.4 * s,
+          chunkKey,
+          mesh: treeG,
         });
       }
     }
@@ -1869,7 +1968,7 @@ export class Archipelago {
       for (let m = 0; m < limit; m++) {
         this.buildSingleStreamedChunk(outerMissing[m].cx, outerMissing[m].cz);
       }
-      if (!force) this.streamChunkCooldown = 0.07;
+      if (!force) this.streamChunkCooldown = 0.14;
     }
 
     const missing = outerMissing;
@@ -2608,7 +2707,7 @@ export class Archipelago {
       'These vermilion Torii gates protect Sakura Blossom Village. Rest inside our grand manors or barter weapons with Peddler Mei!',
       'Visit Sovereign World-Tree Overlook to the northeast or seek Anubis upon Goldenpine Peaks.',
       {
-        villageName: 'Sakura Torii Village',
+        villageName: 'Sakura Village',
         personality: 'friendly',
       }
     );
@@ -2624,7 +2723,7 @@ export class Archipelago {
       'These blossoms keep our craft lively. I prepare spheres and medicine by hand.',
       'Bring stone, sticks, or coal anytime for a fair exchange.',
       {
-        villageName: 'Sakura Shrine Village',
+        villageName: 'Sakura Village',
         personality: 'merchant',
         isMerchant: true,
         greetingLine: 'Warm greetings under the sakura petals, traveler! Welcome to my stand.',
@@ -2814,7 +2913,7 @@ export class Archipelago {
       'The harbor tides bring plenty of fish and coastal supplies.',
       'Explore south along the coast to reach Cascade Gorge Fortress.',
       {
-        villageName: 'Coral Tide Resort Cove',
+        villageName: 'Coral Harbor',
         personality: 'merchant',
         isMerchant: true,
         greetingLine: 'Ahoy there, traveler! Welcome down to Coral Tide Harbor.',
@@ -2959,7 +3058,7 @@ export class Archipelago {
       'Our gorge waterwheel powers the forge from dawn until dusk.',
       'Gather stones, coal, or wood if you need forged goods.',
       {
-        villageName: 'Cascade Gorge Fortress',
+        villageName: 'Waterfall Camp',
         personality: 'merchant',
         isMerchant: true,
         greetingLine: 'Good day, builder! Step up from the falls and catch your breath.',
@@ -3304,9 +3403,9 @@ export class Archipelago {
         role: 'Citadel Strategist',
         cloakHex: 0x1d4ed8,
         dialogue:
-          'Strong wild Pals never attack unprovoked—respect them and explore far across Coral Tide Cove, Cascade Gorge Fortress, and Guardian Oasis far to the north!',
+          'Strong wild Pals never attack unprovoked—respect them and explore far across Coral Harbor, Waterfall Camp, and Green Oasis far to the north!',
         nextGoal:
-          'Climb the Citadel Watchtower stairs for the sky chest, or follow the northern canyon trail to Guardian Oasis.',
+          'Climb the Stone Fort stairs for the sky chest, or follow the northern canyon trail to Green Oasis.',
       }
     );
   }
@@ -3867,7 +3966,7 @@ export class Archipelago {
       'This green glasshouse channels cool mist straight from the canyon falls.',
       'Bring stones, coal, or wood anytime for a fair trade.',
       {
-        villageName: 'Guardian Oasis',
+        villageName: 'Green Oasis',
         personality: 'merchant',
         isMerchant: true,
         greetingLine: 'Welcome inside the Oasis Glasshouse, traveler! Feel free to rest out of the desert sun.',
@@ -3920,7 +4019,7 @@ export class Archipelago {
       'Traveling north past Green Village takes plenty of food and spheres.',
       'Collect rocks or sticks outside the canyon and trade fairly here.',
       {
-        villageName: 'Guardian Oasis',
+        villageName: 'Green Oasis',
         personality: 'merchant',
         isMerchant: true,
         greetingLine: 'Hello there, wanderer! Step right inside my shop and make yourself at home.',
@@ -3967,7 +4066,7 @@ export class Archipelago {
       'Everything under the Guardian statue is crafted by hand.',
       'Fair value only—more work means more materials, simple goods cost less.',
       {
-        villageName: 'Guardian Oasis',
+        villageName: 'Green Oasis',
         personality: 'merchant',
         isMerchant: true,
         greetingLine: 'Peace upon you, traveler! Welcome inside the Oasis smithy.',
@@ -4026,10 +4125,10 @@ export class Archipelago {
       OZ + 31,
       -0.35,
       0x0369a1,
-      'Welcome straight into Guardian Oasis! Visit Shopkeeper Zara in the west house, Forgemaster Bilal to the northwest, or Botanist Layla inside the green glasshouse.',
+      'Welcome straight into Green Oasis! Visit Shopkeeper Zara in the west house, Forgemaster Bilal to the northwest, or Botanist Layla inside the green glasshouse.',
       'Step inside any house on the plaza to speak and barter fairly with our merchants.',
       {
-        villageName: 'Guardian Oasis',
+        villageName: 'Green Oasis',
         personality: 'friendly',
       }
     );
@@ -4140,7 +4239,7 @@ export class Archipelago {
         v.line,
         'Speak with the merchants inside our plaza houses whenever you need supplies.',
         {
-          villageName: 'Guardian Oasis',
+          villageName: 'Green Oasis',
           personality: 'friendly',
           noCollider: true,
         }
@@ -4161,14 +4260,1066 @@ export class Archipelago {
     this.spawnWorldChestDirect('chest_oasis_waterfall', OX - 62, 1.9, OZ - 36);
   }
 
+  private buildWesternWaterfallRanch() {
+    const WX = WATERFALL_RANCH_X;
+    const WZ = WATERFALL_RANCH_Z;
+
+    const cliffStoneMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.45,
+      color: 0x6b676c,
+      roughness: 0.92,
+    });
+    const cliffMossMat = new THREE.MeshStandardMaterial({
+      color: 0x3f6e31,
+      roughness: 0.88,
+    });
+    const pondWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x14cde2,
+      emissive: 0x0891b2,
+      emissiveIntensity: 0.42,
+      transparent: true,
+      opacity: 0.84,
+      roughness: 0.14,
+      metalness: 0.1,
+    });
+    const wfSheetMat = new THREE.MeshStandardMaterial({
+      color: 0xbaf2fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.46,
+      transparent: true,
+      opacity: 0.82,
+      roughness: 0.14,
+    });
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.84,
+      roughness: 0.32,
+    });
+    const timberMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0x714b2d,
+      roughness: 0.88,
+    });
+    const plankMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0x916744,
+      roughness: 0.85,
+    });
+    const roofMat = new THREE.MeshStandardMaterial({
+      color: 0x7c3e26,
+      roughness: 0.84,
+    });
+    const barnWallMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0xb98d5c,
+      roughness: 0.86,
+    });
+    const paldiumMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.05,
+      roughness: 0.16,
+      metalness: 0.35,
+    });
+    const palmTrunkMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x7c573c, roughness: 0.9 });
+    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x5c8b34, roughness: 0.78, side: THREE.DoubleSide });
+    const pineLeafA = new THREE.MeshStandardMaterial({ color: 0x245628, roughness: 0.86 });
+    const pineLeafB = new THREE.MeshStandardMaterial({ color: 0x347332, roughness: 0.85 });
+
+    // 1. Bright Turquoise Lagoon Pond & Outflow Stream Water Sheets (y = 0.25)
+    const pondGeo = new THREE.CircleGeometry(28, 36);
+    pondGeo.rotateX(-Math.PI / 2);
+    const pondMesh = new THREE.Mesh(pondGeo, pondWaterMat);
+    pondMesh.position.set(WX + 5, 0.25, WZ + 2);
+    pondMesh.scale.set(1.32, 1, 0.84);
+    pondMesh.receiveShadow = true;
+    this.addSceneObj(pondMesh);
+
+    const streamSegs: [number, number, number, number, number][] = [
+      [WX - 27, WZ + 11, 18, 9.5, -0.35],
+      [WX - 48, WZ + 24, 26, 9.5, -0.62],
+    ];
+    streamSegs.forEach(([sx, sz, len, wid, rotY]) => {
+      const sMesh = new THREE.Mesh(new THREE.PlaneGeometry(len, wid), pondWaterMat);
+      sMesh.rotation.x = -Math.PI / 2;
+      sMesh.rotation.z = rotY;
+      sMesh.position.set(sx, 0.24, sz);
+      this.addSceneObj(sMesh);
+    });
+
+    // 2. Sculpted Multi-Tier Gray-Brown Cliff Backdrop on North/NE Bank + Mossy Top Shelves
+    const cliffLedges: [number, number, number, number, number][] = [
+      [WX - 26, WZ - 32, 18, 24, 15],
+      [WX + 2, WZ - 34, 22, 26, 17],
+      [WX + 34, WZ - 26, 19, 27, 16],
+      [WX + 42, WZ - 6, 14, 14, 12],
+      [WX - 46, WZ - 28, 14, 18, 13],
+    ];
+    cliffLedges.forEach(([lx, lz, w, h, d], idx) => {
+      const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cliffStoneMat);
+      block.position.set(lx, h * 0.45, lz);
+      block.rotation.y = (idx - 2) * 0.12;
+      block.receiveShadow = true;
+      this.addSceneObj(block);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 1.4, d * 0.92), cliffMossMat);
+      cap.position.set(lx, h * 0.92, lz);
+      cap.rotation.y = (idx - 2) * 0.12;
+      this.addSceneObj(cap);
+    });
+
+    // 3. Roaring Cliffside Waterfall at (WX + 26, WZ - 16)
+    const wfGroup = new THREE.Group();
+    wfGroup.position.set(WX + 25, 0, WZ - 15);
+    const wfDropH = 26;
+    const wfTopY = 26.5;
+
+    const wfBackdrop = new THREE.Mesh(new THREE.BoxGeometry(14.5, wfDropH + 1, 3.2), cliffStoneMat);
+    wfBackdrop.position.set(0, wfDropH * 0.5, -2.5);
+    wfGroup.add(wfBackdrop);
+
+    const wfSheet = new THREE.Mesh(new THREE.PlaneGeometry(12.2, wfDropH, 1, 6), wfSheetMat);
+    wfSheet.position.set(0, wfDropH * 0.5, -0.5);
+    wfGroup.add(wfSheet);
+
+    const streaks: THREE.Mesh[] = [];
+    for (let s = 0; s < 5; s++) {
+      const st = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 6.2), foamMat);
+      st.position.set(-4.2 + s * 2.1, wfTopY - s * 3.8, -0.1 + (s % 2) * 0.25);
+      wfGroup.add(st);
+      streaks.push(st);
+    }
+
+    const wfFoam = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.6, 1.8, 16), foamMat);
+    wfFoam.position.set(0, 0.9, 1.8);
+    wfGroup.add(wfFoam);
+
+    const wfRingA = new THREE.Mesh(new THREE.RingGeometry(7.2, 9.6, 22), foamMat);
+    wfRingA.rotation.x = -Math.PI / 2;
+    wfRingA.position.set(0, 0.32, 2.0);
+    const wfRingB = new THREE.Mesh(new THREE.RingGeometry(10.2, 12.4, 22), foamMat);
+    wfRingB.rotation.x = -Math.PI / 2;
+    wfRingB.position.set(0, 0.29, 2.0);
+    wfGroup.add(wfRingA, wfRingB);
+    this.addSceneObj(wfGroup);
+    this.westernWaterfalls.push({
+      streaks,
+      foam: wfFoam,
+      ringA: wfRingA,
+      ringB: wfRingB,
+      topY: wfTopY,
+      dropH: wfDropH - 4,
+    });
+
+    // 4. Weathered Wooden Log Bridge over the Left Outflow Stream (-288, 50)
+    const brX = WX - 33;
+    const brZ = WZ + 12;
+    const brRot = -0.34;
+    const bridgeG = new THREE.Group();
+    bridgeG.position.set(brX, 1.55, brZ);
+    bridgeG.rotation.y = brRot;
+
+    for (let lx = -1.65; lx <= 1.66; lx += 1.1) {
+      const stringer = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 13.2, 8), timberMat);
+      stringer.rotation.x = Math.PI / 2;
+      stringer.position.set(lx, -0.05, 0);
+      bridgeG.add(stringer);
+    }
+    for (let p = 0; p < 12; p++) {
+      const pz = -5.4 + p * 0.98;
+      const plank = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 5.4, 7), plankMat);
+      plank.rotation.z = Math.PI / 2;
+      plank.position.set((p % 2 === 0 ? 0.08 : -0.08), 0.16, pz);
+      bridgeG.add(plank);
+    }
+    [-2.5, 2.5].forEach((px) => {
+      [-5.2, 5.2].forEach((pz) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.2, 6), timberMat);
+        post.position.set(px, 0.52, pz);
+        bridgeG.add(post);
+      });
+    });
+    this.addSceneObj(bridgeG);
+    this.registerWalkableDeck({
+      x: brX,
+      z: brZ,
+      halfW: 2.8,
+      halfD: 6.5,
+      rotY: brRot,
+      startY: 1.78,
+      endY: 1.78,
+    });
+
+    // 5. Split-Rail Fenced Pal Ranch Pen & Timber Homestead Cabin on the Left Bank
+    const rx = WX - 40;
+    const rz = WZ - 14;
+    const ranchY = Math.max(2.7, this.getGroundHeight(rx, rz));
+
+    // Timber Homestead Barn behind the Ranch Yard
+    const barnX = rx - 7;
+    const barnZ = rz - 12;
+    const barnY = Math.max(2.8, this.getGroundHeight(barnX, barnZ));
+    const barnG = new THREE.Group();
+    barnG.position.set(barnX, barnY, barnZ);
+    barnG.rotation.y = 0.28;
+
+    const barnBody = new THREE.Mesh(new THREE.BoxGeometry(11.5, 4.8, 7.6), barnWallMat);
+    barnBody.position.y = 2.4;
+    barnBody.receiveShadow = true;
+    barnG.add(barnBody);
+
+    const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 3.2, 4), roofMat);
+    barnRoof.position.y = 6.2;
+    barnRoof.rotation.y = Math.PI / 4;
+    barnRoof.scale.set(1.22, 1, 0.92);
+    barnG.add(barnRoof);
+
+    const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.2, 0.22), timberMat);
+    barnDoor.position.set(0, 1.6, 3.85);
+    barnG.add(barnDoor);
+
+    const lanternGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xfde047 })
+    );
+    lanternGlow.position.set(2.2, 3.3, 4.1);
+    barnG.add(lanternGlow);
+    this.addSceneObj(barnG);
+    this.addOrientedBuildingBox('waterfall_ranch_barn', barnX, barnY, barnZ, 5.9, 6.2, 3.9, 0.28);
+
+    // Split-Rail Wooden Ranch Enclosure (open gateway facing the pond!)
+    const penHalfW = 10.5;
+    const penHalfD = 7.5;
+    const addFenceSegment = (x1: number, z1: number, x2: number, z2: number) => {
+      const len = Math.hypot(x2 - x1, z2 - z1);
+      const midX = (x1 + x2) * 0.5;
+      const midZ = (z1 + z2) * 0.5;
+      const ang = Math.atan2(x2 - x1, z2 - z1);
+      const fy = Math.max(2.6, this.getGroundHeight(midX, midZ));
+
+      const seg = new THREE.Group();
+      seg.position.set(midX, fy, midZ);
+      seg.rotation.y = ang;
+      [0.48, 0.95].forEach((ry) => {
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, len, 6), plankMat);
+        rail.rotation.x = Math.PI / 2;
+        rail.position.y = ry;
+        seg.add(rail);
+      });
+      const postCount = Math.max(2, Math.round(len / 3.4) + 1);
+      for (let p = 0; p < postCount; p++) {
+        const pz = -len * 0.5 + (p / Math.max(1, postCount - 1)) * len;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.25, 6), timberMat);
+        post.position.set(0, 0.62, pz);
+        seg.add(post);
+      }
+      this.addSceneObj(seg);
+      this.registerStaticCollider({
+        id: `ranch_fence_${Math.round(midX)}_${Math.round(midZ)}`,
+        x: midX,
+        y: fy,
+        z: midZ,
+        radius: 0.45,
+        height: 1.4,
+      });
+    };
+
+    addFenceSegment(rx - penHalfW, rz - penHalfD, rx + penHalfW, rz - penHalfD);
+    addFenceSegment(rx - penHalfW, rz - penHalfD, rx - penHalfW, rz + penHalfD);
+    addFenceSegment(rx + penHalfW, rz - penHalfD, rx + penHalfW, rz + penHalfD);
+    addFenceSegment(rx - penHalfW, rz + penHalfD, rx - 3.0, rz + penHalfD);
+    addFenceSegment(rx + 3.0, rz + penHalfD, rx + penHalfW, rz + penHalfD);
+
+    // Hay Bales & Ranch Feeding Trough inside the yard
+    const trough = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.65, 1.0), timberMat);
+    trough.position.set(rx - 4.5, ranchY + 0.32, rz - 2.2);
+    this.addSceneObj(trough);
+
+    // Coastal Palm Trio behind the Ranch Pen (left silhouette in Image 4!)
+    [
+      [rx - 8, rz - 8, 1.08, 0.14],
+      [rx - 2, rz - 10, 0.96, -0.12],
+      [rx + 4, rz - 8, 0.88, 0.18],
+    ].forEach(([px, pz, pSc, lean], idx) => {
+      const py = Math.max(2.6, this.getGroundHeight(px, pz));
+      const palm = new THREE.Group();
+      palm.position.set(px, py, pz);
+      palm.scale.setScalar(pSc);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.38, 7.6, 6), palmTrunkMat);
+      trunk.position.y = 3.8;
+      trunk.rotation.z = lean;
+      palm.add(trunk);
+      for (let f = 0; f < 6; f++) {
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.8, 4), palmLeafMat);
+        const fAng = (f / 6) * Math.PI * 2;
+        frond.position.set(Math.cos(fAng) * 1.45, 7.4, Math.sin(fAng) * 1.45);
+        frond.rotation.z = Math.PI * 0.42;
+        frond.rotation.y = -fAng;
+        palm.add(frond);
+      }
+      this.addSceneObj(palm);
+      this.registerStaticCollider({
+        id: `ranch_palm_${idx}`,
+        x: px,
+        y: py,
+        z: pz,
+        radius: 0.45 * pSc,
+        height: 7.5 * pSc,
+      });
+    });
+
+    // 6. Glowing Blue Paldium Crystal Ore Nodes along the Turquoise Pond Shoreline!
+    const crystalSpots: [number, number][] = [
+      [WX + 24, WZ + 22], // Iconic glowing foreground crystal rock on right shore
+      [WX - 20, WZ + 8],
+      [WX - 8, WZ - 14],
+      [WX + 34, WZ + 6],
+    ];
+    crystalSpots.forEach(([cx, cz], cIdx) => {
+      const cy = Math.max(1.2, this.getGroundHeight(cx, cz));
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      const baseRock = new THREE.Mesh(STREAM_SHARED_GEOS.boulder, cliffStoneMat);
+      baseRock.scale.set(1.25, 0.68, 1.15);
+      baseRock.position.y = 0.32;
+      cg.add(baseRock);
+      for (let s = 0; s < 4; s++) {
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), paldiumMat);
+        shard.scale.set(0.55, 1.7 + (s % 2) * 0.45, 0.55);
+        shard.position.set((s - 1.5) * 0.38, 0.95, (s % 2 - 0.5) * 0.35);
+        shard.rotation.z = (s - 1.5) * 0.24;
+        shard.rotation.x = (s % 2 - 0.5) * 0.2;
+        cg.add(shard);
+      }
+      const nodeId = `wf_ranch_paldium_${cIdx}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: cx,
+        y: cy - 1.1,
+        z: cz,
+        radius: 1.25,
+        height: 3.4,
+      };
+      this.addSceneObj(cg);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Paldium Crystal Ore',
+        kind: 'aetherShard',
+        x: cx,
+        y: cy,
+        z: cz,
+        hp: 70,
+        maxHp: 70,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: 1.25,
+        mesh: cg,
+      });
+    });
+
+    // 7. Harvestable Highland Conifer Trees framing the cliff top & shoreline
+    const treeSpots: [number, number, number][] = [
+      [WX - 22, WZ - 26, 0.92],
+      [WX - 6, WZ - 30, 0.98],
+      [WX + 10, WZ - 31, 0.9],
+      [WX + 44, WZ - 20, 0.95],
+      [WX - 54, WZ + 6, 0.88],
+      [WX + 46, WZ + 22, 0.9],
+      [WX - 14, WZ + 38, 0.84],
+    ];
+    treeSpots.forEach(([tx, tz, sc], tIdx) => {
+      const ty = this.getGroundHeight(tx, tz);
+      if (ty < 1.2) return;
+      const tg = new THREE.Group();
+      tg.position.set(tx, ty, tz);
+      const tVis = new THREE.Group();
+      tVis.scale.setScalar(sc);
+      tg.add(tVis);
+      const trunk = new THREE.Mesh(STREAM_SHARED_GEOS.treeTrunk, timberMat);
+      trunk.position.y = 2.8;
+      tVis.add(trunk);
+      const c1 = new THREE.Mesh(STREAM_SHARED_GEOS.tier0, pineLeafA);
+      c1.position.y = 3.6;
+      c1.scale.set(1.12, 1.35, 1.12);
+      const c2 = new THREE.Mesh(STREAM_SHARED_GEOS.tier2, pineLeafB);
+      c2.position.y = 5.7;
+      c2.scale.set(1.06, 1.3, 1.06);
+      tVis.add(c1, c2);
+
+      const nodeId = `wf_ranch_tree_${tIdx}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: tx,
+        y: ty - 1.1,
+        z: tz,
+        radius: 0.72 * sc,
+        height: 7.5 * sc + 1.4,
+      };
+      this.addSceneObj(tg);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Highland Conifer',
+        kind: 'wood',
+        x: tx,
+        y: ty,
+        z: tz,
+        hp: 90,
+        maxHp: 90,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: 0.72 * sc,
+        mesh: tg,
+      });
+    });
+
+    // 8. Explorer Reward Chest near the waterfall rock shelf
+    const chY = Math.max(2.2, this.getGroundHeight(WX + 34, WZ - 4));
+    this.spawnWorldChestDirect('chest_western_waterfall', WX + 34, chY, WZ - 4);
+  }
+
+  private buildWesternSlantedSpireCanyon() {
+    const SX = SLANTED_SPIRE_X;
+    const SZ = SLANTED_SPIRE_Z;
+
+    const darkRockMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.55,
+      color: 0x453f43,
+      roughness: 0.92,
+    });
+    const strataRockMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.5,
+      color: 0x5c5351,
+      roughness: 0.9,
+    });
+    const trunkMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0x563928,
+      roughness: 0.92,
+    });
+    const autumnMats = [
+      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.86 }),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.84 }),
+    ];
+
+    // 1. Colossal Slanted Jagged Rock Monolith ("Pride Rock" spire) anchored at (SX - 6, SZ - 36)
+    const mx = SX - 6;
+    const mz = SZ - 36;
+    const baseY = Math.max(6.8, this.getGroundHeight(mx, mz));
+    const spireG = new THREE.Group();
+    spireG.position.set(mx, baseY - 4.0, mz);
+    spireG.rotation.y = 0.24;
+
+    // Massive Craggy Canyon Base Buttresses
+    const baseBlocks: [number, number, number, number, number, number, number][] = [
+      [0, 6, 0, 44, 16, 26, 0.05],
+      [-14, 9, 4, 24, 20, 18, -0.14],
+      [18, 8, -2, 26, 18, 22, 0.12],
+      [6, 14, -4, 30, 14, 18, -0.06],
+    ];
+    baseBlocks.forEach(([bx, by, bz, w, h, d, rz], idx) => {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 1), idx % 2 === 0 ? darkRockMat : strataRockMat);
+      m.position.set(bx, by, bz);
+      m.scale.set(w, h, d);
+      m.rotation.set(0.08, idx * 0.5, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      spireG.add(m);
+    });
+
+    // Dramatic Cantilevered Slanted Stratified Spires soaring upward toward W/SW (-X)!
+    const mainSpire = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 15.5, 68, 7), darkRockMat);
+    mainSpire.position.set(-14, 24, 0);
+    mainSpire.rotation.z = 0.94;
+    mainSpire.scale.set(1.0, 1.0, 0.66);
+    mainSpire.castShadow = true;
+    mainSpire.receiveShadow = true;
+    spireG.add(mainSpire);
+
+    const upperRib = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 11.2, 56, 6), strataRockMat);
+    upperRib.position.set(-10, 19, 6.2);
+    upperRib.rotation.z = 0.98;
+    upperRib.rotation.y = 0.14;
+    upperRib.scale.set(0.95, 1.0, 0.58);
+    upperRib.castShadow = true;
+    spireG.add(upperRib);
+
+    const sideBlade = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 8.8, 44, 6), darkRockMat);
+    sideBlade.position.set(-4, 15, -6.5);
+    sideBlade.rotation.z = 0.88;
+    sideBlade.rotation.y = -0.12;
+    sideBlade.scale.set(0.85, 1.0, 0.55);
+    spireG.add(sideBlade);
+
+    this.addSceneObj(spireG);
+
+    // Solid foundation colliders around the monolith base
+    [
+      [mx - 12, mz + 2, 13, 28],
+      [mx + 8, mz - 2, 15, 28],
+      [mx + 22, mz - 4, 12, 24],
+    ].forEach(([cx, cz, r, h], idx) => {
+      this.registerStaticCollider({
+        id: `slanted_spire_col_${idx}`,
+        x: cx,
+        y: baseY - 2,
+        z: cz,
+        radius: r,
+        height: h,
+      });
+    });
+
+    // 2. Flanking Dark Jagged Canyon Walls on Far West (-X) & North (-Z)
+    const wallCliffs: [number, number, number, number, number][] = [
+      [SX - 68, SZ - 12, 18, 28, 22],
+      [SX - 64, SZ + 26, 16, 22, 18],
+      [SX + 48, SZ - 52, 22, 26, 18],
+    ];
+    wallCliffs.forEach(([wx, wz, rx, ry, rz], idx) => {
+      const wy = Math.max(8, this.getGroundHeight(wx, wz));
+      const cliff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), idx % 2 === 0 ? darkRockMat : strataRockMat);
+      cliff.position.set(wx, wy + ry * 0.25, wz);
+      cliff.scale.set(rx, ry, rz);
+      cliff.rotation.y = idx * 0.7;
+      this.addSceneObj(cliff);
+    });
+
+    // 3. Vibrant Ring of Autumn Crimson & Burnt-Orange Broadleaf Trees around the Plain!
+    const treeRing: [number, number, number][] = [
+      [SX - 44, SZ - 10, 0.92],
+      [SX - 34, SZ - 8, 1.02],
+      [SX - 22, SZ - 12, 0.88],
+      [SX - 8, SZ - 10, 0.96],
+      [SX + 10, SZ - 14, 1.04],
+      [SX + 26, SZ - 12, 0.92],
+      [SX + 40, SZ - 8, 0.98],
+      [SX + 52, SZ + 6, 0.94],
+      [SX + 56, SZ + 24, 0.88],
+      [SX + 48, SZ + 42, 0.95],
+      [SX - 48, SZ + 12, 0.95],
+      [SX - 52, SZ + 30, 1.02],
+      [SX - 46, SZ + 50, 0.9],
+      [SX - 30, SZ + 68, 0.88],
+      [SX + 28, SZ + 66, 0.92],
+      [SX - 58, SZ - 28, 1.05],
+      [SX + 54, SZ - 30, 1.0],
+      [SX + 2, SZ - 62, 0.94],
+    ];
+    treeRing.forEach(([tx, tz, sc], idx) => {
+      const ty = this.getGroundHeight(tx, tz);
+      if (ty < 2.0) return;
+      const tg = new THREE.Group();
+      tg.position.set(tx, ty, tz);
+      const tVis = new THREE.Group();
+      tVis.scale.setScalar(sc);
+      tg.add(tVis);
+
+      const trunk = new THREE.Mesh(STREAM_SHARED_GEOS.treeTrunk, trunkMat);
+      trunk.position.y = 2.6;
+      tVis.add(trunk);
+
+      const matA = autumnMats[idx % autumnMats.length];
+      const matB = autumnMats[(idx + 1) % autumnMats.length];
+      const c1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.95, 1), matA);
+      c1.position.set(0, 5.1, 0);
+      c1.scale.set(1.22, 0.95, 1.18);
+      const c2 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.45, 1), matB);
+      c2.position.set(0.95, 4.65, 0.55);
+      const c3 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.38, 1), matB);
+      c3.position.set(-0.9, 4.8, -0.5);
+      tVis.add(c1, c2, c3);
+
+      const nodeId = `slanted_spire_tree_${idx}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: tx,
+        y: ty - 1.1,
+        z: tz,
+        radius: 0.72 * sc,
+        height: 7.4 * sc + 1.4,
+      };
+      this.addSceneObj(tg);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Crimson Autumn Maple',
+        kind: 'wood',
+        x: tx,
+        y: ty,
+        z: tz,
+        hp: 95,
+        maxHp: 95,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: 0.72 * sc,
+        mesh: tg,
+      });
+    });
+
+    // 4. Scattered Ore & Basalt Boulders on the Golden-Tan Plain
+    const boulders: [number, number, number][] = [
+      [SX - 26, SZ + 28, 1.35],
+      [SX + 22, SZ + 14, 1.28],
+      [SX + 34, SZ + 46, 1.2],
+      [SX - 14, SZ + 52, 1.3],
+      [SX + 4, SZ + 22, 1.18],
+    ];
+    boulders.forEach(([bx, bz, bSc], bIdx) => {
+      const by = this.getGroundHeight(bx, bz);
+      if (by < 2.0) return;
+      const bg = new THREE.Group();
+      bg.position.set(bx, by, bz);
+      const rock = new THREE.Mesh(STREAM_SHARED_GEOS.boulder, bIdx % 2 === 0 ? darkRockMat : strataRockMat);
+      rock.scale.set(bSc * 1.28, bSc * 0.85, bSc * 1.15);
+      rock.position.y = bSc * 0.42;
+      rock.rotation.set(0.2, bIdx * 1.1, 0.15);
+      bg.add(rock);
+
+      const nodeId = `slanted_spire_rock_${bIdx}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: bx,
+        y: by - 1.1,
+        z: bz,
+        radius: bSc * 1.22,
+        height: bSc * 2.0 + 1.4,
+      };
+      this.addSceneObj(bg);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Canyon Iron Boulder',
+        kind: 'stone',
+        x: bx,
+        y: by,
+        z: bz,
+        hp: 75,
+        maxHp: 75,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: bSc * 1.22,
+        mesh: bg,
+      });
+    });
+
+    // 5. Reward Chest tucked at the monolith base
+    const chY = Math.max(6.8, this.getGroundHeight(SX - 8, SZ - 6));
+    this.spawnWorldChestDirect('chest_slanted_spire', SX - 8, chY, SZ - 6);
+  }
+
+  private buildGoldenSandstoneBossMountain() {
+    const GX = GOLD_MOUNTAIN_X;
+    const GZ = GOLD_MOUNTAIN_Z;
+    const cosA = 0.961;
+    const sinA = -0.276;
+    const toWorld = (lx: number, lz: number): [number, number] => [
+      GX + lx * cosA + lz * sinA,
+      GZ - lx * sinA + lz * cosA,
+    ];
+
+    // Shared materials & geometries for smooth 60 FPS rendering
+    const goldSandMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.45,
+      color: 0xe3b667,
+      roughness: 0.88,
+    });
+    const ochreCliffMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.54,
+      color: 0xb6693a,
+      roughness: 0.91,
+    });
+    const deepStrataMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.5,
+      color: 0x8e4b28,
+      roughness: 0.93,
+    });
+    const coalOreMat = new THREE.MeshStandardMaterial({
+      map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.42,
+      color: 0x191d28,
+      roughness: 0.82,
+      metalness: 0.22,
+    });
+    const sunCrystalMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.72,
+      roughness: 0.2,
+      metalness: 0.35,
+    });
+    const ruinStoneMat = new THREE.MeshStandardMaterial({
+      map: getStoneRuinTexture(),
+      color: 0xdcb879,
+      roughness: 0.85,
+    });
+    const flameMat = new THREE.MeshStandardMaterial({
+      color: 0xffedd5,
+      emissive: 0xf97316,
+      emissiveIntensity: 1.5,
+      roughness: 0.3,
+    });
+    const palmTrunkMat = new THREE.MeshStandardMaterial({
+      map: getBarkTexture(),
+      color: 0x7c573c,
+      roughness: 0.9,
+    });
+    const palmLeafMat = new THREE.MeshStandardMaterial({
+      color: 0x4d8c2a,
+      roughness: 0.78,
+      side: THREE.DoubleSide,
+    });
+    const springWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0e7490,
+      emissiveIntensity: 0.34,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.14,
+    });
+
+    const slabGeo = new THREE.CylinderGeometry(1, 1.08, 1, 10);
+    const domeGeo = new THREE.SphereGeometry(1, 14, 10);
+    const strataBlockGeo = new THREE.DodecahedronGeometry(1, 1);
+    const pillarGeo = new THREE.BoxGeometry(1.4, 5.2, 1.4);
+    const brazierBowlGeo = new THREE.CylinderGeometry(0.65, 0.35, 0.55, 8);
+    const flameConeGeo = new THREE.ConeGeometry(0.4, 0.9, 7);
+    const shardGeo = new THREE.ConeGeometry(0.55, 2.2, 5);
+    const palmTrunkGeo = new THREE.CylinderGeometry(0.2, 0.38, 7.2, 6);
+    const palmFrondGeo = new THREE.ConeGeometry(0.92, 3.6, 4);
+
+    // 1. Turquoise Oasis Spring Pool & Surf Ring at the Southern Foothills
+    const springX = GX - 24;
+    const springZ = GZ + 72;
+    const springDisk = new THREE.Mesh(new THREE.CircleGeometry(18.5, 28), springWaterMat);
+    springDisk.rotation.x = -Math.PI / 2;
+    springDisk.position.set(springX, 0.08, springZ);
+    springDisk.receiveShadow = true;
+    this.group.add(springDisk);
+
+    // 2. Sculpted Multi-Tier Golden Sandstone Overhangs & Stratified Ridge Platforms
+    const ledges: { lx: number; lz: number; rx: number; rz: number; h: number; y: number; mat: THREE.Material }[] = [
+      // Sweeping West Sandstone Overhang Wing (matches iconic jutting terrace on the left of Image 2)
+      { lx: -68, lz: 8, rx: 32, rz: 24, h: 5.5, y: 11.8, mat: goldSandMat },
+      { lx: -78, lz: 10, rx: 20, rz: 16, h: 3.4, y: 12.6, mat: ochreCliffMat },
+      // Tier 1 East & South Ridge Buttresses
+      { lx: 64, lz: -6, rx: 28, rz: 22, h: 6.2, y: 11.4, mat: goldSandMat },
+      { lx: 18, lz: 32, rx: 30, rz: 18, h: 5.8, y: 11.6, mat: ochreCliffMat },
+      // Tier 2 Broad Middle Sandstone Overhangs
+      { lx: -28, lz: -8, rx: 22, rz: 17, h: 6.5, y: 24.4, mat: ochreCliffMat },
+      { lx: 38, lz: 4, rx: 22, rz: 18, h: 6.8, y: 24.2, mat: goldSandMat },
+      // Tier 3 Upper Guard Plateau Overhang
+      { lx: 14, lz: -10, rx: 24, rz: 18, h: 6.8, y: 37.2, mat: ochreCliffMat },
+      { lx: -18, lz: -4, rx: 18, rz: 15, h: 6.2, y: 37.5, mat: goldSandMat },
+      // Tier 4 Summit Crown Cap Rim
+      { lx: -2, lz: -6, rx: 22, rz: 18, h: 6.4, y: 50.8, mat: goldSandMat },
+    ];
+    ledges.forEach((l) => {
+      const [wx, wz] = toWorld(l.lx, l.lz);
+      const slab = new THREE.Mesh(slabGeo, l.mat);
+      slab.position.set(wx, l.y, wz);
+      slab.scale.set(l.rx, l.h, l.rz);
+      slab.rotation.y = -0.28;
+      slab.castShadow = false;
+      slab.receiveShadow = true;
+      this.group.add(slab);
+    });
+
+    // Towering Rounded Sandstone Pinnacle Dome crowning the north side of the Summit Arena
+    const [domeX, domeZ] = toWorld(2, -25);
+    const domeBase = new THREE.Mesh(slabGeo, ochreCliffMat);
+    domeBase.position.set(domeX, 55.2, domeZ);
+    domeBase.scale.set(12.2, 8.6, 11.0);
+    domeBase.rotation.y = -0.28;
+    domeBase.castShadow = false;
+    domeBase.receiveShadow = true;
+    this.group.add(domeBase);
+
+    const domeCap = new THREE.Mesh(domeGeo, goldSandMat);
+    domeCap.position.set(domeX, 60.4, domeZ);
+    domeCap.scale.set(11.4, 7.2, 10.2);
+    domeCap.castShadow = false;
+    domeCap.receiveShadow = true;
+    this.group.add(domeCap);
+
+    // Stratified golden/ochre cliff boulder buttresses around the mountain flanks
+    const cliffAccents: [number, number, number, number, number][] = [
+      [-86, 16, 8.5, 6.2, 7.4],
+      [-52, 34, 9.2, 7.5, 7.8],
+      [-12, 46, 8.4, 6.8, 7.2],
+      [48, 30, 9.5, 7.8, 8.0],
+      [84, -4, 9.2, 7.4, 7.6],
+      [62, -38, 8.8, 7.2, 7.4],
+      [-36, -40, 8.6, 7.0, 7.5],
+      [18, -36, 9.4, 8.2, 7.8],
+      [-28, 12, 7.2, 6.4, 6.8],
+      [26, 14, 7.0, 6.2, 6.4],
+    ];
+    cliffAccents.forEach(([lx, lz, sx, sy, sz], idx) => {
+      const [wx, wz] = toWorld(lx, lz);
+      const wy = this.getGroundHeight(wx, wz);
+      const rock = new THREE.Mesh(strataBlockGeo, idx % 2 === 0 ? ochreCliffMat : deepStrataMat);
+      rock.position.set(wx, wy + sy * 0.25, wz);
+      rock.scale.set(sx, sy, sz);
+      rock.rotation.set(idx * 0.25, idx * 0.9, 0.15);
+      rock.castShadow = false;
+      rock.receiveShadow = true;
+      this.group.add(rock);
+    });
+
+    // 3. Ancient Sandstone Pillars & Flame Braziers marking the Switchback Trail & Summit Arena
+    const beaconSpots: [number, number, boolean][] = [
+      [-82, 38, true],
+      [-34, 34, false],
+      [34, 24, true],
+      [34, -18, true],
+      [-14, 6, true],
+      [12, 6, true],
+      [-16, -16, true],
+      [14, -16, true],
+    ];
+    beaconSpots.forEach(([lx, lz, hasFlame], bIdx) => {
+      const [wx, wz] = toWorld(lx, lz);
+      const wy = this.getGroundHeight(wx, wz);
+      if (wy < 2.2) return;
+      const pil = new THREE.Mesh(pillarGeo, ruinStoneMat);
+      const pH = bIdx >= 4 ? 1.0 : 0.85;
+      pil.position.set(wx, wy + 2.4 * pH, wz);
+      pil.scale.set(1, pH, 1);
+      pil.rotation.y = bIdx * 0.4;
+      pil.castShadow = false;
+      pil.receiveShadow = true;
+      this.group.add(pil);
+      this.registerStaticCollider({
+        id: `gold_mtn_pillar_${bIdx}`,
+        x: wx,
+        y: wy - 0.5,
+        z: wz,
+        radius: 0.95,
+        height: 5.5,
+      });
+      if (hasFlame) {
+        const bowl = new THREE.Mesh(brazierBowlGeo, deepStrataMat);
+        bowl.position.set(wx, wy + 5.0 * pH, wz);
+        bowl.castShadow = false;
+        this.group.add(bowl);
+        const flame = new THREE.Mesh(flameConeGeo, flameMat);
+        flame.position.set(wx, wy + 5.65 * pH, wz);
+        flame.castShadow = false;
+        this.group.add(flame);
+      }
+    });
+
+    // 4. Mineable Rich Coal & Sun-Gold Ore Boulders across all sandstone tiers (matching Image 2!)
+    const oreSpots: [number, number, number][] = [
+      [-68, 6, 1.38],
+      [-52, -4, 1.28],
+      [-74, 14, 1.24],
+      [-26, 16, 1.3],
+      [24, 18, 1.32],
+      [54, -8, 1.26],
+      [-22, -16, 1.34],
+      [26, -14, 1.28],
+      [6, 10, 1.35],
+      [-10, -2, 1.25],
+      [18, -6, 1.3],
+      [-8, -14, 1.22],
+      [12, -18, 1.26],
+      [0, 12, 1.32],
+    ];
+    oreSpots.forEach(([lx, lz, oSc], oIdx) => {
+      const [wx, wz] = toWorld(lx, lz);
+      const wy = this.getGroundHeight(wx, wz);
+      if (wy < 6.0) return;
+
+      const boulderG = new THREE.Group();
+      boulderG.position.set(wx, wy, wz);
+      const mainOre = new THREE.Mesh(STREAM_SHARED_GEOS.boulder, coalOreMat);
+      mainOre.scale.set(oSc * 1.3, oSc * 0.94, oSc * 1.18);
+      mainOre.position.y = oSc * 0.45;
+      mainOre.rotation.set(oIdx * 0.35, oIdx * 1.1, 0.18);
+      mainOre.castShadow = false;
+      mainOre.receiveShadow = true;
+      boulderG.add(mainOre);
+
+      const nodeId = `gold_mtn_coal_${oIdx}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: wx,
+        y: wy - 1.0,
+        z: wz,
+        radius: oSc * 1.22,
+        height: oSc * 2.2 + 1.4,
+      };
+      this.group.add(boulderG);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Rich Mountain Coal Vein',
+        kind: 'stone',
+        x: wx,
+        y: wy,
+        z: wz,
+        hp: 85,
+        maxHp: 85,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: oSc * 1.22,
+        mesh: boulderG,
+      });
+    });
+
+    // 5. Glowing Sun-Crystal Clusters on Upper Terraces & Summit Boss Arena
+    const crystalSpots: [number, number][] = [
+      [-16, -20],
+      [16, -18],
+      [-20, 4],
+      [20, 4],
+      [-32, -18],
+      [30, -16],
+    ];
+    crystalSpots.forEach(([lx, lz], cIdx) => {
+      const [wx, wz] = toWorld(lx, lz);
+      const wy = this.getGroundHeight(wx, wz);
+      if (wy < 15.0) return;
+
+      const cg = new THREE.Group();
+      cg.position.set(wx, wy, wz);
+      for (let s = 0; s < 3; s++) {
+        const shard = new THREE.Mesh(shardGeo, sunCrystalMat);
+        shard.position.set((s - 1) * 0.42, 0.9, (s % 2) * 0.28);
+        shard.rotation.z = (s - 1) * 0.24;
+        shard.scale.set(0.85, 1.15 - s * 0.12, 0.85);
+        shard.castShadow = false;
+        cg.add(shard);
+      }
+      const nodeId = `gold_mtn_crystal_${cIdx}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: wx,
+        y: wy - 0.8,
+        z: wz,
+        radius: 1.25,
+        height: 2.8,
+      };
+      this.group.add(cg);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Gold Peak Crystal',
+        kind: 'aetherShard',
+        x: wx,
+        y: wy,
+        z: wz,
+        hp: 70,
+        maxHp: 70,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: 1.25,
+        mesh: cg,
+      });
+    });
+
+    // 6. Tropical Foothill Palm Grove hugging the warm sandy base & turquoise spring (choppable!)
+    const palmCount = 20;
+    for (let p = 0; p < palmCount; p++) {
+      const ang = (p / palmCount) * Math.PI * 1.85 - Math.PI * 0.25;
+      const rad = 76 + (p % 4) * 11;
+      const px = GX + Math.cos(ang) * rad * 1.18;
+      const pz = GZ + Math.sin(ang) * rad * 0.84;
+      const py = this.getGroundHeight(px, pz);
+      if (py < 0.7 || py > 6.8) continue;
+
+      const pSc = 0.85 + (p % 3) * 0.15;
+      const palm = new THREE.Group();
+      palm.position.set(px, py, pz);
+      palm.scale.setScalar(pSc);
+      const trunk = new THREE.Mesh(palmTrunkGeo, palmTrunkMat);
+      trunk.position.y = 3.6;
+      trunk.rotation.z = Math.sin(p * 1.7) * 0.14;
+      trunk.castShadow = false;
+      palm.add(trunk);
+      for (let f = 0; f < 5; f++) {
+        const frond = new THREE.Mesh(palmFrondGeo, palmLeafMat);
+        const fAng = (f / 5) * Math.PI * 2;
+        frond.position.set(Math.cos(fAng) * 1.35, 7.0, Math.sin(fAng) * 1.35);
+        frond.rotation.z = Math.PI * 0.42;
+        frond.rotation.y = -fAng;
+        frond.castShadow = false;
+        palm.add(frond);
+      }
+      const nodeId = `gold_mtn_palm_${p}`;
+      const hCol: CylinderCollider = {
+        id: `col_${nodeId}`,
+        x: px,
+        y: py - 1.0,
+        z: pz,
+        radius: 0.55 * pSc,
+        height: 7.2 * pSc,
+      };
+      this.group.add(palm);
+      this.registerStaticCollider(hCol);
+      this.harvestColliderMap.set(nodeId, hCol);
+      this.registerHarvestNode({
+        id: nodeId,
+        name: 'Golden Shore Palm',
+        kind: 'wood',
+        x: px,
+        y: py,
+        z: pz,
+        hp: 60,
+        maxHp: 60,
+        cooldown: 0,
+        shakeTimer: 0,
+        radius: 0.55 * pSc,
+        mesh: palm,
+      });
+    }
+
+    // 7. Two Treasure Chests: West Wing Overhang Chest & Summit Boss Crown Chest
+    const [c1x, c1z] = toWorld(-66, 10);
+    this.spawnWorldChestDirect('chest_gold_mtn_ledge', c1x, this.getGroundHeight(c1x, c1z), c1z);
+
+    const [c2x, c2z] = toWorld(0, -14);
+    this.spawnWorldChestDirect('chest_gold_mtn_summit', c2x, this.getGroundHeight(c2x, c2z), c2z);
+  }
+
   private buildRedrockCoalMesas() {
     const sandstoneMat = new THREE.MeshStandardMaterial({
       map: getRockAlbedoTexture(),
-      color: 0xc97b50,
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.48,
+      color: 0xcc8258,
       roughness: 0.9,
     });
     const cliffStrataMat = new THREE.MeshStandardMaterial({
       map: getRockAlbedoTexture(),
+      bumpMap: getRockBumpTexture(),
+      bumpScale: 0.52,
       color: 0xa45839,
       roughness: 0.92,
     });
@@ -4187,16 +5338,24 @@ export class Archipelago {
       emissive: 0x0e7490,
       emissiveIntensity: 0.36,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
       roughness: 0.16,
+    });
+    const surfFoamMat = new THREE.MeshStandardMaterial({
+      color: 0xf0fdfa,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 0.32,
+      transparent: true,
+      opacity: 0.56,
+      roughness: 0.35,
     });
 
     REDROCK_MESAS.forEach((rm, mIdx) => {
       const sc = rm.scale;
 
-      // 1. Turquoise shallow lagoon apron hugging the pale sandy shoreline
+      // 1. Turquoise shallow lagoon apron + white shoreline surf ring hugging the pale sandy beach
       const lagoonApron = new THREE.Mesh(
-        new THREE.RingGeometry(56 * sc, 118 * sc, 32),
+        new THREE.RingGeometry(54 * sc, (rm.waterIsland ? 142 : 118) * sc, 36),
         turquoiseShallowMat
       );
       lagoonApron.rotation.x = -Math.PI / 2;
@@ -4204,27 +5363,53 @@ export class Archipelago {
       lagoonApron.receiveShadow = true;
       this.addSceneObj(lagoonApron);
 
-      // 2. Sculpted red-sandstone terrace ledges & summit outcrop cap (matching stepped mesa profile)
+      const foamRim = new THREE.Mesh(
+        new THREE.RingGeometry(60 * sc, 65 * sc, 36),
+        surfFoamMat
+      );
+      foamRim.rotation.x = -Math.PI / 2;
+      foamRim.position.set(rm.x, 0.19, rm.z);
+      this.addSceneObj(foamRim);
+
+      // 2. Sculpted red-sandstone terrace ledges, western overhang shelf & rounded summit dome
       const capX = rm.x + 8 * sc;
       const capZ = rm.z - 20 * sc;
       const capY = this.getGroundHeight(capX, capZ);
       const summitCap = new THREE.Mesh(
-        new THREE.CylinderGeometry(7.2 * sc, 10.5 * sc, 4.6 * sc, 9),
+        new THREE.CylinderGeometry(7.8 * sc, 11.4 * sc, 6.2 * sc, 10),
         cliffStrataMat
       );
-      summitCap.position.set(capX, capY - 1.2 * sc, capZ);
+      summitCap.position.set(capX, capY - 0.8 * sc, capZ);
       summitCap.receiveShadow = true;
       this.addSceneObj(summitCap);
+
+      const upperDome = new THREE.Mesh(
+        new THREE.SphereGeometry(7.6 * sc, 12, 8),
+        sandstoneMat
+      );
+      upperDome.position.set(capX, capY + 1.8 * sc, capZ);
+      upperDome.scale.set(1.05, 0.65, 0.95);
+      upperDome.receiveShadow = true;
+      this.addSceneObj(upperDome);
 
       const lowerRimX = rm.x - 16 * sc;
       const lowerRimZ = rm.z + 4 * sc;
       const lowerRim = new THREE.Mesh(
-        new THREE.CylinderGeometry(11 * sc, 13.5 * sc, 2.6 * sc, 10),
+        new THREE.CylinderGeometry(13.5 * sc, 16.5 * sc, 3.2 * sc, 10),
         sandstoneMat
       );
-      lowerRim.position.set(lowerRimX, 5.8, lowerRimZ);
+      lowerRim.position.set(lowerRimX, 6.4, lowerRimZ);
       lowerRim.receiveShadow = true;
       this.addSceneObj(lowerRim);
+
+      const westOverhang = new THREE.Mesh(
+        new THREE.CylinderGeometry(11.5 * sc, 8.2 * sc, 2.8 * sc, 9),
+        cliffStrataMat
+      );
+      westOverhang.position.set(rm.x - 28 * sc, 6.2, rm.z + 2 * sc);
+      westOverhang.scale.set(1.25, 1.0, 0.9);
+      westOverhang.receiveShadow = true;
+      this.addSceneObj(westOverhang);
 
       // 3. Clusters of Dark Mineable Rich Coal Ore Vein Boulders on the sandstone shelves!
       const oreOffsets: [number, number, number][] = [
@@ -4235,6 +5420,8 @@ export class Archipelago {
         [4, -14, 1.4],
         [14, -12, 1.15],
         [24, 12, 1.25],
+        [-12, -16, 1.28],
+        [18, -2, 1.22],
       ];
       oreOffsets.forEach(([ox, oz, oSc], oIdx) => {
         const wx = rm.x + ox * sc;
@@ -4280,9 +5467,9 @@ export class Archipelago {
       });
 
       // 4. Tropical Palm Grove along the sandy shore at the base of the sandstone mesa
-      const palmCount = 14;
+      const palmCount = 16;
       for (let p = 0; p < palmCount; p++) {
-        const ang = (p / palmCount) * Math.PI * 1.55 - Math.PI * 0.35;
+        const ang = (p / palmCount) * Math.PI * 1.65 - Math.PI * 0.35;
         const rad = (54 + (p % 3) * 8) * sc;
         const px = rm.x + Math.cos(ang) * rad;
         const pz = rm.z + Math.sin(ang) * rad;
@@ -4316,10 +5503,10 @@ export class Archipelago {
         });
       }
 
-      // Landmark beacon chest on the main Redrock Coal Mesa top shelf
-      if (mIdx === 0) {
-        const chestY = this.getGroundHeight(rm.x + 12, rm.z - 12);
-        this.spawnWorldChestDirect('chest_redrock_mesa', rm.x + 12, chestY, rm.z - 12);
+      // Landmark beacon chest on Redrock Coal Mesa & West Sandstone Coal Isle
+      if (mIdx === 0 || rm.id === 'west_mesa_isle') {
+        const chestY = this.getGroundHeight(rm.x + 12 * sc, rm.z - 12 * sc);
+        this.spawnWorldChestDirect(`chest_${rm.id}`, rm.x + 12 * sc, chestY, rm.z - 12 * sc);
       }
     });
   }
@@ -5314,7 +6501,7 @@ export class Archipelago {
         'Welcome to Crossroads Village! Wild Pals are peaceful unless attacked. Explore Coral Tide Cove, Cascade Gorge, or trade with Merchant Pip right beside me!',
         'Next Goal: Visit Eastern Stone Citadel (360, -340) or Coral Tide Resort Cove (1250, -750).',
         {
-          villageName: 'Emerald Crossroads Village',
+          villageName: 'Green Village',
           personality: 'friendly',
         }
       );
@@ -5328,7 +6515,7 @@ export class Archipelago {
         0.4,
         0xd97706,
         'Fair trades only! Bring rocks, sticks, or wood and we will swap evenly.',
-        'Explore far north past the valley to find Guardian Oasis in the canyon!',
+        'Explore far north past the valley to find Green Oasis in the canyon!',
         {
           villageName: 'Green Village',
           personality: 'merchant',
@@ -5412,7 +6599,7 @@ export class Archipelago {
           'Sunspire Grand Bazaar welcomes peaceful travelers! Beware Sandstone Canyon Keep to the southwest.',
           'Bring stones, coal, or wood whenever you need desert supplies.',
           {
-            villageName: 'Sunspire Grand Bazaar',
+            villageName: 'Sand Bazaar',
             personality: 'merchant',
             isMerchant: true,
             greetingLine: 'Greetings under the desert sun, friend! Welcome to Sunspire Bazaar.',
@@ -5518,7 +6705,7 @@ export class Archipelago {
           'High-altitude expeditions require warm pelts, medicine, and strong spheres.',
           'Gather stones, sticks, or wood for a fair mountain barter.',
           {
-            villageName: 'Frostcrown Alpine Citadel',
+            villageName: 'Ice Fort',
             personality: 'merchant',
             isMerchant: true,
             greetingLine: 'Stay warm, traveler! Welcome to our alpine supply outpost.',
@@ -6488,6 +7675,9 @@ export class Archipelago {
           if (Math.hypot(tx - 14, tz - 12) < 7.5) return;
           if (Math.hypot(tx + 38, tz - 46) < 15.5) return;
         }
+        if (Math.hypot(tx - WATERFALL_RANCH_X, tz - WATERFALL_RANCH_Z) < 62) return;
+        if (Math.hypot(tx - SLANTED_SPIRE_X, tz - SLANTED_SPIRE_Z) < 76) return;
+        if (Math.hypot(tx - GOLD_MOUNTAIN_X, tz - GOLD_MOUNTAIN_Z) < 114) return;
         const trailVal = getTrailMask(tx, tz);
         if (trailVal > 0.1) return;
         if (this.caveRoofVolumes.some((cv) => Math.hypot(tx - cv.x, tz - cv.z) < cv.radius + 2.5)) return;
@@ -6802,6 +7992,8 @@ export class Archipelago {
       if (Math.hypot(x + 52, z + 74) < 52) return;
       if (Math.hypot(x - 245, z + 245) < 40) return;
       if (Math.hypot(x - OASIS_SANCTUARY_X, z - OASIS_SANCTUARY_Z) < 175) return;
+      if (Math.hypot(x - WATERFALL_RANCH_X, z - WATERFALL_RANCH_Z) < 92) return;
+      if (Math.hypot(x - SLANTED_SPIRE_X, z - SLANTED_SPIRE_Z) < 98) return;
       if (REDROCK_MESAS.some((rm) => Math.hypot((x - rm.x) / rm.scale, (z - rm.z) / rm.scale) < 105)) return;
       if (z > OASIS_SANCTUARY_Z - 10 && z < -115) {
         const tCorridor = THREE.MathUtils.clamp((z - OASIS_SANCTUARY_Z) / (-140 - OASIS_SANCTUARY_Z), 0, 1);
@@ -7096,6 +8288,7 @@ export class Archipelago {
       if (Math.hypot(tx - 8, tz - 4) < 22) return true;
       if (Math.hypot(tx - 2, tz + 68) < 20) return true;
       if (Math.hypot(tx + 34, tz + 98) < 15 || Math.hypot(tx - 46, tz + 107) < 15) return true;
+      if (Math.hypot(tx - GOLD_MOUNTAIN_X, tz - GOLD_MOUNTAIN_Z) < 116) return true;
       return false;
     };
 
@@ -7196,6 +8389,7 @@ export class Archipelago {
         if (isStarter && isOpenScenicClearing(x, z)) continue;
         if (Math.hypot(x - FROST_LAKE_X, z - FROST_LAKE_Z) < 60) continue;
         if (Math.hypot(x - VOLCANO_X, z - VOLCANO_Z) < 75) continue;
+        if (Math.hypot(x - GOLD_MOUNTAIN_X, z - GOLD_MOUNTAIN_Z) < 116) continue;
         if (getTrailMask(x, z) > 0.12) continue;
         if (this.getGroundHeight(x, z) < 1.45) continue;
 
@@ -7659,13 +8853,15 @@ export class Archipelago {
       }
     }
 
-    // Animate Stranger Jails & Captive Super-Powered Pokemon
-    for (const jail of this.strangerJails) {
+    // Animate Stranger Jails & Captive Super-Powered Pokemon (staggered distant cull)
+    for (let i = 0; i < this.strangerJails.length; i++) {
+      const jail = this.strangerJails[i];
+      if (!jail.group.visible && (i & 3) !== tick4) continue;
       const dx = jail.x - px;
       const dz = jail.z - pz;
       const dSq = dx * dx + dz * dz;
       jail.group.visible = !playerPos || dSq < 360 * 360;
-      if (jail.group.visible) {
+      if (jail.group.visible && dSq < 180 * 180) {
         jail.beaconMesh.rotation.y = elapsed * 1.8;
         jail.beaconMesh.position.y = 4.75 + Math.sin(elapsed * 2.4) * 0.18;
         if (!jail.opened && dSq < 120 * 120) {
@@ -7674,33 +8870,37 @@ export class Archipelago {
       }
     }
 
-    for (const c of this.worldChests) {
-      if (!c.opened) {
-        const dx = c.x - px;
-        const dz = c.z - pz;
-        const vis = !playerPos || dx * dx + dz * dz < 160 * 160;
-        c.beaconMesh.visible = vis;
-        if (vis) {
-          c.beaconMesh.rotation.y = elapsed * 1.8;
-          c.beaconMesh.position.y = 1.52 + Math.sin(elapsed * 2.5) * 0.14;
-        }
+    for (let i = 0; i < this.worldChests.length; i++) {
+      const c = this.worldChests[i];
+      if (c.opened) continue;
+      if (!c.beaconMesh.visible && (i & 3) !== tick4) continue;
+      const dx = c.x - px;
+      const dz = c.z - pz;
+      const vis = !playerPos || dx * dx + dz * dz < 160 * 160;
+      c.beaconMesh.visible = vis;
+      if (vis) {
+        c.beaconMesh.rotation.y = elapsed * 1.8;
+        c.beaconMesh.position.y = 1.52 + Math.sin(elapsed * 2.5) * 0.14;
       }
     }
 
-    for (const eg of this.worldEggs) {
-      if (!eg.collected) {
-        const dx = eg.x - px;
-        const dz = eg.z - pz;
-        const vis = !playerPos || dx * dx + dz * dz < 160 * 160;
-        eg.group.visible = vis;
-        if (vis) {
-          eg.eggMesh.rotation.y = elapsed * 1.1;
-          eg.eggMesh.position.y = 0.62 + Math.sin(elapsed * 2.8) * 0.08;
-        }
+    for (let i = 0; i < this.worldEggs.length; i++) {
+      const eg = this.worldEggs[i];
+      if (eg.collected) continue;
+      if (!eg.group.visible && (i & 3) !== tick4) continue;
+      const dx = eg.x - px;
+      const dz = eg.z - pz;
+      const vis = !playerPos || dx * dx + dz * dz < 160 * 160;
+      eg.group.visible = vis;
+      if (vis) {
+        eg.eggMesh.rotation.y = elapsed * 1.1;
+        eg.eggMesh.position.y = 0.62 + Math.sin(elapsed * 2.8) * 0.08;
       }
     }
 
-    for (const npc of this.guideNpcs) {
+    for (let i = 0; i < this.guideNpcs.length; i++) {
+      const npc = this.guideNpcs[i];
+      if (!npc.mesh.visible && (i & 3) !== tick4) continue;
       const dx = npc.x - px;
       const dz = npc.z - pz;
       const vis = !playerPos || dx * dx + dz * dz < 180 * 180;
@@ -7712,6 +8912,22 @@ export class Archipelago {
     }
 
     // Animate Oasis waterfall cascade, fountain & peaceful strolling villagers (zero-GC)
+    if (this.westernWaterfalls.length > 0 && Math.hypot(px - WATERFALL_RANCH_X, pz - WATERFALL_RANCH_Z) < 420) {
+      for (let i = 0; i < this.westernWaterfalls.length; i++) {
+        const wf = this.westernWaterfalls[i];
+        for (let s = 0; s < wf.streaks.length; s++) {
+          const cycle = (elapsed * 1.15 + s * 0.21) % 1;
+          wf.streaks[s].position.y = wf.topY - cycle * wf.dropH;
+        }
+        const fScale = 1 + Math.sin(elapsed * 4.5) * 0.06;
+        wf.foam.scale.set(fScale, 1, fScale);
+        const rA = (elapsed * 0.72) % 1;
+        wf.ringA.scale.setScalar(0.85 + rA * 0.35);
+        const rB = (elapsed * 0.72 + 0.5) % 1;
+        wf.ringB.scale.setScalar(0.85 + rB * 0.35);
+      }
+    }
+
     if (this.oasisWaterfalls.length > 0 && Math.abs(pz - OASIS_SANCTUARY_Z) < 320) {
       for (let i = 0; i < this.oasisWaterfalls.length; i++) {
         const wf = this.oasisWaterfalls[i];

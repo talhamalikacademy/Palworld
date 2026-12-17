@@ -366,11 +366,44 @@ export function GameHud({
             </div>
           </div>
         </button>
+
+        {hud.currentArea && (
+          <button
+            type="button"
+            onClick={() => onOpenModal('map')}
+            title="Click to check which Elements & Pets are in every Area"
+            className="w-[245px] px-2.5 py-1.5 rounded-lg bg-[#0c1622]/90 hover:bg-slate-900 border border-cyan-400/35 shadow-xl text-left cursor-pointer transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold text-white truncate">{hud.currentArea.name}</span>
+              <span className="font-mono-num text-[10px] text-cyan-200 shrink-0">
+                Lv.{hud.currentArea.levelRange[0]}-{hud.currentArea.levelRange[1]}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1 mt-1">
+              <div className="flex items-center gap-1 flex-wrap">
+                {hud.currentArea.elements.slice(0, 3).map((el) => (
+                  <span
+                    key={el}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-slate-950/90 border border-white/10 text-[9.5px] font-semibold text-slate-100"
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: ELEMENT_COLORS[el] }}
+                    />
+                    {el}
+                  </span>
+                ))}
+              </div>
+              <span className="text-[9.5px] font-semibold text-sky-300 shrink-0">Elements &amp; Map</span>
+            </div>
+          </button>
+        )}
       </div>
 
       {/* Center-Top Compact Crest Banner (Mission Milestone) */}
       {hud.missionBanner && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none w-[min(360px,82vw)] bg-slate-950/75 backdrop-blur-sm border border-amber-400/35 rounded-xl px-4 py-2.5 shadow-xl">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none select-none w-[min(360px,82vw)] bg-slate-950/90 border border-amber-400/35 rounded-xl px-4 py-2.5 shadow-xl">
           <div className="flex items-center gap-2">
             <svg
               width="28"
@@ -1814,7 +1847,11 @@ export function GameHud({
         <div
           className={`absolute ${
             hud.buildMode ? 'bottom-36' : 'bottom-14'
-          } left-1/2 -translate-x-1/2 bg-slate-950/90 text-white px-4 py-1.5 rounded-xl text-xs font-medium shadow-lg whitespace-nowrap`}
+          } left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-xl text-xs font-medium shadow-lg whitespace-nowrap border ${
+            hud.interactionPrompt.startsWith('Blue Lines:')
+              ? 'bg-cyan-950/95 border-cyan-300/75 text-cyan-100 font-semibold'
+              : 'bg-slate-950/90 border-white/15 text-white'
+          }`}
         >
           {hud.interactionPrompt}
         </div>
@@ -1843,6 +1880,13 @@ export function GameHud({
       {/* Bottom-Center Blueprint Build Dock (Shown ONLY in Active Build Mode [B]) */}
       {hud.buildMode && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-events-auto max-w-[min(820px,calc(100vw-410px))] min-w-[340px] bg-slate-950/94 border border-cyan-400/40 rounded-xl p-3 shadow-2xl space-y-2">
+          <div className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-[11px] text-cyan-100 font-medium">
+            <span className="font-bold text-cyan-300">2-Step Building:</span> 1) Click{' '}
+            <kbd className="px-1 rounded bg-white text-slate-950 font-mono-num text-[9.5px] font-bold">LMB</kbd> to place blue lines · 2) Close{' '}
+            <kbd className="px-1 rounded bg-white text-slate-950 font-mono-num text-[9.5px] font-bold">{kLabel('toggleBuild')}</kbd>, walk close &amp; click{' '}
+            <kbd className="px-1 rounded bg-white text-slate-950 font-mono-num text-[9.5px] font-bold">LMB</kbd> or press{' '}
+            <kbd className="px-1 rounded bg-white text-slate-950 font-mono-num text-[9.5px] font-bold">{kLabel('interact')}</kbd> on the blue lines to finish it!
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/10 text-xs">
             <div className="flex items-center gap-1.5 flex-wrap">
               {(
@@ -2029,10 +2073,10 @@ export function GameHud({
           }}
         >
           <div
-            className={`px-3 py-1.5 rounded-xl border backdrop-blur-sm shadow-2xl text-center space-y-0.5 ${
+            className={`px-3 py-1.5 rounded-xl border shadow-2xl text-center space-y-0.5 ${
               hud.buildPreviewScreen.valid
-                ? 'bg-slate-950/90 border-cyan-400/70 text-slate-100'
-                : 'bg-rose-950/92 border-rose-400/75 text-rose-100'
+                ? 'bg-slate-950/94 border-cyan-400/70 text-slate-100'
+                : 'bg-rose-950/94 border-rose-400/75 text-rose-100'
             }`}
           >
             <div className="flex items-center justify-center gap-2 text-[11px] font-bold whitespace-nowrap">
@@ -2073,6 +2117,46 @@ export function GameHud({
                 {hud.buildPreviewScreen.reason}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Card Over Unfinished Blue-Lines Blueprint When Player Walks Close */}
+      {hud.nearbyBlueprintScreen && !hud.buildMode && (
+        <div
+          className="absolute z-20 -translate-x-1/2 -translate-y-full pointer-events-none select-none pb-2"
+          style={{
+            left: `${hud.nearbyBlueprintScreen.xPct}%`,
+            top: `${hud.nearbyBlueprintScreen.yPct}%`,
+          }}
+        >
+          <div className="px-3 py-2 rounded-xl border-2 border-cyan-300/80 bg-slate-950/95 shadow-2xl min-w-[225px] max-w-[280px] space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-bold text-cyan-200">
+              <span className="truncate">Blue Lines · {hud.nearbyBlueprintScreen.pieceName}</span>
+              <span className="font-mono-num text-white shrink-0">
+                {hud.nearbyBlueprintScreen.progress}/{hud.nearbyBlueprintScreen.required}
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-sm bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all"
+                style={{
+                  width: `${Math.max(
+                    6,
+                    Math.min(
+                      100,
+                      (hud.nearbyBlueprintScreen.progress /
+                        Math.max(1, hud.nearbyBlueprintScreen.required)) *
+                        100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+            <div className="text-[10.5px] text-slate-100 leading-snug">
+              Click <kbd className="px-1 rounded bg-white text-slate-950 font-mono-num text-[9.5px] font-bold">Left Click</kbd> or press{' '}
+              <kbd className="px-1 rounded bg-white text-slate-950 font-mono-num text-[9.5px] font-bold">{kLabel('interact')}</kbd> on this block to craft &amp; finish it!
+            </div>
           </div>
         </div>
       )}

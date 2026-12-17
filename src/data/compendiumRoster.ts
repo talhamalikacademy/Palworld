@@ -2469,7 +2469,7 @@ export const COMPENDIUM_ENTRIES = {
   jormuntide: {
     dexNumber: 101,
     dexCode: '101',
-    name: 'Jormuntide',
+    name: 'Sea Dragon',
     title: 'Emperor of the Sea',
     element: 'Water',
     secondaryElement: 'Dragon',
@@ -2770,7 +2770,7 @@ export const COMPENDIUM_ENTRIES = {
   vanwyrm: {
     dexNumber: 128,
     dexCode: '071',
-    name: 'Ember Wyvern',
+    name: 'Fire Wyvern',
     title: 'Crimson Canyon Wyvern',
     element: 'Fire',
     secondaryElement: 'Dark',
@@ -2845,8 +2845,8 @@ export const COMPENDIUM_ENTRIES = {
   mossanda_lux: {
     dexNumber: 130,
     dexCode: '033B',
-    name: 'Mossanda Lux',
-    title: 'Thunder Grenadier Panda',
+    name: 'Zap Panda',
+    title: 'Thunder Grenade Panda',
     element: 'Electric',
     rarity: 'Epic',
     sizeTier: 3,
@@ -2871,7 +2871,7 @@ export const COMPENDIUM_ENTRIES = {
       ['Spark Blast', 'Electric', 50, 'Launches lightning orbs forward in a fan shape.'],
       ['Shockwave', 'Electric', 80, 'Quickly discharges electricity, shocking those around it.'],
       ['Lightning Streak', 'Electric', 160, 'Generates a lightning bolt that moves forward in a line.'],
-      ['Blast Punch', 'Electric', 180, "Mossanda Lux's exclusive skill. Winds up its right arm before delivering an electrically charged punch."],
+      ['Blast Punch', 'Electric', 180, "Zap Panda's exclusive skill. Winds up its right arm before delivering an electrically charged punch."],
       ['Tri-Lightning', 'Electric', 200, 'Generates lightning that strikes an enemy three times from above.'],
       ['Lightning Strike', 'Electric', 300, 'Acts as a lightning rod, calling down thunderbolts that electrocute the surrounding area.'],
       ['Lightning Bolt', 'Electric', 450, 'Charges electric energy before blasting enemies with a powerful shock.'],

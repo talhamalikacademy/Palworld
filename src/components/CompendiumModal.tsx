@@ -41,6 +41,7 @@ import {
 import type { PalExpression } from '../engine/Textures';
 import { CreaturePortrait } from './CreatureArtwork';
 import { ItemIcon } from './ItemArtwork';
+import { getAreasForSpecies } from '../data/worldGuide';
 
 interface CompendiumModalProps {
   hud: GameHudSnapshot;
@@ -986,12 +987,12 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
                     </div>
                   </div>
 
-                  {/* Habitats + Open Map Button */}
+                  {/* Habitats + Exact Named Areas + Open Map Button */}
                   <div className="bg-[#181b22] border border-white/8 rounded-2xl p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-sm font-display font-bold text-white">
                         <Compass className="w-4 h-4 text-sky-300" />
-                        <span>Native Habitats</span>
+                        <span>Where to Find</span>
                       </div>
                       {onOpenWorldMap && (
                         <button
@@ -1000,7 +1001,7 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-semibold text-sky-200 cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <MapPin className="w-3.5 h-3.5" />
-                          Locate on Map
+                          Show on Map
                         </button>
                       )}
                     </div>
@@ -1008,11 +1009,49 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
                       {getHabitatNames(selectedSpec.habitats).map((hName) => (
                         <span
                           key={hName}
-                          className="px-2.5 py-1 rounded-lg bg-[#11141b] border border-white/8 text-xs text-slate-200 font-medium"
+                          className="px-2.5 py-1 rounded-lg bg-[#11141b] border border-cyan-400/25 text-xs text-cyan-200 font-semibold"
                         >
                           {hName}
                         </span>
                       ))}
+                    </div>
+                    <div className="space-y-1.5 pt-1">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        Best Areas &amp; Villages:
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto pr-0.5">
+                        {getAreasForSpecies(selectedSpec.id).map((area) => {
+                          const islName = ISLANDS.find((i) => i.id === area.islandId)?.name ?? area.islandId;
+                          return (
+                            <div
+                              key={area.id}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#11141b] border border-white/8 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-white truncate">
+                                  {area.name}{' '}
+                                  <span className="text-[10px] font-normal text-slate-400">
+                                    ({area.kind})
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 truncate">
+                                  {islName} · Lv.{area.levelRange[0]}-{area.levelRange[1]}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {area.elements.slice(0, 3).map((el) => (
+                                  <span
+                                    key={el}
+                                    title={el}
+                                    className="w-2.5 h-2.5 rounded-full border border-white/30"
+                                    style={{ backgroundColor: ELEMENT_COLORS[el] }}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 

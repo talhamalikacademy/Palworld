@@ -1191,9 +1191,9 @@ export class PlayerController {
       this.smoothCamDist = clampedTargetDist;
     } else if (clampedTargetDist < this.smoothCamDist) {
       // Smooth rapid pull-in (no jarring 1-frame snap to extreme close-up!)
-      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, clampedTargetDist, 16, dt);
+      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, clampedTargetDist, 18, dt);
     } else {
-      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, clampedTargetDist, 6.5, dt);
+      this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, clampedTargetDist, 9.5, dt);
     }
 
     const frac = goalDist > 0.001 ? THREE.MathUtils.clamp(this.smoothCamDist / goalDist, 0.16, 1) : 1;
@@ -1239,12 +1239,12 @@ export class PlayerController {
 
     const canMoveOnFoot = !this.sleepingInBed && (this.posture === 'stand' || this.mountedMode !== null);
 
-    if (canMoveOnFoot && input.dodgePressed && this.dodgeTimer <= 0 && stamina >= 16) {
-      this.dodgeTimer = 0.34;
-      staminaDrain += 16;
+    if (canMoveOnFoot && input.dodgePressed && this.dodgeTimer <= 0 && stamina >= 14) {
+      this.dodgeTimer = 0.28;
+      staminaDrain += 14;
       const moveAngle = this.cameraYaw;
-      this.velocity.x = -Math.sin(moveAngle) * 16;
-      this.velocity.z = -Math.cos(moveAngle) * 16;
+      this.velocity.x = -Math.sin(moveAngle) * 19.5;
+      this.velocity.z = -Math.cos(moveAngle) * 19.5;
       soundFX.playGliderOpen();
     }
     if (this.dodgeTimer > 0) this.dodgeTimer -= dt;
@@ -1269,40 +1269,40 @@ export class PlayerController {
       !isShieldActive &&
       canMoveOnFoot &&
       !this.isTired;
-    const mountBoost = this.hasTurboSaddle ? 1.35 : 1.0;
+    const mountBoost = this.hasTurboSaddle ? 1.38 : 1.0;
     const sprintBoost = this.hasProGlider ? 1.25 : 1.0;
     const tiredMult = this.isTired && !isRiding ? 0.85 : 1.0;
     const speed =
       (this.mountedMode === 'flying'
-        ? (canSprint ? Math.max(21.0, this.mountSprintSpeed * 1.15) : Math.max(15.5, this.mountRunSpeed * 1.1)) * mountBoost
+        ? (canSprint ? Math.max(24.0, this.mountSprintSpeed * 1.26) : Math.max(17.5, this.mountRunSpeed * 1.2)) * mountBoost
         : this.mountedMode === 'aquatic'
-        ? (canSprint ? Math.max(19.5, this.mountSprintSpeed) : Math.max(14.5, this.mountRunSpeed)) * mountBoost
+        ? (canSprint ? Math.max(22.0, this.mountSprintSpeed * 1.14) : Math.max(16.2, this.mountRunSpeed * 1.12)) * mountBoost
         : this.mountedMode === 'ground'
-        ? (canSprint ? this.mountSprintSpeed * 1.1 : this.mountRunSpeed * 1.1) * mountBoost
+        ? (canSprint ? this.mountSprintSpeed * 1.18 : this.mountRunSpeed * 1.16) * mountBoost
         : this.isSwimming
-        ? 9.2
+        ? 11.2
         : isShieldActive
-        ? 6.8
+        ? 7.5
         : canSprint
-        ? 18.2 * sprintBoost
+        ? 21.2 * sprintBoost
         : anyAim
-        ? 7.8
-        : 12.0) * tiredMult;
+        ? 8.8
+        : 13.4) * tiredMult;
 
     if (canSprint) {
-      const sprintDrainMult = this.hasProGlider ? 0.5 : 1.0;
+      const sprintDrainMult = this.hasProGlider ? 0.48 : 1.0;
       const aquaticFreeOverWater = this.mountedMode === 'aquatic' && this.isSwimming;
       if (!aquaticFreeOverWater) {
-        staminaDrain += (isRiding ? 4.5 : 8.5) * sprintDrainMult * dt;
+        staminaDrain += (isRiding ? 4.2 : 8.0) * sprintDrainMult * dt;
       }
     }
 
     if (this.dodgeTimer <= 0) {
       const targetVx = moveLen > 0.05 ? (moveX / moveLen) * speed : 0;
       const targetVz = moveLen > 0.05 ? (moveZ / moveLen) * speed : 0;
-      const accel = this.onGround || this.mountedMode === 'flying' ? 18 : 8.5;
-      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, Math.min(1, dt * accel));
-      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, Math.min(1, dt * accel));
+      const accel = this.onGround || this.mountedMode === 'flying' ? 24 : 11;
+      this.velocity.x = THREE.MathUtils.damp(this.velocity.x, targetVx, accel, dt);
+      this.velocity.z = THREE.MathUtils.damp(this.velocity.z, targetVz, accel, dt);
     }
 
     if (this.throwAnimTimer > 0) this.throwAnimTimer = Math.max(0, this.throwAnimTimer - dt);
@@ -1317,7 +1317,7 @@ export class PlayerController {
       let diff = targetYaw - this.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, dt * 12);
+      this.yaw += diff * (1 - Math.exp(-16 * dt));
     }
 
     if (this.mountedMode === 'flying') {
@@ -1333,18 +1333,18 @@ export class PlayerController {
       const hasFlightStamina = stamina > 1.5;
 
       if ((input.jumpHeld || input.jumpPressed) && hasFlightStamina && this.position.y < maxFlightAlt) {
-        this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, 9.5, Math.min(1, dt * 8));
+        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 11.2, 10, dt);
         this.onGround = false;
-        staminaDrain += 10.5 * dt;
+        staminaDrain += 10.0 * dt;
       } else if (input.descendPressed) {
-        this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, -11.0, Math.min(1, dt * 8));
+        this.velocity.y = THREE.MathUtils.damp(this.velocity.y, -13.0, 10, dt);
       } else if (!this.onGround) {
         if (!hasFlightStamina) {
           // Out of flight stamina: glide safely back toward the ground
-          this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, -4.6, Math.min(1, dt * 6));
+          this.velocity.y = THREE.MathUtils.damp(this.velocity.y, -4.6, 8, dt);
         } else {
-          this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, 0, Math.min(1, dt * 8));
-          staminaDrain += 2.8 * dt;
+          this.velocity.y = THREE.MathUtils.damp(this.velocity.y, 0, 10, dt);
+          staminaDrain += 2.6 * dt;
         }
       }
       this.isGliding = !this.onGround;
@@ -1531,7 +1531,7 @@ export class PlayerController {
         if (this.position.y < groundY) {
           this.position.y = groundY;
         } else {
-          this.position.y = THREE.MathUtils.lerp(this.position.y, Math.max(groundY, waterSurface), Math.min(1, dt * 12));
+          this.position.y = THREE.MathUtils.damp(this.position.y, Math.max(groundY, waterSurface), 14, dt);
         }
         this.velocity.y = Math.max(0, this.velocity.y);
         this.onGround = false;
@@ -1827,8 +1827,8 @@ export class PlayerController {
         : canSprint
         ? 70
         : 60;
-    const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
-    if (Math.abs(nextFov - camera.fov) > 0.01) {
+    const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 9, dt);
+    if (Math.abs(nextFov - camera.fov) > 0.02) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
     }
