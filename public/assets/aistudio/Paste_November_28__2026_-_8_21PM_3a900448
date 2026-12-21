@@ -1,0 +1,359 @@
+Palworld AI Studio Master Plan Series — Part 01B
+Clean Minimalist HUD Architecture, Feeding vs. Healing Mechanics, and Exact Size-Tier & Level-Gap Combat Math
+This technical architecture document establishes three core systems for the Palworld WebGL/Three.js engine prototype: converting cluttered prototype UIs into a clean, viewport-first HUD layout; strictly separating Satiety (Hunger) from Health (HP) recovery; and implementing exact mathematical scaling for creature size-tiers, mass differences, and level-gap damage calculations.
+
+
+1. Executive Diagnosis: Why Prototype UIs Fail vs. True Palworld Clean Screen
+Standard web-based action-RPG prototypes frequently fall into the trap of over-indexing on persistent UI widgets. Prototype screen real estate is often dominated by heavy, opaque dark panels: giant minimaps in top corners, always-on keybinding cards, persistent quest/tutorial banners across the header, and multi-stacked player/party health bars anchored across the main screen area. In typical browser prototypes, these UI elements consume up to 40% of the active viewport area, creating visual noise that obscures environmental traversal, creature combat animations, and targeting feedback.
+
+===================================================================================
+FAILING PROTOTYPE UI (40% Viewport Occlusion — Visual Noise & Distraction)
+===================================================================================
+[TOP BANNER: "TUTORIAL: CRAFT A STONE AXE BY PRESSING B AND GATHERING 5 WOOD"]
++-------------------+---------------------------------------+---------------------+
+
+| [MAP: ACTIVE RADAR|                                       | [KEYS: MOVE WASD    |
+|---|---|---|
+|  ZONE: MEADOWS]   |        (OCCLUDED & DISTRACTED)        |  E INTERACT, B BUILD|
++-------------------+                                       |  1-4 WEAPON CYCLE]  |
+| [PARTY STATUS]    |                                       +---------------------+
+| - Lamball (100%)  |                                       | [QUEST OBJECTIVES]  |
+| - Cattiva ( 82%)  |                                       | - Build Camp (1/1)  |
+| - Lifmunk ( 12%)  |                                       | - Feed Pal (0/1)    |
++-------------------+---------------------------------------+---------------------+
+| [PLAYER VITALS BOX]                                       | [WEAPON & SPHERE]   |
+| HP [==========] STA [========] HUNGER [=======]           | SLOT 1: Bow (12/12) |
++===========================================================+=====================+
+
+===================================================================================
+AUTHENTIC PALWORLD HUD ARCHITECTURE (90%+ Open Viewport — Zero Permanent Clutter)
+===================================================================================
+                  [-- W ----- NW ----- N ----- NE ----- E --]
+                     (Thin, Borderless Floating Compass Strip)
+
+
+
+
+                                3D WORLD VIEWPORT
+                     (Unobstructed Scenic & Combat Horizon)
+
+
+                                                                [Lv. 14] Nitewing
+                                                                [==========     ]
+                                                                (Contextual 25m)
+
+
+[ (P) ] [E] Summon
+  === (HP)
+[1140/1140 HP] ====================                           [ 089 ] Sphere (V)
+[Stamina     ] --------------------  (Temp Gauge)             [7/28 ] Shotgun (1)
++---------------------------------------------------------------------------------+
+
+Authentic Palworld gameplay utilizes a Viewport-First Minimalist HUD Strategy. Over 90% of the screen remains completely unoccluded. HUD components are rendered using borderless, highly translucent visual elements anchored strictly to screen edges or rendered dynamically in world-space. Information is presented contextually: keybinding hints appear only when an actionable entity is within raycast interaction range or during active mounting states, and boss gauge bars render only when an active combat trigger zone is engaged.
+Core HUD Architecture Principles
+Zero Permanent Center/Side Cards: No static dark backgrounds for keybinds, mini-maps, or active quest logs during normal field exploration.
+Contextual Visibility Rules: Render action prompts (e.g., [F] Ride, [Space] Rise, [Ctrl] Descend) only during state-specific triggers (e.g., while actively mounted on a flying or ground Pal).
+World-Space Dynamic Elements: Target health bars and level indicators float near creatures in 3D world space and only render within line-of-sight raycasting (<25 meters) or active aggression radius.
+Edge-Anchored Edge-Gradients: Fixed HUD elements (HP, Stamina, Selected Sphere, Equipped Weapon) use translucent PNG or SVG layer masks positioned directly against viewport border pixels.
+
+
+2. Clean HUD & Screen Zone Specification
+To ensure exact implementation within WebGL/Three.js overlay layers (HTML5 CSS Canvas overlays or React Three GUI overlays), screen dimensions are split into five dedicated, non-overlapping interaction regions.
+
++---------------------------------------------------------------------------------+
+|                                 ZONE 1: TOP EDGE                                |
+|                   (Thin Borderless Compass Strip + Dynamic Boss Bar)            |
++---------------------------------------------------------------------------------+
+|                                                                                 |
+|                                                                                 |
+| ZONE 4: LEFT FLANK                                         ZONE 5: RIGHT FLANK  |
+| (Clean World View)                                         (Clean World View)   |
+|                                  ZONE 3: CENTER                                 |
+|                              (Dynamic Crosshair &                               |
+|                               World-Space Targets)                              |
+|                                                                                 |
+|                                                                                 |
++---------------------------------------------------------------------------------+
+| ZONE 2A: BOTTOM-LEFT                                     ZONE 2B: BOTTOM-RIGHT  |
+| (Player Vitals + Active Pal Dial)                       (Sphere & Weapon Slots) |
++---------------------------------------------------------------------------------+
+Zone Specification Budget & Layout Rules
++------------------+---------------+--------------------+---------------------------------------------------+
+| Region Zone      | Vertical Size | Horizontal Span    | Permitted UI Elements & Visibility Rules          |
++------------------+---------------+--------------------+---------------------------------------------------+
+| Zone 1: Top      | 24px - 60px   | Center 40% Width   | Compass Strip (Always) + Alpha Boss Bar (In-Combat|
+| Zone 2A: Bot-Left| 120px         | Left 25% Width     | Player HP/Stamina + Pal Circular Dial + Temp Gauge|
+| Zone 2B: Bot-Right| 100px        | Right 20% Width    | Equipped Pal Sphere Icon + Active Weapon / Ammo   |
+| Zone 3: Center   | Dynamic       | Center Screen      | Minimalist Reticle + World-Space Target Nameplate |
+| Zone 4/5: Flanks | Full Height   | Left/Right 15% Edge| CLEAN VIEWPORT EDGE. Zero persistent HUD panels.   |
++------------------+---------------+--------------------+---------------------------------------------------+
+Zone Breakdown Details
+Zone 1: Top Edge (Ultra-Slim Floating Navigation)
+Compass Bar: A thin (height: 24px), background-less horizontal compass bar centered at top: 8px. Displays ordinal markers (N, NE, E, SE, S, SW, W, NW) with precise degree ticks and small icon markers for active waypoints or discovered fast-travel points.
+Alpha/Mega Boss Bar: When player enters combat engagement with an Alpha or Mega Boss (<45 meters distance), a sleek boss bar fades in at top: 40px displaying creature title, boss icon, level tag, and full-width color-coded health gauge. Fades out smoothly over 1.5s when leaving combat range.
+Zone 2A: Bottom-Left Corner (Player Vitals & Active Pal Cluster)
+Active Pal Dial: Positioned directly above player vitals. Consists of a circular portrait frame showing the active summonable Pal, flanked by subtle cycle indicators ([1] Previous, [3] Next) and an action badge ([E] Summon / Recall). A micro-thin 4px health bar is rendered directly below the circular dial.
+Player Vitals Stack:
+Primary Health Bar: High-contrast Teal/Green horizontal bar (#10B981) displaying numeric fraction (1140 / 1140).
+Stamina / Hunger Bar: Slim secondary Orange horizontal bar (#F97316) rendered immediately under the HP bar.
+Environment Temperature Gauge: A small circular thermometer widget next to player bars with a sliding indicator showing Cold (Blue), Neutral (Green), and Heat (Red) regions.
+Contextual Build Prompt: A tiny floating text badge [B] Build appears adjacent to the vitals cluster only when player position vector rests within a valid Base Radius circle.
+Zone 2B: Bottom-Right Corner (Weapon & Pal Sphere Indicators)
+Pal Sphere Quick Slot: Translucent square card anchored at bottom: 16px, right: 120px. Displays active Sphere 3D model/icon, exact remaining inventory quantity (e.g., 089), and keybind hint ([V] or [Scroll]).
+Equipped Weapon Slot: Translucent square card anchored at bottom: 16px, right: 16px. Displays active weapon icon, current loaded magazine counter, and total reserve ammo (7 / 28), with keybind hint ([1-4]).
+Contextual Ride / Mount Prompts: When riding a terrestrial or flying Pal, a minimal floating control guide aligns horizontally above the bottom center screen ([Space] Rise, [Ctrl] Descend, [F] Dismount, alongside three skill cooldown slots [CT 1-3]). Suppressed completely when dismounted.
+Zone 3, 4, 5: Center & Lateral Viewport (Maximum World Render)
+Reticle: Subdued semi-transparent dot or crosshair at center viewport (50% X, 50% Y). Scales outward dynamically on weapon recoil or sphere throw aiming.
+Target Floating Nameplates: Wild Pals and enemies show zero HUD clutter at distance. Hovering crosshairs within 25m or drawing combat agro instantly projects a 3D world-space billboard element anchored above the target mesh ([Lv. 14] Nitewing + thin health bar).
+
+
+3. Separate Feeding vs. Healing & Recovery System
+A critical design failure in basic action-RPGs is granting instant HP recovery upon food item consumption. In Palworld mechanics, Satiety (Hunger) and Health (HP) are entirely decoupled. Consuming raw or cooked ingredients refills Satiety (and Sanity for base workers), but provides zero direct combat HP healing.
+
++-----------------------------------------------------------------------------------+
+|                        FOOD CONSUMPTION (Berries / Meals)                         |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
+                         +---------------------------------+
+                         |   Fills Hunger Bar (Satiety)    |
+                         |   Restores Sanity (SAN)         |
+                         +---------------------------------+
+                                          |
+                        (Does NOT direct heal Combat HP!)
+                                          v
++-----------------------------------------------------------------------------------+
+|                           HEALTH (HP) RECOVERY PATHWAYS                           |
++-----------------------------------------------------------------------------------+
+          |                               |                               |
+          v                               v                               v
++-------------------+           +-------------------+           +-------------------+
+| OUT-OF-COMBAT REST|           |  BASE PAL BED REST|           | MEDICAL SUPPLIES  |
+| (Sphere / Field)  |           | (Straw/Fluffy Bed)|           | (Medicine Bench)  |
++-------------------+           +-------------------+           +-------------------+
+| 1%–2% Max HP per  |           | 5% Max HP per     |           | Instantly cures   |
+| 10s (8–15 mins)   |           | 10s (~3 mins)     |           | status/trauma     |
++-------------------+           +-------------------+           +-------------------+
+
+                                 SPECIAL CASE
++-----------------------------------------------------------------------------------+
+|                   INCAPACITATED PAL (0 HP Knocked Out in Battle)                  |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
+                         +---------------------------------+
+                         |  Locked in Knocked-Out State   |
+                         |  Cannot be summoned or fed!     |
+                         +---------------------------------+
+                                          |
+                                          v
+                         +---------------------------------+
+                         | Must deposit into Palbox        |
+                         | 10-Minute (600s) Revival Timer  |
+                         +---------------------------------+
+1. Satiety (Hunger) Mechanics
+Hunger Pool (0 – 100%): Every Pal and Player possesses a Hunger gauge. Hunger depletes based on active exertion rates:
+Base Passive Decay: -0.05% Satiety per second.
+Work / Sprint Exertion: -0.15% Satiety per second.
+Combat Exertion (Attacks/Dodge): -0.30% Satiety per second.
+Starvation State (0% Hunger):
+Movement speed reduced by 50%.
+Attack power reduced by 50%.
+Sustains continuous true damage equal to 0.5% Max HP per second.
+Automatic health regeneration is completely disabled.
+Satiated Threshold (>50% Hunger): Unlocks natural HP regeneration mechanics and removes all combat debuffs.
+2. HP Recovery Pathways
++---------------------------+------------------------+------------------------------------+--------------------------------+
+| Recovery Method           | State Requirement      | HP Regeneration Rate               | Full Heal Time (0% to 100%)    |
++---------------------------+------------------------+------------------------------------+--------------------------------+
+| Out-of-Combat Natural     | Unsummoned in Sphere   | 1.0% Max HP / 10 sec               | 16.6 Minutes (1,000s)          |
+| Field Resting             | Active, Satiated > 50% | 2.0% Max HP / 10 sec               | 8.3 Minutes (500s)             |
+| Base Straw Pal Bed        | Assigned Base Worker   | 5.0% Max HP / 10 sec               | 3.3 Minutes (200s)             |
+| Base Fluffy Pal Bed       | Assigned Base Worker   | 10.0% Max HP / 10 sec              | 1.6 Minutes (100s)             |
+| Palbox Revival Slot       | Incapacitated (0 HP)   | Locked until 600s timer expires    | 10.0 Minutes (600s cooldown)   |
++---------------------------+------------------------+------------------------------------+--------------------------------+
+3. Medical Interventions vs Medical Status Effects
+Injuries sustained in battle or overworking (Fractures, Ulcers, Weakness, Depressed State) cannot be healed by rest or food.
+
+Low Grade Medical Supplies: Crafted at Medieval Medicine Workbench. Removes Colds and Sprains.
+Medical Supplies: Clears Fractures and Ulcers.
+High Grade Medical Supplies: Clears Weakness and Depressed states.
+
+
+4. Exact Size-Tier, Mass & Level-Gap Combat Damage Matrix
+To maintain game balance, combat mechanics enforce explicit size-tier scaling, mass-based momentum/knockback physical responses, and level-gap suppression multipliers. Small starter Pals cannot defeat massive high-level Alpha or Titan creatures without deliberate player strategy, elemental advantage, and tactical evasion.
+1. Creature Size & Mass Tiers
++--------+------------------+------------------+-----------------+---------------+------------+--------------------+
+| Tier   | Designation      | Visual Scale     | Weight Mass     | Base HP Range | Base Armor | Flat Damage Reduc. |
++--------+------------------+------------------+-----------------+---------------+------------+--------------------+
+| Tier 1 | Small            | 1.0x (0.7m-1.1m) | 15 - 40 kg      | 150 - 450     | 10         | 0%                 |
+| Tier 2 | Medium           | 2.0x (1.4m-2.0m) | 120 - 300 kg    | 600 - 1,400   | 35         | 0%                 |
+| Tier 3 | Large / Alpha    | 4.0x (2.5m-3.8m) | 600 - 1,500 kg  | 2,200 - 5,500 | 85         | 25%                |
+| Tier 4 | Mega Boss / Titan| 10.0x (5.0m-9.0m+)| 4000 - 12000+ kg| 15000 - 35000+| 200        | 70%                |
++--------+------------------+------------------+-----------------+---------------+------------+--------------------+
+2. Size-Difference Damage & Knockback Multiplier Matrix
+This matrix defines interactions when a Tier 1 (Small 1x) Pal engages larger targets.
+
++-------------------------------+-----------------------+-----------------------+------------------------------------------+
+| Defender Size Target          | Outgoing Dmg Multiplier| Incoming Dmg Multiplier| Stagger & Knockback Physics Response     |
++-------------------------------+-----------------------+-----------------------+------------------------------------------+
+| Tier 1 Target (1x Small)      | 1.00x (100%)          | 1.00x (100%)          | Standard Knockback (1.0m push)           |
+| Tier 2 Target (2x-3x Medium)  | 0.65x (65%)           | 1.50x (150%)          | Medium Knockback (3.0m launch)           |
+| Tier 3 Target (4x-5x Large)   | 0.35x (35%)           | 2.40x (240%)          | Heavy Launch (6.0m + 1.5s Stagger)       |
+| Tier 4 Target (10x Titan Boss)| 0.05x (5% Chip Dmg)   | 5.00x (500% Lethal)   | IMMUNE TO STAGGER. Small Pal Launched 12m|
++-------------------------------+-----------------------+-----------------------+------------------------------------------+
+3. Comprehensive Damage Formula & Calculation Rules
+The final damage ($D_{\text{final}}$) delivered by an attacking entity to a defending target is derived using the following formula:
+
+$$D_{\text{final}} = \max\left(1, \left[ \frac{\text{Atk}{\text{attacker}}}{\text{Def}{\text{defender}}} \times \text{Power}{\text{move}} \times S{\text{multiplier}} \times L_{\text{gap}} \times E_{\text{type}} \right] \times (1 - R_{\text{flat}})\right)$$
+
+Where:
+
+$\text{Atk}_{\text{attacker}}$ = Attacker total base attack + skill scale.
+$\text{Def}_{\text{defender}}$ = Target Defense ($1 + \frac{\text{Base Armor}}{100}$).
+$\text{Power}_{\text{move}}$ = Skill move base potency coefficient.
+$S_{\text{multiplier}}$ = Size-Tier Multiplier (from matrix above).
+$L_{\text{gap}}$ = Level Gap Suppression factor defined by:
+
+$$L_{\text{gap}} = \begin{cases}
+1.0 + (\text{Lv}{\text{attacker}} - \text{Lv}{\text{defender}}) \times 0.05, & \text{if } \text{Lv}{\text{attacker}} \ge \text{Lv}{\text{defender}} \
+\max\left(0.10, 1.0 - (\text{Lv}{\text{defender}} - \text{Lv}{\text{attacker}}) \times 0.15\right), & \text{if } \text{Lv}{\text{attacker}} < \text{Lv}{\text{defender}}
+\end{cases}$$
+
+$E_{\text{type}}$ = Elemental Type Advantage (2.0x Super Effective, 1.0x Neutral, 0.5x Resisted).
+$R_{\text{flat}}$ = Flat Boss Damage Reduction (0.25 for Large, 0.70 for Mega Boss).
+
+
+Worked Combat Examples
+Example A: Balanced Equal Fight
+Attacker: Lv. 5 Lamball (Tier 1 Small, Atk = 55)
+Defender: Lv. 5 Cattiva (Tier 1 Small, Def Armor = 10 -> Def Mod = 1.10, HP = 210)
+Skill: Ranged Power Shot ($\text{Power} = 30$)
+Calculation:
+$L_{\text{gap}} = 1.0$ (Equal level)
+$S_{\text{multiplier}} = 1.0$ (Small vs Small)
+$E_{\text{type}} = 1.0$ (Neutral)
+$R_{\text{flat}} = 0.0$
+$D_{\text{final}} = \left( \frac{55}{1.10} \times 30 \times 1.0 \times 1.0 \times 1.0 \right) / 50 = 30 \text{ damage}$
+Outcome: Clean, fair engagement dealing ~30 HP per hit (~7 hits to KO).
+Example B: Mismatched Scale & Level Fight
+Attacker: Lv. 14 Cattiva (Tier 1 Small, Atk = 110)
+Defender: Lv. 24 Penking (Tier 3 Large Boss, Base Armor = 85 -> Def Mod = 1.85, HP = 3,800)
+Skill: Punch ($\text{Power} = 40$)
+Calculation:
+Level Difference = 10 levels below target $\rightarrow L_{\text{gap}} = \max(0.10, 1.0 - (10 \times 0.15)) = 0.10$
+$S_{\text{multiplier}} = 0.35$ (Small vs Large)
+$E_{\text{type}} = 1.0$ (Neutral)
+$R_{\text{flat}} = 0.25$ (25% Alpha Boss flat reduction)
+Raw Damage = $\frac{110}{1.85} \times 40 \times 0.35 \times 0.10 \times 1.0 = 83.24 / 50 = 1.66$
+Applying $R_{\text{flat}}$: $1.66 \times (1 - 0.25) = 1.25 \rightarrow \mathbf{2 \text{ chip damage}}$
+Counter-Attack from Penking to Cattiva:
+Penking Atk = 340, Cattiva Def Mod = 1.10
+$L_{\text{gap}} = 1.0 + (10 \times 0.05) = 1.50$
+$S_{\text{multiplier}} = 2.40$ (Large attacking Small)
+Raw Damage = $\left(\frac{340}{1.10} \times 50 \times 2.40 \times 1.50\right) / 50 = 1,112 \text{ damage}$
+Outcome: Cattiva's attacks deal 2 chip damage against a 3,800 HP pool. Penking's counter-attack inflicts 1,112 damage, instantly knocking out Cattiva (Max HP 420) in a single blow.
+Example C: Mega Boss / Titan Raid Fight
+Attacker: Lv. 15 Lifmunk (Tier 1 Small) attacking Lv. 30 Mammorest (Tier 4 Titan, HP = 25,000, Armor = 200).
+Calculation Summary: With level gap suppression capped at $0.10$, size multiplier at $0.05$, and flat boss mitigation at $0.70$, Lifmunk deals the minimum floor threshold of 1 to 3 damage per tick.
+Required Player Tactical Solution: To defeat the Tier 4 Titan, players cannot rely on low-tier summons. The player must:
+Summon a Level-Matched Tier 3/4 Pal (e.g., Lv. 28+ Fire-Type Arsox/Bushi).
+Exploit Elemental Super-Effectiveness (2.0x) using Fire attacks against Grass-type Mammorest.
+Engage using higher-tier crafted weaponry (Crossbow / Fire Bow) targeting critical weak points (headshot 2.0x multiplier).
+Perform active dodge-rolling and manual Pal recalls ([E]) to clear high-impact AoE attacks.
+
+
+5. Copy-Paste Google AI Studio Prompt (Part 01B Upgrade Patch)
+Below is the structured technical prompt patch ready for insertion into Google AI Studio. It implements the minimalist HUD overlay layout, the decoupled Satiety/HP engine, and the mathematical combat size-tier script into the WebGL codebase.
+
+### PALWORLD AI STUDIO MASTER PLAN PATCH 01B
+### TARGET: WebGL Engine Overlay, Vitals Engine, Combat Math Subsystem
+
+INSTRUCTIONS:
+Update the current prototype codebase with the three core architectural modules specified below. Ensure no raw bracketed markup remains in rendering engines, and adhere strictly to Palworld's minimalist HUD design standards.
+
+===================================================================================
+MODULE 1: VIEWPORT-FIRST MINIMALIST HUD ARCHITECTURE (CSS/HTML Overlay / Three.js)
+===================================================================================
+1. REMOVE ALL PERMANENT CARD BOXES:
+   - Completely clear opaque backgrounds from top/side panels.
+   - Delete permanent top tutorial cards, keybinding lists, minimap boxes, and persistent party stacks.
+
+2. IMPLEMENT TOP COMPASS STRIP (Zone 1):
+   - Position: Horizontal center `top: 8px`, height `24px`.
+   - Visual Style: Transparent background, white tick marks for cardinal directions (N, NE, E, SE, S, SW, W, NW).
+   - Render Boss Bar ONLY when combat distance to Alpha/Mega Boss is < 45m (`#EF4444` fill bar with dynamic title and dynamic HP readout).
+
+3. IMPLEMENT BOTTOM-LEFT CLUSTER (Zone 2A):
+   - Active Pal Dial: Compact circular portrait with `[1]` and `[3]` cycle indicators and `[E]` keybadge. Include a 4px health bar directly below the circle.
+   - Player Vitals: 
+     * HP Bar: Green/Teal (`#10B981`), height `10px`, displaying numeric fraction (e.g. `1140 / 1140`).
+     * Stamina/Hunger Bar: Orange (`#F97316`), height `6px`, aligned below HP bar.
+     * Temperature Gauge: Micro circular thermometer widget placed adjacent to bars.
+   - Contextual Build Hint: Render `[B] Build` text badge ONLY when `player.isInsideBaseRadius === true`.
+
+4. IMPLEMENT BOTTOM-RIGHT CLUSTER (Zone 2B):
+   - Sphere Slot: Translucent square card at `bottom: 16px, right: 120px` showing Sphere icon + quantity counter (e.g., `089`), keybind `[V]`.
+   - Weapon Slot: Translucent square card at `bottom: 16px, right: 16px` showing weapon icon + ammo counter (e.g., `7 / 28`), keybind `[1-4]`.
+   - Contextual Mount Prompts: When `player.isMounted === true`, display bottom-center floating prompts: `[Space]` Rise, `[Ctrl]` Descend, `[F]` Dismount. Hide when dismounted.
+
+5. WORLD-SPACE TARGET INDICATORS (Zone 3):
+   - Render enemy nameplate (`[Lv. XX] Name` + HP bar) as a 3D world billboard object anchored above target mesh ONLY when target is within crosshair raycast (<25m) or active combat agro state.
+
+===================================================================================
+MODULE 2: DECOUPLED SATIETY (HUNGER) & RECOVERY ENGINE
+===================================================================================
+1. SATIETY ENGINE:
+   - Satiety scale: 0.0 to 100.0%.
+   - Food consumption adds directly to Satiety (and SAN for base workers). FOOD DOES NOT DIRECTLY INCREASE COMBAT HP!
+   - Passive Hunger drain: -0.05%/s (Field), -0.15%/s (Work/Sprint), -0.30%/s (Combat).
+   - Starvation (Satiety === 0%): Applies -50% movement speed, -50% attack power, and applies continuous true damage of 0.5% Max HP per second. Disables passive HP regen.
+
+2. HP RECOVERY SYSTEM:
+   - Out-of-Combat Natural Regen: If Satiety > 50% and out of combat, regenerate 1.0% Max HP / 10s (unsummoned in Sphere) or 2.0% Max HP / 10s (active field).
+   - Base Bed Recovery: Assigned base workers resting in Straw Pal Beds recover 5.0% Max HP / 10s. Fluffy Pal Beds recover 10.0% Max HP / 10s.
+   - Incapacitated State (0 HP): Pal cannot be summoned or fed. Placing in Palbox initiates a mandatory 600-second (10-minute) revival cooldown timer.
+
+===================================================================================
+MODULE 3: SIZE-TIER, MASS & LEVEL-GAP COMBAT MATH
+===================================================================================
+1. DATA STRUCTURE DEFINITIONS:
+   - Tier 1 (Small): Scale 1.0x, Mass 15-40kg, Base Armor 10, Flat Reduc 0.0
+   - Tier 2 (Medium): Scale 2.0x, Mass 120-300kg, Base Armor 35, Flat Reduc 0.0
+   - Tier 3 (Large/Alpha): Scale 4.0x, Mass 600-1500kg, Base Armor 85, Flat Reduc 0.25
+   - Tier 4 (Titan/Mega Boss): Scale 10.0x, Mass 4000-12000kg, Base Armor 200, Flat Reduc 0.70
+
+2. MULTIPLIER MATRIX (Small Pal Attacking Target):
+   - vs Tier 1: Outgoing Dmg = 1.00x, Incoming Dmg = 1.00x, Knockback = 1.0m
+   - vs Tier 2: Outgoing Dmg = 0.65x, Incoming Dmg = 1.50x, Knockback = 3.0m
+   - vs Tier 3: Outgoing Dmg = 0.35x, Incoming Dmg = 2.40x, Knockback = 6.0m + 1.5s Stagger
+   - vs Tier 4: Outgoing Dmg = 0.05x, Incoming Dmg = 5.00x, Stagger Immune (Target)
+
+3. CALCULATION SCRIPT IMPLEMENTATION:
+   function calculateFinalDamage(attacker, defender, skillPower, elementalMod) {
+       const atkMod = attacker.attack;
+       const defMod = 1.0 + (defender.armor / 100.0);
+       
+       // Level Gap Logic
+       let levelGap = 1.0;
+       if (attacker.level >= defender.level) {
+           levelGap = 1.0 + ((attacker.level - defender.level) * 0.05);
+       } else {
+           levelGap = Math.max(0.10, 1.0 - ((defender.level - attacker.level) * 0.15));
+       }
+       
+       // Size Tier Multiplier
+       const sizeMult = getSizeMultiplier(attacker.tier, defender.tier);
+       
+       // Flat Boss Reduction
+       const flatReduc = defender.flatReduction || 0.0;
+       
+       // Calculate Raw Base Damage
+       let rawDmg = (atkMod / defMod) * skillPower * sizeMult * levelGap * elementalMod / 50.0;
+       
+       // Apply Flat Boss Mitigation
+       let finalDmg = Math.floor(rawDmg * (1.0 - flatReduc));
+       
+       return Math.max(1, finalDmg); // Minimum 1 chip damage
+   }
+
