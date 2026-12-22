@@ -10865,14 +10865,95 @@ export class Archipelago {
           entGroup.add(ped, flame);
         });
 
-        // Solid exterior wall colliders (only the grand arched doorway stays open!)
-        [-13.5, 13.5].forEach((cx, i) => {
-          this.registerStaticCollider({ id: `cath_ext_pier_${i}`, x: cfg.overworldX + cx, y: gy, z: cfg.overworldZ + facadeZ, radius: 6.2, height: 34 });
+        // Solid exterior building box colliders — sealed on sides, back, top, bottom, and upper facade so ONLY the main ground-level doorway can be entered
+        const cathBaseY = gy - skirtDepth;
+        const cathFullH = skirtDepth + 44;
+        // Front facade left pier + outer wing wall (x: -26.5 to -5.8)
+        this.registerBuildingBox({
+          id: 'cath_ext_front_l',
+          x: cfg.overworldX - 16.15,
+          y: cathBaseY,
+          z: cfg.overworldZ + facadeZ + 0.5,
+          halfW: 10.35,
+          height: cathFullH,
+          halfD: 4.5,
+          rotY: 0,
+          fullHeightForAi: true,
         });
+        // Front facade right pier + outer wing wall (x: 5.8 to 26.5)
+        this.registerBuildingBox({
+          id: 'cath_ext_front_r',
+          x: cfg.overworldX + 16.15,
+          y: cathBaseY,
+          z: cfg.overworldZ + facadeZ + 0.5,
+          halfW: 10.35,
+          height: cathFullH,
+          halfD: 4.5,
+          rotY: 0,
+          fullHeightForAi: true,
+        });
+        // Upper lintel wall above main doorway (blocks entering from top above the door!)
+        this.registerBuildingBox({
+          id: 'cath_ext_lintel',
+          x: cfg.overworldX,
+          y: gy + 15,
+          z: cfg.overworldZ + facadeZ + 0.5,
+          halfW: 6.2,
+          height: 30,
+          halfD: 4.5,
+          rotY: 0,
+          fullHeightForAi: true,
+        });
+        // Left & right full-length side walls (z: -12 to +30)
         [-22, 22].forEach((cx, i) => {
-          this.registerStaticCollider({ id: `cath_ext_side_${i}`, x: cfg.overworldX + cx, y: gy, z: cfg.overworldZ + 8, radius: 4.5, height: 30 });
+          this.registerBuildingBox({
+            id: `cath_ext_side_${i}`,
+            x: cfg.overworldX + cx,
+            y: cathBaseY,
+            z: cfg.overworldZ + 9,
+            halfW: 2.5,
+            height: cathFullH,
+            halfD: 21.5,
+            rotY: 0,
+            fullHeightForAi: true,
+          });
         });
-        this.registerStaticCollider({ id: `cath_ext_back`, x: cfg.overworldX, y: gy, z: cfg.overworldZ + 18, radius: 18, height: 32 });
+        // Back wall sealing the rear (z: 25.5 to 30.5)
+        this.registerBuildingBox({
+          id: 'cath_ext_back',
+          x: cfg.overworldX,
+          y: cathBaseY,
+          z: cfg.overworldZ + 28,
+          halfW: 24.5,
+          height: cathFullH,
+          halfD: 2.8,
+          rotY: 0,
+          fullHeightForAi: true,
+        });
+        // Solid roof slab sealing the top (blocks dropping in from above)
+        this.registerBuildingBox({
+          id: 'cath_ext_roof',
+          x: cfg.overworldX,
+          y: gy + 27,
+          z: cfg.overworldZ + 9,
+          halfW: 24.5,
+          height: 7,
+          halfD: 21.5,
+          rotY: 0,
+          fullHeightForAi: true,
+        });
+        // Inner portal backing wall right behind the main doorway threshold so players cannot walk through the void without using the door prompt
+        this.registerBuildingBox({
+          id: 'cath_ext_inner_seal',
+          x: cfg.overworldX,
+          y: cathBaseY,
+          z: cfg.overworldZ + facadeZ + 4.2,
+          halfW: 22.0,
+          height: skirtDepth + 30,
+          halfD: 1.5,
+          rotY: 0,
+          fullHeightForAi: true,
+        });
         this.addSceneObj(entGroup);
 
         // 2. COLOSSAL PITCH-DARK FIRE-LIT CATHEDRAL HALL (120m long × 76m wide × 44m vaulted ceiling, ZERO sunlight!)

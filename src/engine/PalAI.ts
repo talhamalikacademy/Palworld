@@ -4533,12 +4533,24 @@ export class PalAIManager {
         })
       : Math.max(1, Math.round(rawDmg * elementMult));
 
-    // Power scaling: weak physical stick pokes deal chip damage to Giant Tier 3/4 Bosses
+    // Strict level-gap protection on bosses so under-leveled beasts (e.g. Lv.28 vs Lv.40) cannot defeat high-level bosses
+    const isBoss = pal.isAlpha || Boolean(pal.isBossCaveGuardian);
+    const lvlGap = pal.level - atkLvl;
     if (pal.isAlpha && element === 'Physical' && rawDmg <= 16) {
       dmg = Math.max(1, Math.min(3, dmg));
       tag = tag ?? 'ARMORED!';
       col = '#94a3b8';
-    } else if (fromPlayerTeam && pal.level - atkLvl >= 8 && !tag) {
+    } else if (fromPlayerTeam && isBoss && lvlGap >= 10) {
+      dmg = Math.max(1, Math.min(3, Math.round(dmg * 0.05)));
+      tag = 'LEVEL GAP!';
+      col = '#94a3b8';
+    } else if (fromPlayerTeam && isBoss && lvlGap >= 6) {
+      dmg = Math.max(1, Math.round(dmg * 0.25));
+      tag = tag ?? 'LOW LV!';
+      col = '#94a3b8';
+    } else if (fromPlayerTeam && isBoss && lvlGap >= 3) {
+      dmg = Math.max(1, Math.round(dmg * 0.6));
+    } else if (fromPlayerTeam && lvlGap >= 8 && !tag) {
       tag = 'LOW LV!';
       col = '#94a3b8';
     }
