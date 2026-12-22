@@ -11362,6 +11362,327 @@ export class Archipelago {
     });
   }
 
+  /** Image 5 inspired: Massive multi-story wooden cliffside village, palisade fort, roaring waterfall gorge & green coastal cliffs */
+  private buildCliffsideWaterfallStronghold(group: THREE.Group, cx: number, baseY: number, cz: number) {
+    const cliffMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x6b6f6a, roughness: 0.92, flatShading: true });
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x4f7d3a, roughness: 0.9, flatShading: true });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x9b6b43, roughness: 0.82 });
+    const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.86 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xb85c38, roughness: 0.78 });
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.25, transparent: true, opacity: 0.86, roughness: 0.12 });
+    const foamMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.82 });
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x3c6e2f, roughness: 0.88, flatShading: true });
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+
+    // Expanded rocky island foundation anchored deeply into the sea
+    const mainIsland = new THREE.Mesh(new THREE.CylinderGeometry(118, 146, baseY + 18, 32), cliffMat);
+    mainIsland.position.set(cx, (baseY - 18) * 0.5, cz);
+    mainIsland.receiveShadow = true;
+    group.add(mainIsland);
+
+    // Lush green grass cap plateau
+    const grassCap = new THREE.Mesh(new THREE.CylinderGeometry(114, 118, 1.4, 32), grassMat);
+    grassCap.position.set(cx, baseY - 0.1, cz);
+    grassCap.receiveShadow = true;
+    group.add(grassCap);
+
+    // Towering dramatic rear cliff mountains framing the village (like Image 5)
+    [
+      { ox: -52, oz: -62, r: 44, h: 66 },
+      { ox: 8, oz: -74, r: 52, h: 84 },
+      { ox: 64, oz: -56, r: 42, h: 60 },
+      { ox: -84, oz: -20, r: 34, h: 46 },
+    ].forEach((m, mi) => {
+      const cliff = new THREE.Mesh(new THREE.DodecahedronGeometry(m.r, 1), cliffMat);
+      cliff.scale.set(1.15, m.h / m.r, 0.95);
+      cliff.position.set(cx + m.ox, baseY + m.h * 0.34, cz + m.oz);
+      cliff.rotation.y = mi * 0.8;
+      group.add(cliff);
+
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(m.r * 0.65, m.r * 0.78, 3.2, 12), grassMat);
+      cap.position.set(cx + m.ox, baseY + m.h * 0.72, cz + m.oz);
+      group.add(cap);
+    });
+
+    // Multi-story Wooden Clan Lodge Hall (center-right complex)
+    const buildWoodenHall = (hx: number, hz: number, w: number, h: number, d: number) => {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodMat);
+      body.position.set(hx, baseY + h * 0.5, hz);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, h * 0.58, 4), roofMat);
+      roof.position.set(hx, baseY + h + h * 0.26, hz);
+      roof.rotation.y = Math.PI * 0.25;
+      group.add(roof);
+
+      // Timber support beams + glowing windows
+      const winMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+      for (let f = 0; f < Math.max(1, Math.floor(h / 5)); f++) {
+        const wy = baseY + 3.2 + f * 5;
+        [-w * 0.28, w * 0.28].forEach((wx) => {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, d + 0.35), winMat);
+          win.position.set(hx + wx, wy, hz);
+          group.add(win);
+        });
+      }
+      this.registerBuildingBox({
+        id: `cliff_hall_${Math.round(hx)}_${Math.round(hz)}`,
+        x: hx,
+        y: baseY,
+        z: hz,
+        halfW: w * 0.5,
+        height: h + 2,
+        halfD: d * 0.5,
+        rotY: 0,
+        fullHeightForAi: true,
+      });
+    };
+
+    buildWoodenHall(cx - 8, cz - 14, 22, 18, 16);
+    buildWoodenHall(cx + 18, cz - 18, 24, 22, 18);
+    buildWoodenHall(cx + 42, cz - 8, 16, 13, 14);
+
+    // Timber walkway & wide staircase descending beside the waterfall
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(26, 1.2, 12), woodMat);
+    deck.position.set(cx + 28, baseY + 7.5, cz + 4);
+    group.add(deck);
+    for (let st = 0; st < 8; st++) {
+      const stair = new THREE.Mesh(new THREE.BoxGeometry(8, 1.0, 2.2), darkWoodMat);
+      stair.position.set(cx + 38, baseY + 0.5 + st * 0.9, cz + 18 - st * 1.9);
+      group.add(stair);
+    }
+
+    // Roaring Waterfall Cascade plunging down through the center gorge into a turquoise lagoon pool!
+    const fall = new THREE.Mesh(new THREE.BoxGeometry(14, 24, 2.2), waterMat);
+    fall.position.set(cx + 4, baseY + 10, cz - 3);
+    fall.rotation.x = 0.25;
+    group.add(fall);
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(20, 22, 0.8, 24), waterMat);
+    pool.position.set(cx + 4, baseY + 0.45, cz + 22);
+    group.add(pool);
+    const foam = new THREE.Mesh(new THREE.CylinderGeometry(11, 13, 0.4, 18), foamMat);
+    foam.position.set(cx + 4, baseY + 0.9, cz + 10);
+    group.add(foam);
+
+    // Curved Wooden Palisade Defensive Fort Wall (left terrace like Image 5)
+    for (let p = 0; p < 18; p++) {
+      const a = Math.PI * 0.55 + (p / 17) * Math.PI * 0.9;
+      const px = cx - 44 + Math.cos(a) * 24;
+      const pz = cz + 6 + Math.sin(a) * 24;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 9.5, 6), darkWoodMat);
+      post.position.set(px, baseY + 4.75, pz);
+      group.add(post);
+      this.registerStaticCollider({ id: `cliff_palisade_${p}`, x: px, y: baseY, z: pz, radius: 1.4, height: 10 });
+    }
+
+    // Circular wooden animal corral pen + pine trees + warm lanterns
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const fx = cx + 52 + Math.cos(a) * 11;
+      const fz = cz + 22 + Math.sin(a) * 11;
+      const fence = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.6, 5.2), woodMat);
+      fence.position.set(fx, baseY + 1.3, fz);
+      fence.rotation.y = -a;
+      group.add(fence);
+    }
+    for (let t = 0; t < 20; t++) {
+      const a = (t / 20) * Math.PI * 2;
+      const tr = 74 + (t % 3) * 14;
+      const tx = cx + Math.cos(a) * tr;
+      const tz = cz + Math.sin(a) * tr;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, 8, 6), darkWoodMat);
+      trunk.position.set(tx, baseY + 4, tz);
+      const canopy = new THREE.Mesh(new THREE.ConeGeometry(4.8, 12, 7), foliageMat);
+      canopy.position.set(tx, baseY + 11.5, tz);
+      group.add(trunk, canopy);
+    }
+    // Warm glowing stronghold lanterns
+    [-16, 4, 24, 44].forEach((lx) => {
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 8), lanternMat);
+      orb.position.set(cx + lx, baseY + 6.5, cz + 16);
+      group.add(orb);
+    });
+    const fortLight = new THREE.PointLight(0xffcf86, 360, 140, 1.2);
+    fortLight.position.set(cx + 8, baseY + 26, cz + 6);
+    group.add(fortLight);
+  }
+
+  /** Image 6 inspired: Sprawling coastal turquoise pier boardwalk resort with thatched pavilions, palms & glowing fire pits */
+  private buildCoastalBoardwalkResort(group: THREE.Group, cx: number, baseY: number, cz: number) {
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0xb68d65, roughness: 0.78 });
+    const stiltMat = new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.88 });
+    const thatchMat = new THREE.MeshStandardMaterial({ color: 0xc26d3a, roughness: 0.82 });
+    const lagoonMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, emissiveIntensity: 0.25, transparent: true, opacity: 0.82, roughness: 0.14 });
+    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.84, flatShading: true });
+    const rockMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x8b98a8, roughness: 0.9, flatShading: true });
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.86, flatShading: true });
+    const fireMat = new THREE.MeshBasicMaterial({ color: 0xff7b00 });
+    const fireCoreMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+    // Crystal turquoise lagoon ring around the boardwalk pier
+    const lagoon = new THREE.Mesh(new THREE.CylinderGeometry(142, 152, baseY + 12, 36), lagoonMat);
+    lagoon.position.set(cx, (baseY - 14) * 0.5, cz);
+    group.add(lagoon);
+
+    // Wide multi-wing wooden resort boardwalk decks on timber stilts
+    const wings = [
+      { ox: 0, oz: 0, w: 120, d: 64 },
+      { ox: -54, oz: 36, w: 68, d: 44 },
+      { ox: 52, oz: 34, w: 72, d: 46 },
+      { ox: 0, oz: -44, w: 96, d: 40 },
+    ];
+    wings.forEach((wg) => {
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(wg.w, 1.8, wg.d), deckMat);
+      deck.position.set(cx + wg.ox, baseY, cz + wg.oz);
+      deck.receiveShadow = true;
+      group.add(deck);
+
+      // Sturdy wooden stilts plunged deeply into the turquoise sea
+      for (let sx = -1; sx <= 1; sx += 2) {
+        for (let sz = -1; sz <= 1; sz += 2) {
+          const stilt = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 18, 7), stiltMat);
+          stilt.position.set(cx + wg.ox + sx * (wg.w * 0.44), baseY - 9, cz + wg.oz + sz * (wg.d * 0.42));
+          group.add(stilt);
+        }
+      }
+    });
+
+    // Terracotta thatched-roof beach pavilions around the boardwalk (matching Image 6)
+    [
+      { ox: 0, oz: -10, s: 18, h: 12 },
+      { ox: -42, oz: -8, s: 14, h: 10 },
+      { ox: 44, oz: -12, s: 14, h: 10 },
+      { ox: 48, oz: 36, s: 13, h: 9.5 },
+      { ox: -48, oz: 36, s: 13, h: 9.5 },
+    ].forEach((pav) => {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(pav.s, pav.h * 0.65, pav.s * 0.85), stiltMat);
+      base.position.set(cx + pav.ox, baseY + pav.h * 0.35, cz + pav.oz);
+      group.add(base);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(pav.s * 0.88, pav.h * 0.72, 4), thatchMat);
+      roof.position.set(cx + pav.ox, baseY + pav.h * 0.96, cz + pav.oz);
+      roof.rotation.y = Math.PI * 0.25;
+      group.add(roof);
+      this.registerBuildingBox({
+        id: `resort_pav_${Math.round(cx + pav.ox)}_${Math.round(cz + pav.oz)}`,
+        x: cx + pav.ox,
+        y: baseY,
+        z: cz + pav.oz,
+        halfW: pav.s * 0.5,
+        height: pav.h,
+        halfD: pav.s * 0.42,
+        rotY: 0,
+        fullHeightForAi: true,
+      });
+    });
+
+    // Twin Blazing Resort Fire Pits (warm glow on the boardwalk like Image 6)
+    [-34, 34].forEach((fx) => {
+      const pit = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.0, 2.2, 10), rockMat);
+      pit.position.set(cx + fx, baseY + 1.4, cz + 18);
+      const fOut = new THREE.Mesh(new THREE.ConeGeometry(3.4, 7.5, 9), fireMat);
+      fOut.position.set(cx + fx, baseY + 5.6, cz + 18);
+      const fCore = new THREE.Mesh(new THREE.ConeGeometry(1.8, 4.8, 8), fireCoreMat);
+      fCore.position.set(cx + fx, baseY + 4.8, cz + 18);
+      group.add(pit, fOut, fCore);
+    });
+
+    // Tropical Palm Trees around the wooden deck
+    [
+      [-64, 16], [-56, 48], [-18, 22], [18, 22], [58, 12], [62, 46], [-26, -42], [26, -42],
+    ].forEach(([px, pz], pi) => {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.0, 11, 7), stiltMat);
+      trunk.position.set(cx + px, baseY + 5.8, cz + pz);
+      trunk.rotation.z = (pi % 2 === 0 ? 1 : -1) * 0.14;
+      group.add(trunk);
+      for (let lf = 0; lf < 6; lf++) {
+        const la = (lf / 6) * Math.PI * 2;
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(1.6, 7.2, 5), palmLeafMat);
+        frond.position.set(cx + px + Math.cos(la) * 2.8, baseY + 11.4, cz + pz + Math.sin(la) * 2.8);
+        frond.rotation.z = -Math.cos(la) * 1.15;
+        frond.rotation.x = Math.sin(la) * 1.15;
+        group.add(frond);
+      }
+    });
+
+    // Majestic Distant Snowy Coastal Mountains rising behind the resort (matching Image 6 backdrop!)
+    [
+      { ox: -78, oz: -115, r: 58, h: 118 },
+      { ox: 12, oz: -128, r: 68, h: 142 },
+      { ox: 92, oz: -108, r: 52, h: 98 },
+    ].forEach((mt) => {
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(mt.r, mt.h, 9), rockMat);
+      peak.position.set(cx + mt.ox, baseY + mt.h * 0.42, cz + mt.oz);
+      group.add(peak);
+      const snowCap = new THREE.Mesh(new THREE.ConeGeometry(mt.r * 0.46, mt.h * 0.44, 9), snowMat);
+      snowCap.position.set(cx + mt.ox, baseY + mt.h * 0.72, cz + mt.oz);
+      group.add(snowCap);
+    });
+
+    const resortLight = new THREE.PointLight(0xffb86b, 420, 170, 1.15);
+    resortLight.position.set(cx, baseY + 28, cz + 14);
+    group.add(resortLight);
+  }
+
+  /** Images 3 & 4 inspired: Towering coastal rocky cliff spires & golden autumn waterfall gorge */
+  private buildCoastalSpireAndAutumnGorge(group: THREE.Group, cx: number, baseY: number, cz: number, seed: number) {
+    const rockMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x7a7672, roughness: 0.9, flatShading: true });
+    const autumnGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.84, flatShading: true });
+    const autumnAmberMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.85, flatShading: true });
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.88, flatShading: true });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.86 });
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.82, roughness: 0.12 });
+
+    // Wide solid coastal rocky island base
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(122, 148, baseY + 16, 28), rockMat);
+    base.position.set(cx, (baseY - 16) * 0.5, cz);
+    base.receiveShadow = true;
+    group.add(base);
+
+    // Towering dramatic rocky cliff spire (like Image 3!)
+    const spireH = 92 + (seed % 2) * 18;
+    const spire = new THREE.Mesh(new THREE.DodecahedronGeometry(34, 1), rockMat);
+    spire.scale.set(0.95, spireH / 34, 0.88);
+    spire.position.set(cx + 22, baseY + spireH * 0.42, cz - 18);
+    spire.rotation.y = seed * 0.7;
+    group.add(spire);
+
+    // Secondary canyon cliffs + rushing waterfall stream (like Image 4!)
+    [
+      { ox: -48, oz: -22, r: 34, h: 58 },
+      { ox: -16, oz: -56, r: 40, h: 66 },
+      { ox: 56, oz: 24, r: 28, h: 42 },
+    ].forEach((c) => {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(c.r, 1), rockMat);
+      m.scale.set(1.1, c.h / c.r, 0.9);
+      m.position.set(cx + c.ox, baseY + c.h * 0.35, cz + c.oz);
+      group.add(m);
+    });
+
+    const stream = new THREE.Mesh(new THREE.BoxGeometry(16, 1.0, 82), waterMat);
+    stream.position.set(cx - 12, baseY + 0.55, cz + 14);
+    group.add(stream);
+    const waterfall = new THREE.Mesh(new THREE.BoxGeometry(16, 36, 2.5), waterMat);
+    waterfall.position.set(cx - 12, baseY + 18, cz - 26);
+    waterfall.rotation.x = 0.22;
+    group.add(waterfall);
+
+    // Vibrant golden-orange autumn trees & emerald pines framing the gorge (like Images 3 & 4!)
+    for (let t = 0; t < 26; t++) {
+      const a = (t / 26) * Math.PI * 2 + seed * 0.3;
+      const r = 46 + (t % 4) * 16;
+      const tx = cx + Math.cos(a) * r;
+      const tz = cz + Math.sin(a) * r;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.3, 9, 6), trunkMat);
+      trunk.position.set(tx, baseY + 4.5, tz);
+      const leafMat = t % 3 === 0 ? autumnGoldMat : t % 3 === 1 ? autumnAmberMat : pineMat;
+      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(5.6 + (t % 3) * 1.4, 0), leafMat);
+      canopy.position.set(tx, baseY + 11.5, tz);
+      group.add(trunk, canopy);
+    }
+  }
+
   private buildRockyBuildSites(outerOnly = false, region?: OuterRegionId) {
     if (!outerOnly || !region) return;
     const sites = ROCKY_BUILD_SITES.filter((s) => s.region === region);
@@ -11410,6 +11731,23 @@ export class Archipelago {
         metalness: 0.04,
         flatShading: true,
       });
+
+      // Dedicated handcrafted coastal clan landmarks replacing the bare empty sea platforms!
+      if (site.id === 'rocky_far_west_crimson') {
+        this.buildCliffsideWaterfallStronghold(siteGroup, site.x, baseY, site.z);
+        this.addSceneObj(siteGroup);
+        continue;
+      }
+      if (site.id === 'rocky_far_north_jade') {
+        this.buildCoastalBoardwalkResort(siteGroup, site.x, baseY, site.z);
+        this.addSceneObj(siteGroup);
+        continue;
+      }
+      if (site.id === 'rocky_far_east_amber' || site.id === 'rocky_far_south_ochre') {
+        this.buildCoastalSpireAndAutumnGorge(siteGroup, site.x, baseY, site.z, site.seed);
+        this.addSceneObj(siteGroup);
+        continue;
+      }
 
       // Outer 1-mile-apart sites get their own massive solid rocky island slab so they are always flat, solid & buildable
       if (site.needsSolidBase) {
