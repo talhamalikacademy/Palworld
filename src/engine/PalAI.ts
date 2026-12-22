@@ -2881,7 +2881,111 @@ export class PalAIManager {
       const proximityMult = dist < 11 ? (isUltimate ? 3.2 : 2.15) : dist < 20 ? (isUltimate ? 1.7 : 1.25) : 0.45;
       const tunedDmg = Math.max(12, Math.round(powerDmg * proximityMult));
 
-      if (lowerName.includes('nova') || lowerName.includes('bloom') || lowerName.includes('ring') || lowerName.includes('cyclone') || lowerName.includes('shockwave')) {
+      // 1. Double-Helix Spiral Galaxy Barrage!
+      if (lowerName.includes('spiral') || lowerName.includes('helix')) {
+        const arms = 2;
+        const perArm = 5;
+        for (let arm = 0; arm < arms; arm++) {
+          for (let i = 0; i < perArm; i++) {
+            const a = baseYaw + arm * Math.PI + i * 0.42;
+            const v = new THREE.Vector3(Math.sin(a), 0.08 + i * 0.03, Math.cos(a)).normalize();
+            this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.4 + i * 0.7), v, 26 + i * 2, Math.round(tunedDmg * 0.44), sk.element, isCasterComp, 11, false, caster.level, atkTier, {
+              shape: 'energy_orb',
+              radius: 0.42,
+              aoeRadius: 3.2,
+              aoeColorHex: arm === 0 ? fxCol : accentCol,
+              life: 2.3,
+              isAlpha: true,
+            });
+          }
+        }
+        this.spawnBurst(baseOrigin, fxCol, 18);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      // 2. X + + Intersecting Cross-Star Shatter!
+      if (lowerName.includes('shatter')) {
+        for (let i = 0; i < 8; i++) {
+          const a = baseYaw + (i / 8) * Math.PI * 2;
+          const v = new THREE.Vector3(Math.sin(a), 0.02, Math.cos(a)).normalize();
+          for (let seg = 0; seg < 2; seg++) {
+            this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.6 + seg * 2.2), v, 38, Math.round(tunedDmg * 0.48), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
+              shape: 'plasma_dart',
+              radius: 0.46,
+              aoeRadius: 2.8,
+              aoeColorHex: i % 2 === 0 ? fxCol : accentCol,
+              life: 2.0,
+              isAlpha: true,
+            });
+          }
+        }
+        this.spawnBurst(baseOrigin, accentCol, 22);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      // 3. Diagonal Angled Comet Storm!
+      if (lowerName.includes('comet') || lowerName.includes('cascade')) {
+        for (let i = 0; i < 6; i++) {
+          const ox = (Math.random() - 0.5) * 18;
+          const oz = (Math.random() - 0.5) * 18;
+          const sky = new THREE.Vector3(targetPos.x + ox - 8, targetPos.y + 24 + i * 2, targetPos.z + oz - 6);
+          const dive = new THREE.Vector3(targetPos.x + ox - sky.x, targetPos.y - sky.y, targetPos.z + oz - sky.z).normalize();
+          this.spawnProjectile(sky, dive, 34, Math.round(tunedDmg * 0.52), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
+            shape: isPyro ? 'fireball' : 'crystal_shard',
+            radius: 0.58,
+            gravity: 6,
+            aoeRadius: 4.8,
+            aoeColorHex: i % 2 === 0 ? fxCol : accentCol,
+            life: 2.2,
+            isAlpha: true,
+          });
+        }
+        this.spawnBurst(targetPos.clone().add(new THREE.Vector3(0, 1.4, 0)), fxCol, 18);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      // 4. Sweeping Boomerang Crescent Storm!
+      if (lowerName.includes('boomerang') || lowerName.includes('crescent')) {
+        [-0.36, -0.18, 0.18, 0.36].forEach((off, idx) => {
+          const a = baseYaw + off;
+          const v = new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)).normalize();
+          this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.5), v, 30, Math.round(tunedDmg * 0.54), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
+            shape: 'crescent',
+            radius: 0.55,
+            aoeRadius: 3.6,
+            aoeColorHex: idx % 2 === 0 ? fxCol : accentCol,
+            life: 2.2,
+            isAlpha: true,
+          });
+        });
+        this.spawnBurst(baseOrigin, fxCol, 16);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      // 5. Staggered Rapid Chain Volley!
+      if (lowerName.includes('chain') || lowerName.includes('volley')) {
+        for (let i = 0; i < 6; i++) {
+          const ang = baseYaw + (Math.random() - 0.5) * 0.24;
+          const v = new THREE.Vector3(Math.sin(ang), 0.05, Math.cos(ang)).normalize();
+          this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.2 + i * 1.1), v, 40 + i * 2, Math.round(tunedDmg * 0.42), sk.element, isCasterComp, 10, false, caster.level, atkTier, {
+            shape: 'plasma_dart',
+            radius: 0.38,
+            aoeRadius: 2.6,
+            aoeColorHex: i % 2 === 0 ? fxCol : accentCol,
+            life: 1.9,
+            isAlpha: true,
+          });
+        }
+        this.spawnBurst(baseOrigin, accentCol, 14);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      if (lowerName.includes('nova') || lowerName.includes('bloom') || lowerName.includes('ring') || lowerName.includes('cyclone') || lowerName.includes('shockwave') || lowerName.includes('surge') || lowerName.includes('fang')) {
         // 360° Radial Energy Nova Burst + expanding shockwave ring!
         const spokes = isUltimate ? 16 : 12;
         for (let i = 0; i < spokes; i++) {

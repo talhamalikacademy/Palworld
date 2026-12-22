@@ -11498,6 +11498,30 @@ export class Archipelago {
       canopy.position.set(tx, baseY + 11.5, tz);
       group.add(trunk, canopy);
     }
+    // Arched wooden bridge crossing the turquoise gorge pool with hanging lanterns
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(28, 1.0, 6.2), woodMat);
+    bridge.position.set(cx + 4, baseY + 2.2, cz + 20);
+    group.add(bridge);
+    [-2.8, 2.8].forEach((rz) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(28, 1.1, 0.45), darkWoodMat);
+      rail.position.set(cx + 4, baseY + 3.2, cz + 20 + rz);
+      group.add(rail);
+    });
+    [-8, 16].forEach((bx) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.35, 3.6, 6), darkWoodMat);
+      post.position.set(cx + bx, baseY + 4.0, cz + 22.8);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.72, 8, 8), lanternMat);
+      lamp.position.set(cx + bx, baseY + 5.9, cz + 22.8);
+      group.add(post, lamp);
+    });
+    // Waterfall mist clouds & glowing village beacon
+    [-5, 4, 13].forEach((mx) => {
+      const mist = new THREE.Mesh(new THREE.SphereGeometry(4.2, 8, 6), foamMat);
+      mist.scale.set(1.25, 0.55, 1.0);
+      mist.position.set(cx + mx, baseY + 2.0, cz + 8);
+      group.add(mist);
+    });
+
     // Warm glowing stronghold lanterns
     [-16, 4, 24, 44].forEach((lx) => {
       const orb = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 8), lanternMat);
@@ -11620,6 +11644,34 @@ export class Archipelago {
       group.add(snowCap);
     });
 
+    // Glowing boardwalk tiki torches, perimeter railings & docked wooden boat skiff!
+    [-58, -32, 0, 32, 58].forEach((tx) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 5.2, 6), stiltMat);
+      post.position.set(cx + tx, baseY + 2.8, cz + 31);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.85, 2.0, 7), fireMat);
+      flame.position.set(cx + tx, baseY + 6.0, cz + 31);
+      group.add(post, flame);
+    });
+    // Timber railing framing the front ocean deck
+    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(120, 0.9, 0.65), stiltMat);
+    frontRail.position.set(cx, baseY + 1.8, cz + 31.4);
+    group.add(frontRail);
+    // Docked wooden boat floating peacefully in the turquoise lagoon
+    const boatHull = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.6, 3.6), stiltMat);
+    boatHull.position.set(cx - 22, baseY - 0.9, cz + 52);
+    boatHull.rotation.y = 0.25;
+    const boatSail = new THREE.Mesh(new THREE.ConeGeometry(3.2, 6.2, 3), new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+    boatSail.position.set(cx - 22, baseY + 3.2, cz + 52);
+    group.add(boatHull, boatSail);
+    // Glowing turquoise coral reef rings beneath the boardwalk
+    const reefMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+    [52, 86].forEach((rr) => {
+      const reef = new THREE.Mesh(new THREE.RingGeometry(rr - 2.2, rr + 2.2, 36), reefMat);
+      reef.rotation.x = -Math.PI * 0.5;
+      reef.position.set(cx, baseY - 1.2, cz);
+      group.add(reef);
+    });
+
     const resortLight = new THREE.PointLight(0xffb86b, 420, 170, 1.15);
     resortLight.position.set(cx, baseY + 28, cz + 14);
     group.add(resortLight);
@@ -11681,6 +11733,26 @@ export class Archipelago {
       canopy.position.set(tx, baseY + 11.5, tz);
       group.add(trunk, canopy);
     }
+
+    // Wooden viewing bridge spanning the autumn waterfall stream + glowing amber monolith shrine!
+    const viewBridge = new THREE.Mesh(new THREE.BoxGeometry(24, 1.0, 5.2), trunkMat);
+    viewBridge.position.set(cx - 12, baseY + 2.2, cz + 8);
+    group.add(viewBridge);
+    const shrineBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 6.4, 2.2, 8), rockMat);
+    shrineBase.position.set(cx + 22, baseY + 1.1, cz + 26);
+    const shrinePillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 1.8, 12, 6),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+    );
+    shrinePillar.position.set(cx + 22, baseY + 7.2, cz + 26);
+    group.add(shrineBase, shrinePillar);
+    const foamMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.78 });
+    [-18, -12, -6].forEach((mx) => {
+      const foam = new THREE.Mesh(new THREE.SphereGeometry(3.8, 8, 6), foamMat);
+      foam.scale.set(1.2, 0.5, 1.0);
+      foam.position.set(cx + mx, baseY + 1.5, cz - 14);
+      group.add(foam);
+    });
   }
 
   private buildRockyBuildSites(outerOnly = false, region?: OuterRegionId) {
