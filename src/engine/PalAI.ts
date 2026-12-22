@@ -3069,7 +3069,7 @@ export class PalAIManager {
             const a = baseYaw + arm * Math.PI + i * 0.42;
             const v = new THREE.Vector3(Math.sin(a), 0.08 + i * 0.03, Math.cos(a)).normalize();
             this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.4 + i * 0.7), v, 26 + i * 2, Math.round(tunedDmg * 0.44), sk.element, isCasterComp, 11, false, caster.level, atkTier, {
-              shape: 'energy_orb',
+              shape: 'orb',
               radius: 0.42,
               aoeRadius: 3.2,
               aoeColorHex: arm === 0 ? fxCol : accentCol,
@@ -3112,7 +3112,7 @@ export class PalAIManager {
           const sky = new THREE.Vector3(targetPos.x + ox - 8, targetPos.y + 24 + i * 2, targetPos.z + oz - 6);
           const dive = new THREE.Vector3(targetPos.x + ox - sky.x, targetPos.y - sky.y, targetPos.z + oz - sky.z).normalize();
           this.spawnProjectile(sky, dive, 34, Math.round(tunedDmg * 0.52), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
-            shape: isPyro ? 'fireball' : 'crystal_shard',
+            shape: isPyro ? 'power_bomb' : 'ice_lance',
             radius: 0.58,
             gravity: 6,
             aoeRadius: 4.8,
@@ -3127,12 +3127,12 @@ export class PalAIManager {
       }
 
       // 4. Sweeping Boomerang Crescent Storm!
-      if (lowerName.includes('boomerang') || lowerName.includes('crescent')) {
+      if (lowerName.includes('boomerang') || lowerName.includes('hydro_slicer')) {
         [-0.36, -0.18, 0.18, 0.36].forEach((off, idx) => {
           const a = baseYaw + off;
           const v = new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)).normalize();
           this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.5), v, 30, Math.round(tunedDmg * 0.54), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
-            shape: 'crescent',
+            shape: 'hydro_slicer',
             radius: 0.55,
             aoeRadius: 3.6,
             aoeColorHex: idx % 2 === 0 ? fxCol : accentCol,
@@ -3171,7 +3171,7 @@ export class PalAIManager {
           const a = baseYaw + (i / spokes) * Math.PI * 2;
           const v = new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)).normalize();
           this.spawnProjectile(baseOrigin.clone(), v, isUltimate ? 30 : 25, Math.round(tunedDmg * 0.62), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
-            shape: isPyro ? 'flame_ring' : 'energy_orb',
+            shape: isPyro ? 'spirit_flame' : 'orb',
             radius: (isUltimate ? 0.78 : 0.62) * bossOrbScale,
             aoeRadius: isUltimate ? 7.2 : 4.8,
             aoeColorHex: i % 2 === 0 ? fxCol : accentCol,
@@ -3193,7 +3193,7 @@ export class PalAIManager {
           const oz = (Math.random() - 0.5) * 18;
           const sky = new THREE.Vector3(targetPos.x + ox, targetPos.y + 22 + i * 2.5, targetPos.z + oz);
           this.spawnProjectile(sky, new THREE.Vector3(0, -1, 0), 28, Math.round(tunedDmg * 0.55), sk.element, isCasterComp, 16, false, caster.level, atkTier, {
-            shape: isPyro ? 'fireball' : 'crystal_shard',
+            shape: isPyro ? 'power_bomb' : 'ice_lance',
             radius: 0.65,
             gravity: 10,
             aoeRadius: 5.5,
@@ -3215,7 +3215,7 @@ export class PalAIManager {
           const ang = baseYaw + (i - (shots - 1) / 2) * spread;
           const v = new THREE.Vector3(Math.sin(ang), 0.12, Math.cos(ang)).normalize();
           this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.8), v, 32, Math.round(tunedDmg * 0.52), sk.element, isCasterComp, 11, false, caster.level, atkTier, {
-            shape: isPyro ? 'fireball' : 'plasma_dart',
+            shape: isPyro ? 'power_bomb' : 'plasma_dart',
             radius: 0.44,
             gravity: lowerName.includes('salvo') ? 6.5 : 0,
             aoeRadius: 3.6,
@@ -3238,7 +3238,7 @@ export class PalAIManager {
         [-0.24, 0, 0.24].forEach((off) => {
           const a = baseYaw + off;
           this.spawnProjectile(baseOrigin.clone(), new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)).normalize(), 32, Math.round(tunedDmg * 0.65), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
-            shape: isPyro ? 'crescent' : 'crystal_shard',
+            shape: isPyro ? 'hydro_slicer' : 'ice_lance',
             radius: 0.52,
             aoeRadius: 3.8,
             aoeColorHex: accentCol,
@@ -3276,7 +3276,7 @@ export class PalAIManager {
           const rim = new THREE.Vector3(targetPos.x + Math.cos(a) * 12, targetPos.y + 1.5, targetPos.z + Math.sin(a) * 12);
           const inward = new THREE.Vector3(targetPos.x - rim.x, 0, targetPos.z - rim.z).normalize();
           this.spawnProjectile(rim, inward, 19, Math.round(tunedDmg * 0.48), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
-            shape: 'energy_orb',
+            shape: 'orb',
             radius: 0.48,
             aoeRadius: 3.4,
             aoeColorHex: '#c026d3',
@@ -3290,7 +3290,7 @@ export class PalAIManager {
 
       // Default signature bolt / spear
       this.spawnProjectile(baseOrigin.clone().addScaledVector(dir, 1.8), dir.clone(), 35, tunedDmg, sk.element, isCasterComp, 13, false, caster.level, atkTier, {
-        shape: isPyro ? 'fireball' : 'crystal_shard',
+        shape: isPyro ? 'power_bomb' : 'ice_lance',
         radius: 0.55,
         aoeRadius: 4.0,
         aoeColorHex: fxCol,
@@ -7681,7 +7681,7 @@ export class PalAIManager {
             elementMult: elMult,
           });
           // Boss proximity rivalry damage: if rival is very close to the Lv.40/Lv.60 boss attack, deal quarter/half/massive HP!
-          if (pr.isAlpha && (pr.attackerLevel ?? 0) >= 38) {
+          if (pr.attackerIsAlpha && (pr.attackerLevel ?? 0) >= 38) {
             const bossFloor = Math.round(hitComp.maxHp * 0.22);
             const bossCap = Math.round(hitComp.maxHp * ((pr.attackerLevel ?? 0) >= 55 ? 0.58 : 0.42));
             compDmg = Math.max(compDmg, Math.min(bossCap, Math.max(bossFloor, compDmg)));

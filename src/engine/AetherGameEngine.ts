@@ -4449,8 +4449,7 @@ export class AetherGameEngine {
         );
         if (pal.finalBossPhase === 1 && !phase1Alive && !phase2Exists) {
           this.palAI.spawnFinalBossPhase2(this.activeBossCave);
-          this.screenShakeTimer = 0.55;
-          this.screenShakeIntensity = 0.65;
+          this.cameraShakeTimer = 0.55;
           soundFX.playShrineDiscover();
           this.showBanner('PHASE 2: Red Lv.65 CRIMSON TEMPEST DRAGON descends from the sky inside the hall!');
           this.persistState();
@@ -4458,8 +4457,7 @@ export class AetherGameEngine {
         }
         if (pal.finalBossPhase === 2 && !phase2Alive && goldBoss && goldBoss.throneLocked) {
           this.palAI.awakenFinalGoldGodBoss(this.activeBossCave);
-          this.screenShakeTimer = 0.7;
-          this.screenShakeIntensity = 0.8;
+          this.cameraShakeTimer = 0.7;
           soundFX.playLevelUp();
           this.showBanner('FINAL PHASE: Lv.70 GOLDEN GOD BOSS rises from the Golden Throne!');
           this.persistState();
@@ -5036,8 +5034,7 @@ export class AetherGameEngine {
             if (!fs.mergedSoundPlayed) {
               fs.mergedSoundPlayed = true;
               soundFX.playLevelUp();
-              this.screenShakeTimer = 0.45;
-              this.screenShakeIntensity = 0.55;
+              this.cameraShakeTimer = 0.45;
               fs.parentARig.root.visible = false;
               fs.parentBRig.root.visible = false;
               fs.resultRig.root.visible = true;
@@ -5802,9 +5799,9 @@ export class AetherGameEngine {
       let nearAnyCave = false;
       for (const p of this.world.bossCavePortals) {
         const d = Math.hypot(this.player.position.x - p.x, this.player.position.z - p.z);
-      if (p.cfg.id === 'cave_final_citadel' && dist < 135) {
-        this.palAI.spawnFinalCitadelGuards(p.cfg.overworldX, p.y, p.cfg.overworldZ - 16);
-      }
+        if (p.cfg.id === 'cave_final_citadel' && d < 135) {
+          this.palAI.spawnFinalCitadelGuards(p.cfg.overworldX, p.y, p.cfg.overworldZ - 16);
+        }
       const promptRad = p.cfg.id === 'cave_cathedral' || p.cfg.id === 'cave_final_citadel' ? 10.5 : 5.0;
       const resetRad = p.cfg.id === 'cave_cathedral' || p.cfg.id === 'cave_final_citadel' ? 14.5 : 7.5;
         if (d < resetRad) nearAnyCave = true;
