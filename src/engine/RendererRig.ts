@@ -54,6 +54,7 @@ export class RendererRig {
   public isNight = false;
   public inBossCave = false;
   public inCathedralColosseum = false;
+  public inFinalCitadel = false;
   public timeOfDayLabel = 'Day';
 
   private readonly _sunDir = new THREE.Vector3();
@@ -383,6 +384,21 @@ export class RendererRig {
       playerPos.z - this._sunDir.z * 105
     );
     if (this.inBossCave) {
+      if (this.inFinalCitadel) {
+        // Dramatic cosmic neon-cyan & royal-indigo lighting for the 4-mile Final Citadel Hall (Image 6!)
+        this.skyMesh.visible = true;
+        this.sunLight.intensity = 1.05;
+        this.sunLight.color.setHex(0xa5f3fc);
+        this.hemiLight.intensity = 1.15;
+        this.hemiLight.color.setHex(0x67e8f9);
+        this.rimLight.intensity = 0.95;
+        this.scene.environmentIntensity = 0.8;
+        this.skyUniforms.uZenithColor.value.setHex(0x0b1120);
+        this.skyUniforms.uHorizonColor.value.setHex(0x0c4a6e);
+        this.fog.color.setHex(0x082f49);
+        this.fog.density = 0.00042;
+        return;
+      }
       if (this.inCathedralColosseum) {
         // Bright, dramatic fire-lit circular rocky colosseum sky & lighting (never pitch-black!)
         this.skyMesh.visible = true;

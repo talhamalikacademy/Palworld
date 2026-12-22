@@ -559,6 +559,7 @@ export class AetherGameEngine {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
     this.rig.inCathedralColosseum = false;
+    this.rig.inFinalCitadel = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.dismissedCaveId = null;
@@ -714,6 +715,7 @@ export class AetherGameEngine {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
     this.rig.inCathedralColosseum = false;
+    this.rig.inFinalCitadel = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.dismissedCaveId = null;
@@ -1248,6 +1250,17 @@ export class AetherGameEngine {
     const partyCount = this.state.pals.length;
     const activeSquadMax = getMaxActiveSquad(this.state.playerLevel);
     const reasons: string[] = [];
+    if (cfg.minPlayerLevel && this.state.playerLevel < cfg.minPlayerLevel) {
+      reasons.push(`Player Lv.${cfg.minPlayerLevel}+ (Current: Lv.${this.state.playerLevel})`);
+    }
+    if (cfg.id === 'cave_final_citadel') {
+      const guardsLeft = this.palAI.worldPals.filter(
+        (w) => w.isFinalCitadelGuard && !w.isDead && w.hp > 0
+      ).length;
+      if (guardsLeft > 0) {
+        reasons.push(`Defeat Gate Guards (${30 - guardsLeft}/30)`);
+      }
+    }
     if (cfg.minPalLevel && maxPalLevel < cfg.minPalLevel) {
       reasons.push(`Pet Lv.${cfg.minPalLevel}+ (Best: Lv.${maxPalLevel})`);
     }
@@ -1299,7 +1312,13 @@ export class AetherGameEngine {
     this.activeBossCave = cfg;
     this.rig.inBossCave = true;
     this.rig.inCathedralColosseum = cfg.id === 'cave_cathedral';
-    const spawnZ = cfg.id === 'cave_cathedral' ? cfg.arenaZ + 78 : cfg.arenaZ + 22;
+    this.rig.inFinalCitadel = cfg.id === 'cave_final_citadel';
+    const spawnZ =
+      cfg.id === 'cave_final_citadel'
+        ? cfg.arenaZ + 128
+        : cfg.id === 'cave_cathedral'
+        ? cfg.arenaZ + 78
+        : cfg.arenaZ + 22;
     this.player.position.set(cfg.arenaX, cfg.arenaY + 0.5, spawnZ);
     this.player.velocity.set(0, 0, 0);
     this.player.isGliding = false;
@@ -1312,7 +1331,9 @@ export class AetherGameEngine {
     }
     soundFX.playShrineDiscover();
     this.showBanner(
-      cfg.secondaryBossName
+      cfg.id === 'cave_final_citadel'
+        ? `Entered the Final Citadel Hall! Defeat all 4 Lv.60 Guardians to claim the Second-World Portal Key!`
+        : cfg.secondaryBossName
         ? `Entered the Fire-Lit Rocky Colosseum! Face Lv.${cfg.secondaryLevel} ${cfg.secondaryBossName} & Lv.${cfg.level} ${cfg.bossName}!`
         : `Entered ${cfg.bossName} Boss Hall (Lv.${cfg.level})! Press [T] to light your Torch in the darkness!`
     );
@@ -1380,6 +1401,7 @@ export class AetherGameEngine {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
     this.rig.inCathedralColosseum = false;
+    this.rig.inFinalCitadel = false;
     const ret = this.bossCaveReturnPos;
     if (ret) {
       this.player.position.set(ret.x, ret.y + 0.3, ret.z + 3.2);
@@ -1600,6 +1622,7 @@ export class AetherGameEngine {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
     this.rig.inCathedralColosseum = false;
+    this.rig.inFinalCitadel = false;
     this.dismountCompanion(true);
     this.player.triggerTravelSlam();
     soundFX.playTravelSlam();
@@ -2871,6 +2894,7 @@ export class AetherGameEngine {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
     this.rig.inCathedralColosseum = false;
+    this.rig.inFinalCitadel = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.palAI.clearBossCaveEncounter();
@@ -2886,6 +2910,7 @@ export class AetherGameEngine {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
     this.rig.inCathedralColosseum = false;
+    this.rig.inFinalCitadel = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.palAI.clearBossCaveEncounter();
@@ -3547,6 +3572,10 @@ export class AetherGameEngine {
 
     const baseDmg = wep.damage + this.state.playerStats.attackBonus * 5;
     let finalDmg = this.state.playerHunger <= 0 ? Math.max(1, Math.round(baseDmg * 0.5)) : baseDmg;
+    // Level 20+ player mastery: 2x impact damage with EVERY weapon (guns, bows, bombs, axes, melee)!
+    if (this.state.playerLevel >= 20) {
+      finalDmg = Math.round(finalDmg * 2);
+    }
     let stunPower = wep.stunPower;
 
     if (wep.isRanged) {
@@ -4387,7 +4416,12 @@ export class AetherGameEngine {
           ? defeated
           : [...defeated, this.activeBossCave.id];
         this.state.defeatedBossCaves = updated;
-        if (this.activeBossCave.id === 'cave_cathedral') {
+        if (this.activeBossCave.id === 'cave_final_citadel') {
+          this.grantXp(1500);
+          this.state.inventory.aetherShard += 25;
+          this.state.inventory.spheresUltra = (this.state.inventory.spheresUltra ?? 0) + 5;
+          this.showBanner('FINAL CITADEL CONQUERED! Claimed the SECOND-WORLD PORTAL KEY! (+1500 XP, +25 Shards, +5 Ultra Orbs)');
+        } else if (this.activeBossCave.id === 'cave_cathedral') {
           this.grantXp(450);
           this.showBanner('Obsidian Cathedral Cleared! Both Second-Last Guardians Defeated! (+450 XP)');
         } else if (updated.includes('cave_anubis') && updated.includes('cave_mammorest')) {
@@ -5688,8 +5722,11 @@ export class AetherGameEngine {
       let nearAnyCave = false;
       for (const p of this.world.bossCavePortals) {
         const d = Math.hypot(this.player.position.x - p.x, this.player.position.z - p.z);
-        const promptRad = p.cfg.id === 'cave_cathedral' ? 9.5 : 5.0;
-        const resetRad = p.cfg.id === 'cave_cathedral' ? 13.5 : 7.5;
+      if (p.cfg.id === 'cave_final_citadel' && dist < 135) {
+        this.palAI.spawnFinalCitadelGuards(p.cfg.overworldX, p.y, p.cfg.overworldZ - 16);
+      }
+      const promptRad = p.cfg.id === 'cave_cathedral' || p.cfg.id === 'cave_final_citadel' ? 10.5 : 5.0;
+      const resetRad = p.cfg.id === 'cave_cathedral' || p.cfg.id === 'cave_final_citadel' ? 14.5 : 7.5;
         if (d < resetRad) nearAnyCave = true;
         if (d < promptRad) {
           this.nearbyStation = 'boss_cave';

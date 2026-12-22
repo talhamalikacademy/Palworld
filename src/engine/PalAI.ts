@@ -70,6 +70,9 @@ export interface ActiveWorldPal {
   isIntroPal?: boolean;
   isDynamicStream?: boolean;
   isBossCaveGuardian?: boolean;
+  isFinalCitadelGuard?: boolean;
+  cloakTimer?: number;
+  cloakCooldown?: number;
   region?: 'emerald_outer' | 'frostcrown' | 'cinderpeak' | 'sunspire_desert';
   guardedEggId?: string;
   guardedEggPos?: THREE.Vector3;
@@ -936,8 +939,56 @@ export class PalAIManager {
     });
   }
 
+  public spawnFinalCitadelGuards(centerX: number, centerY: number, centerZ: number) {
+    const existing = this.worldPals.some((w) => w.isFinalCitadelGuard && !w.isDead && w.hp > 0);
+    if (existing) return;
+    const pool: PalSpeciesId[] = ['anubis', 'grizzbolt', 'shadow_cat', 'ragnahawk', 'beakon', 'gorirat'];
+    for (let i = 0; i < 30; i++) {
+      const ring = i < 12 ? 32 : i < 22 ? 48 : 66;
+      const countInRing = i < 12 ? 12 : i < 22 ? 10 : 8;
+      const idxInRing = i < 12 ? i : i < 22 ? i - 12 : i - 22;
+      const a = (idxInRing / countInRing) * Math.PI * 2 + (ring * 0.03);
+      const gx = centerX + Math.sin(a) * ring;
+      const gz = centerZ + Math.cos(a) * ring;
+      const sp = pool[i % pool.length];
+      const lv = 38 + (i % 8) * 2;
+      const guard = this.spawnWildPal(sp, lv, gx, centerY + 0.5, gz, i % 10 === 0);
+      guard.isFinalCitadelGuard = true;
+      guard.aiState = 'aggro';
+      guard.maxHp = Math.round(guard.maxHp * 1.25);
+      guard.hp = guard.maxHp;
+    }
+  }
+
   public spawnBossCaveEncounter(cfg: BossCaveConfig) {
     this.clearBossCaveEncounter();
+    if (cfg.id === 'cave_final_citadel') {
+      // 4 MASSIVE Lv.60 Final Bosses spaced far apart in the 4-mile glowing cyan Final Citadel Hall!
+      const quadSpecs: { sp: PalSpeciesId; ox: number; oz: number; hpMult: number }[] = [
+        { sp: 'aetherjet', ox: -52, oz: -68, hpMult: 2.8 },
+        { sp: 'pyrohex', ox: 52, oz: -68, hpMult: 2.6 },
+        { sp: 'anubis', ox: -64, oz: 12, hpMult: 2.5 },
+        { sp: 'grizzbolt', ox: 64, oz: 12, hpMult: 2.7 },
+      ];
+      quadSpecs.forEach((q, qi) => {
+        const b = this.spawnWildPal(
+          q.sp,
+          60,
+          cfg.arenaX + q.ox,
+          cfg.arenaY + 1.4,
+          cfg.arenaZ + q.oz,
+          true
+        );
+        b.isBossCaveGuardian = true;
+        b.aiState = 'aggro';
+        b.maxHp = Math.round(b.maxHp * q.hpMult);
+        b.hp = b.maxHp;
+        b.attack = Math.round(b.attack * 1.45);
+        b.cloakCooldown = 9 + qi * 3.5;
+        b.cloakTimer = 0;
+      });
+      return;
+    }
     if (cfg.secondarySpeciesId && cfg.secondaryLevel) {
       // Twin Colosseum Guardians (Lv.40 Pyrohex Sovereign left + Lv.60 Aetherjet Titan right!)
       const offsetX = cfg.id === 'cave_cathedral' ? 32 : 16;
@@ -2865,6 +2916,8 @@ export class PalAIManager {
     }
 
     // 0. Bespoke multi-pattern boss signature movesets for Obsidian Cathedral Guardians (12 unique skills each!)
+    // Bigger, more dramatic energy orbs/projectiles during boss fights!
+    const bossOrbScale = caster.isAlpha || caster.isBossCaveGuardian ? 1.45 : 1.0;
     if (caster.speciesId === 'pyrohex' || caster.speciesId === 'aetherjet') {
       const isPyro = caster.speciesId === 'pyrohex';
       const fxCol = isPyro ? '#ff3bbd' : sk.element === 'Electric' ? '#38bdf8' : '#ff4da6';
@@ -2993,8 +3046,8 @@ export class PalAIManager {
           const v = new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)).normalize();
           this.spawnProjectile(baseOrigin.clone(), v, isUltimate ? 30 : 25, Math.round(tunedDmg * 0.62), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
             shape: isPyro ? 'flame_ring' : 'energy_orb',
-            radius: isUltimate ? 0.58 : 0.45,
-            aoeRadius: isUltimate ? 6.5 : 4.2,
+            radius: (isUltimate ? 0.78 : 0.62) * bossOrbScale,
+            aoeRadius: isUltimate ? 7.2 : 4.8,
             aoeColorHex: i % 2 === 0 ? fxCol : accentCol,
             life: 2.8,
             isAlpha: true,
@@ -5752,7 +5805,27 @@ export class PalAIManager {
 
       // Wild Pals & overworld Alphas stay neutral until attacked; Strangers, Raiders & Cave Guardians are hostile
       if (p.isBossCaveGuardian) {
-        if (distToPlayer < 44) p.aiState = 'aggro';
+        if (distToPlayer < 120) p.aiState = 'aggro';
+        // Final Citadel Lv.60 stealth cloak-hide ability: vanishes briefly then ambushes with a cosmic burst!
+        if (p.level >= 60 && p.aiState === 'aggro') {
+          if (p.cloakTimer && p.cloakTimer > 0) {
+            p.cloakTimer -= dt;
+            p.rig.root.visible = false;
+            if (p.cloakTimer <= 0) {
+              p.rig.root.visible = true;
+              this.spawnBurst(p.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), '#22d3ee', 26);
+              this.addDamagePopup(p.pos, 'REAPPEARED!', '#22d3ee', 1.15);
+            }
+          } else {
+            p.cloakCooldown = (p.cloakCooldown ?? 12) - dt;
+            if (p.cloakCooldown <= 0) {
+              p.cloakCooldown = 14 + Math.random() * 5;
+              p.cloakTimer = 2.4;
+              this.spawnBurst(p.pos.clone().add(new THREE.Vector3(0, 2.0, 0)), '#38bdf8', 24);
+              this.addDamagePopup(p.pos, 'PHASE CLOAK!', '#67e8f9', 1.1);
+            }
+          }
+        }
       } else if (isCalmGrace && !p.isRaider) {
         if (p.aiState === 'aggro') p.aiState = 'wander';
       } else if (playerInBaseSafeZone && !p.isRaider) {

@@ -726,6 +726,7 @@ export interface BossCaveConfig {
   minPalLevel?: number;
   minActiveSquad?: number;
   minPartyCount?: number;
+  minPlayerLevel?: number;
 }
 
 export const BOSS_CAVES: BossCaveConfig[] = [
@@ -824,6 +825,28 @@ export const BOSS_CAVES: BossCaveConfig[] = [
     biomeKind: 'emerald',
     accentColor: '#ec4899',
     minPalLevel: 30,
+    minActiveSquad: 4,
+    minPartyCount: 6,
+  },
+  {
+    id: 'cave_final_citadel',
+    bossName: 'Nullstar Sovereign',
+    secondaryBossName: 'Eldritch Monarch',
+    secondarySpeciesId: 'pyrohex',
+    secondaryLevel: 60,
+    title: 'Second-World Gate · Final Citadel (4 Lv.60 Bosses)',
+    promptQuestion: 'Enter the Final Citadel of the First Land? (Defeat 4 Lv.60 Guardians for the Second-World Key!)',
+    speciesId: 'aetherjet',
+    level: 60,
+    overworldX: -1880,
+    overworldZ: -1240,
+    arenaX: 5200,
+    arenaY: -240,
+    arenaZ: 48000,
+    biomeKind: 'frost',
+    accentColor: '#22d3ee',
+    minPlayerLevel: 20,
+    minPalLevel: 35,
     minActiveSquad: 4,
     minPartyCount: 6,
   },
@@ -2903,6 +2926,9 @@ export const ITEM_WEIGHTS: Partial<Record<keyof Inventory, number>> = {
 };
 
 export function getMaxBagWeight(playerLevel: number): number {
+  if (playerLevel >= 20) {
+    return 1200 + (playerLevel - 20) * 60;
+  }
   return 120 + Math.max(0, playerLevel - 1) * 40;
 }
 

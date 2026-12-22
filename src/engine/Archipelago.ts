@@ -10672,11 +10672,172 @@ export class Archipelago {
     const filteredBossCaves = BOSS_CAVES.filter((cfg) => {
       const isStarter =
         cfg.id === 'cave_cathedral' ||
+        cfg.id === 'cave_final_citadel' ||
         (Math.abs(cfg.overworldX) < 320 && Math.abs(cfg.overworldZ) < 320);
       return outerOnly ? !isStarter && this.belongsToOuterRegion(cfg.overworldX, cfg.overworldZ, region) : isStarter;
     });
 
     filteredBossCaves.forEach((cfg) => {
+      if (cfg.id === 'cave_final_citadel') {
+        // 1. EXTERIOR (Image 4): Monumental Ancient Cracked Cyan-Energy Portal Gate on Coastal Cliffs!
+        const gy = Math.max(3.0, this.getGroundHeight(cfg.overworldX, cfg.overworldZ));
+        const extMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x3b424c, roughness: 0.9, flatShading: true });
+        const cyanEnergyMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+        const deepPortalMat = new THREE.MeshBasicMaterial({ color: 0x083344, side: THREE.DoubleSide });
+        const entGroup = new THREE.Group();
+        entGroup.position.set(cfg.overworldX, gy, cfg.overworldZ);
+
+        // Wide anchored coastal stone courtyard foundation
+        const court = new THREE.Mesh(new THREE.CylinderGeometry(58, 66, 16, 36), extMat);
+        court.position.set(0, -7.8, 0);
+        court.receiveShadow = true;
+        entGroup.add(court);
+
+        // Monumental twin monolith gate piers with glowing cyan lightning fissure cracks
+        [-14, 14].forEach((px, pi) => {
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(14, 52, 10), extMat);
+          pier.position.set(px, 26, -12);
+          pier.castShadow = true;
+          entGroup.add(pier);
+
+          // Glowing vertical cyan crack seam running down each monolith
+          const crack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 36, 10.4), cyanEnergyMat);
+          crack.position.set(px + (pi === 0 ? 3.5 : -3.5), 18, -12);
+          crack.rotation.z = pi === 0 ? 0.14 : -0.14;
+          entGroup.add(crack);
+        });
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(44, 10, 12), extMat);
+        crown.position.set(0, 48, -12);
+        entGroup.add(crown);
+
+        // Glowing tall vertical cyan portal doorway & stone staircase
+        const portalSlit = new THREE.Mesh(new THREE.PlaneGeometry(14, 42), deepPortalMat);
+        portalSlit.position.set(0, 21, -12);
+        const portalBeam = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 40), cyanEnergyMat);
+        portalBeam.position.set(0, 20, -11.6);
+        const portalRing = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.45, 10, 32), cyanEnergyMat);
+        portalRing.position.set(0, 10, -16);
+        entGroup.add(portalSlit, portalBeam, portalRing);
+
+        for (let st = 0; st < 6; st++) {
+          const step = new THREE.Mesh(new THREE.BoxGeometry(22 - st * 0.8, 1.4, 3.6), extMat);
+          step.position.set(0, 0.4 + st * 0.7, -26 + st * 2.2);
+          entGroup.add(step);
+        }
+
+        // Giant ancient weathered cyan-metal spheres flanking the entrance path (Image 4!)
+        [
+          { ox: -22, oz: -28, r: 4.4 },
+          { ox: -16, oz: -32, r: 2.2 },
+          { ox: 24, oz: -27, r: 3.6 },
+        ].forEach((sp) => {
+          const orb = new THREE.Mesh(
+            new THREE.SphereGeometry(sp.r, 14, 12),
+            new THREE.MeshStandardMaterial({ color: 0x1e3a5f, emissive: 0x0284c7, emissiveIntensity: 0.35, metalness: 0.65, roughness: 0.32 })
+          );
+          orb.position.set(sp.ox, sp.r * 0.75, sp.oz);
+          entGroup.add(orb);
+        });
+
+        // Solid sealed exterior monolith collisions (only front doorway prompt enters!)
+        this.registerBuildingBox({ id: 'final_ext_l', x: cfg.overworldX - 14, y: gy - 4, z: cfg.overworldZ - 12, halfW: 7, height: 56, halfD: 5.5, rotY: 0, fullHeightForAi: true });
+        this.registerBuildingBox({ id: 'final_ext_r', x: cfg.overworldX + 14, y: gy - 4, z: cfg.overworldZ - 12, halfW: 7, height: 56, halfD: 5.5, rotY: 0, fullHeightForAi: true });
+        this.registerBuildingBox({ id: 'final_ext_seal', x: cfg.overworldX, y: gy - 4, z: cfg.overworldZ - 8, halfW: 22, height: 56, halfD: 2.5, rotY: 0, fullHeightForAi: true });
+        const extLight = new THREE.PointLight(0x22d3ee, 420, 140, 1.15);
+        extLight.position.set(0, 16, -18);
+        entGroup.add(extLight);
+        this.addSceneObj(entGroup);
+
+        // 2. INTERIOR (Image 6): Colossal 4-MILE SCALE glowing neon-blue circular Final Citadel Hall!
+        const arenaGroup = new THREE.Group();
+        arenaGroup.position.set(cfg.arenaX, cfg.arenaY, cfg.arenaZ);
+
+        const darkCyberMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.38 });
+        const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.32 });
+        const neonCyanMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide });
+        const goldKeyMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+        const waterPoolMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35, transparent: true, opacity: 0.85, roughness: 0.1 });
+
+        // Massive 4-mile visual horizon disc (radius 1800m!) + crisp 260m circular battle floor
+        const horizonFloor = new THREE.Mesh(new THREE.CylinderGeometry(1800, 1820, 4, 48), new THREE.MeshStandardMaterial({ color: 0x091322, roughness: 0.9 }));
+        horizonFloor.position.set(0, -3.0, 0);
+        arenaGroup.add(horizonFloor);
+
+        const battleDisc = new THREE.Mesh(new THREE.CylinderGeometry(260, 275, 2, 64), darkCyberMat);
+        battleDisc.position.set(0, -1.0, 0);
+        battleDisc.receiveShadow = true;
+        arenaGroup.add(battleDisc);
+
+        // Concentric glowing cyan-blue neon rings across the arena floor (Image 6!)
+        [45, 95, 155, 220].forEach((rr) => {
+          const ring = new THREE.Mesh(new THREE.RingGeometry(rr - 1.2, rr + 1.2, 64), neonCyanMat);
+          ring.rotation.x = -Math.PI * 0.5;
+          ring.position.set(0, 0.08, 0);
+          arenaGroup.add(ring);
+        });
+
+        // 16 towering cyber-obsidian columns framing the circular arena with neon light strips
+        for (let p = 0; p < 16; p++) {
+          const pa = (p / 16) * Math.PI * 2;
+          const px = Math.sin(pa) * 205;
+          const pz = Math.cos(pa) * 205;
+          const col = new THREE.Mesh(new THREE.BoxGeometry(10, 74, 10), pillarMat);
+          col.position.set(px, 37, pz);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 68, 10.6), neonCyanMat);
+          strip.position.set(px, 34, pz);
+          arenaGroup.add(col, strip);
+          if (p % 2 === 0) {
+            const pt = new THREE.PointLight(0x22d3ee, 480, 240, 1.0);
+            pt.position.set(px * 0.85, 28, pz * 0.85);
+            arenaGroup.add(pt);
+          }
+          this.registerStaticCollider({ id: `final_col_${p}`, x: cfg.arenaX + px, y: cfg.arenaY, z: cfg.arenaZ + pz, radius: 6, height: 74 });
+        }
+
+        // Rest & Supply Corner inside the hall: Water Hot-Spring Pool, Food Feast Table & Crafting Workbench
+        const spring = new THREE.Mesh(new THREE.CylinderGeometry(14, 16, 1.0, 24), waterPoolMat);
+        spring.position.set(-112, 0.35, 92);
+        const feastTable = new THREE.Mesh(new THREE.BoxGeometry(14, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.78 }));
+        feastTable.position.set(112, 1.1, 92);
+        const workPedestal = new THREE.Mesh(new THREE.BoxGeometry(8, 3.0, 8), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 }));
+        workPedestal.position.set(0, 1.5, 110);
+        arenaGroup.add(spring, feastTable, workPedestal);
+
+        // Grand SECOND-WORLD PORTAL DOOR + Golden Key Pedestal at the far north edge!
+        const swArch = new THREE.Mesh(new THREE.TorusGeometry(16, 2.4, 12, 32, Math.PI), pillarMat);
+        swArch.position.set(0, 14, -185);
+        const swGlow = new THREE.Mesh(new THREE.CircleGeometry(14.5, 32), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75, side: THREE.DoubleSide }));
+        swGlow.position.set(0, 14, -185);
+        const keyOrb = new THREE.Mesh(new THREE.OctahedronGeometry(2.8, 0), goldKeyMat);
+        keyOrb.position.set(0, 8, -162);
+        arenaGroup.add(swArch, swGlow, keyOrb);
+
+        const exitX = cfg.arenaX;
+        const exitZ = cfg.arenaZ + 148;
+        const exitRing = new THREE.Mesh(new THREE.TorusGeometry(4.5, 0.35, 10, 32), neonCyanMat);
+        exitRing.position.set(0, 4.8, 148);
+        arenaGroup.add(exitRing);
+
+        const centerLight = new THREE.PointLight(0x67e8f9, 580, 340, 0.95);
+        centerLight.position.set(0, 68, 0);
+        arenaGroup.add(centerLight);
+
+        this.addSceneObj(arenaGroup);
+        this.registerBossCavePortal({
+          cfg,
+          x: cfg.overworldX,
+          y: gy,
+          z: cfg.overworldZ - 20,
+          exitX,
+          exitY: cfg.arenaY,
+          exitZ,
+          entranceGroup: entGroup,
+          arenaGroup,
+          portalRing,
+          exitRing,
+        });
+        return;
+      }
       if (cfg.id === 'cave_cathedral') {
         // 1. Monumental Mossy Gothic Ruined Cathedral Exterior — solidly seated inside its circular ground plateau!
         let minFootY = Infinity;
@@ -11678,6 +11839,137 @@ export class Archipelago {
   }
 
   /** Images 3 & 4 inspired: Towering coastal rocky cliff spires & golden autumn waterfall gorge */
+  /** Image 1 inspired: Coastal Sakura Torii Shrine Village with red Torii gate, Japanese manor, stairs & cherry blossoms */
+  private buildCoastalSakuraToriiVillage(group: THREE.Group, cx: number, baseY: number, cz: number) {
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x5f8f43, roughness: 0.9, flatShading: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x8a8f96, roughness: 0.88, flatShading: true });
+    const toriiRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.82 });
+    const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf5efe6, roughness: 0.85 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.72 });
+    const blossomMat = new THREE.MeshStandardMaterial({ color: 0xfbcfe8, emissive: 0xf472b6, emissiveIntensity: 0.12, roughness: 0.78, flatShading: true });
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(118, 144, baseY + 16, 32), stoneMat);
+    base.position.set(cx, (baseY - 16) * 0.5, cz);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(114, 118, 1.4, 32), grassMat);
+    cap.position.set(cx, baseY - 0.1, cz);
+    group.add(base, cap);
+
+    // Grand Red Torii Gate at the entrance
+    [-9, 9].forEach((tx) => {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 22, 10), toriiRedMat);
+      col.position.set(cx + tx, baseY + 11, cz + 26);
+      group.add(col);
+    });
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(28, 2.2, 2.8), toriiRedMat);
+    topBeam.position.set(cx, baseY + 21.5, cz + 26);
+    const midBeam = new THREE.Mesh(new THREE.BoxGeometry(22, 1.6, 1.8), toriiRedMat);
+    midBeam.position.set(cx, baseY + 16.5, cz + 26);
+    group.add(topBeam, midBeam);
+
+    // Multi-story Japanese Wooden Manor Halls (left & right flanking courtyard)
+    [
+      { ox: -34, oz: -18, w: 32, h: 18, d: 22 },
+      { ox: 36, oz: -16, w: 28, h: 20, d: 22 },
+    ].forEach((m) => {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(m.w, m.h, m.d), plasterMat);
+      body.position.set(cx + m.ox, baseY + m.h * 0.5, cz + m.oz);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(m.w + 0.6, 1.4, m.d + 0.6), woodMat);
+      trim.position.set(cx + m.ox, baseY + m.h * 0.5, cz + m.oz);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(m.w, m.d) * 0.78, 10, 4), roofMat);
+      roof.position.set(cx + m.ox, baseY + m.h + 5, cz + m.oz);
+      roof.rotation.y = Math.PI * 0.25;
+      group.add(body, trim, roof);
+      this.registerBuildingBox({ id: `sakura_manor_${m.ox}`, x: cx + m.ox, y: baseY, z: cz + m.oz, halfW: m.w * 0.5, height: m.h + 2, halfD: m.d * 0.5, rotY: 0, fullHeightForAi: true });
+    });
+
+    // Cherry Blossom Trees & glowing Stone Lanterns lining the courtyard
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      const r = 56 + (i % 3) * 14;
+      const tx = cx + Math.cos(a) * r;
+      const tz = cz + Math.sin(a) * r;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.35, 9, 6), woodMat);
+      trunk.position.set(tx, baseY + 4.5, tz);
+      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(6.8, 1), blossomMat);
+      crown.scale.set(1.25, 0.85, 1.25);
+      crown.position.set(tx, baseY + 11.2, tz);
+      group.add(trunk, crown);
+    }
+    [-12, 12].forEach((lx) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 4.2, 6), stoneMat);
+      post.position.set(cx + lx, baseY + 2.1, cz + 14);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 8), lanternMat);
+      lamp.position.set(cx + lx, baseY + 4.8, cz + 14);
+      group.add(post, lamp);
+    });
+    const shrineLight = new THREE.PointLight(0xffd6e7, 360, 140, 1.15);
+    shrineLight.position.set(cx, baseY + 26, cz + 8);
+    group.add(shrineLight);
+  }
+
+  /** Image 3 inspired: Tropical Hot-Spring Bath Cove with stone pool, palms, flowers, glowing blue shrine & ocean cliffs */
+  private buildCoastalHotSpringCove(group: THREE.Group, cx: number, baseY: number, cz: number) {
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xe9cfa0, roughness: 0.92, flatShading: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x5c6066, roughness: 0.9, flatShading: true });
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.32, transparent: true, opacity: 0.86, roughness: 0.08 });
+    const flowerMat = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
+    const palmMat = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.85, flatShading: true });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86 });
+
+    const island = new THREE.Mesh(new THREE.CylinderGeometry(110, 136, baseY + 14, 30), sandMat);
+    island.position.set(cx, (baseY - 14) * 0.5, cz);
+    group.add(island);
+
+    // Towering lush green-rock coastal cliff backdrop behind the cove
+    const cliff = new THREE.Mesh(new THREE.DodecahedronGeometry(46, 1), stoneMat);
+    cliff.scale.set(1.4, 1.65, 0.85);
+    cliff.position.set(cx - 28, baseY + 34, cz - 58);
+    group.add(cliff);
+
+    // Carved Rocky Hot-Spring Bath Pool with steaming turquoise water & pink flowers
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(24, 29, 3.6, 14), stoneMat);
+    rim.position.set(cx, baseY + 1.5, cz + 6);
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(19, 19, 1.6, 20), waterMat);
+    pool.position.set(cx, baseY + 2.8, cz + 6);
+    group.add(rim, pool);
+    for (let f = 0; f < 10; f++) {
+      const a = (f / 10) * Math.PI * 2;
+      const fl = new THREE.Mesh(new THREE.SphereGeometry(1.1, 7, 6), flowerMat);
+      fl.position.set(cx + Math.cos(a) * 21.5, baseY + 3.6, cz + 6 + Math.sin(a) * 21.5);
+      group.add(fl);
+    }
+
+    // Glowing Blue Shrine Pedestal overlooking the lagoon
+    const shrinePed = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.2, 6, 8), stoneMat);
+    shrinePed.position.set(cx - 32, baseY + 3, cz + 18);
+    const shrineOrb = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    shrineOrb.position.set(cx - 32, baseY + 9.2, cz + 18);
+    group.add(shrinePed, shrineOrb);
+
+    // Leaning Tropical Palm Trees framing the hot spring
+    [
+      [-34, 28], [28, 22], [36, -6], [-12, -24], [14, -26],
+    ].forEach(([px, pz], pi) => {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.1, 14, 7), trunkMat);
+      trunk.position.set(cx + px, baseY + 7, cz + pz);
+      trunk.rotation.z = (pi % 2 === 0 ? 1 : -1) * 0.18;
+      group.add(trunk);
+      for (let lf = 0; lf < 6; lf++) {
+        const la = (lf / 6) * Math.PI * 2;
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(1.8, 8.2, 5), palmMat);
+        frond.position.set(cx + px + Math.cos(la) * 3.1, baseY + 13.8, cz + pz + Math.sin(la) * 3.1);
+        frond.rotation.z = -Math.cos(la) * 1.15;
+        frond.rotation.x = Math.sin(la) * 1.15;
+        group.add(frond);
+      }
+    });
+    const coveLight = new THREE.PointLight(0x67e8f9, 340, 120, 1.15);
+    coveLight.position.set(cx, baseY + 18, cz + 6);
+    group.add(coveLight);
+  }
+
   private buildCoastalSpireAndAutumnGorge(group: THREE.Group, cx: number, baseY: number, cz: number, seed: number) {
     const rockMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x7a7672, roughness: 0.9, flatShading: true });
     const autumnGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.84, flatShading: true });
@@ -11815,8 +12107,13 @@ export class Archipelago {
         this.addSceneObj(siteGroup);
         continue;
       }
-      if (site.id === 'rocky_far_east_amber' || site.id === 'rocky_far_south_ochre') {
-        this.buildCoastalSpireAndAutumnGorge(siteGroup, site.x, baseY, site.z, site.seed);
+      if (site.id === 'rocky_far_east_amber') {
+        this.buildCoastalSakuraToriiVillage(siteGroup, site.x, baseY, site.z);
+        this.addSceneObj(siteGroup);
+        continue;
+      }
+      if (site.id === 'rocky_far_south_ochre') {
+        this.buildCoastalHotSpringCove(siteGroup, site.x, baseY, site.z);
         this.addSceneObj(siteGroup);
         continue;
       }
