@@ -5433,7 +5433,12 @@ export class PalAIManager {
         p.burnTickTimer = (p.burnTickTimer ?? 0.75) - dt;
         if (p.burnTickTimer <= 0) {
           p.burnTickTimer = 0.85;
-          const burnDmg = Math.max(3, Math.round(p.maxHp * (p.isAlpha ? 0.025 : 0.045)));
+          const isBossBurn = p.isAlpha || Boolean(p.isBossCaveGuardian);
+          const burnDmg = isBossBurn
+            ? p.level - this.playerLevel >= 6
+              ? Math.max(1, Math.min(4, Math.round(p.maxHp * 0.001)))
+              : Math.max(3, Math.min(40, Math.round(p.maxHp * 0.008)))
+            : Math.max(3, Math.round(p.maxHp * 0.045));
           p.hp = Math.max(0, p.hp - burnDmg);
           this.spawnBurst(_tmpVec.set(p.pos.x, p.pos.y + 0.85, p.pos.z), '#f97316', 5);
           this.addDamagePopup(p.pos, `-${burnDmg}`, '#fb923c', 0.92, 'BURN');
