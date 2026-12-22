@@ -351,7 +351,7 @@ export function getMaxPartySize(playerLevel: number): number {
 }
 
 export function getMaxActiveSquad(playerLevel: number): number {
-  if (playerLevel >= 20) return 4;
+  if (playerLevel >= 15) return 4;
   return 2;
 }
 

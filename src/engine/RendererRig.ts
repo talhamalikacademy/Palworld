@@ -53,6 +53,7 @@ export class RendererRig {
   private shadowTick = 0;
   public isNight = false;
   public inBossCave = false;
+  public inCathedralColosseum = false;
   public timeOfDayLabel = 'Day';
 
   private readonly _sunDir = new THREE.Vector3();
@@ -382,6 +383,21 @@ export class RendererRig {
       playerPos.z - this._sunDir.z * 105
     );
     if (this.inBossCave) {
+      if (this.inCathedralColosseum) {
+        // Bright, dramatic fire-lit circular rocky colosseum sky & lighting (never pitch-black!)
+        this.skyMesh.visible = true;
+        this.sunLight.intensity = 0.95;
+        this.sunLight.color.setHex(0xffc98b);
+        this.hemiLight.intensity = 1.05;
+        this.hemiLight.color.setHex(0xffb878);
+        this.rimLight.intensity = 0.85;
+        this.scene.environmentIntensity = 0.72;
+        this.skyUniforms.uZenithColor.value.setHex(0x1e0e33);
+        this.skyUniforms.uHorizonColor.value.setHex(0x7c2d12);
+        this.fog.color.setHex(0x2d1424);
+        this.fog.density = 0.00085;
+        return;
+      }
       this.skyMesh.visible = false;
       this.sunLight.intensity = 0.0;
       this.hemiLight.intensity = 0.04;

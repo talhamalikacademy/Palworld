@@ -558,6 +558,7 @@ export class AetherGameEngine {
     this.player.isGliding = false;
     this.activeBossCave = null;
     this.rig.inBossCave = false;
+    this.rig.inCathedralColosseum = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.dismissedCaveId = null;
@@ -712,6 +713,7 @@ export class AetherGameEngine {
     this.player.setTorchActive(false);
     this.activeBossCave = null;
     this.rig.inBossCave = false;
+    this.rig.inCathedralColosseum = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.dismissedCaveId = null;
@@ -1296,7 +1298,8 @@ export class AetherGameEngine {
     this.resetTransientInputs();
     this.activeBossCave = cfg;
     this.rig.inBossCave = true;
-    const spawnZ = cfg.id === 'cave_cathedral' ? cfg.arenaZ + 44 : cfg.arenaZ + 22;
+    this.rig.inCathedralColosseum = cfg.id === 'cave_cathedral';
+    const spawnZ = cfg.id === 'cave_cathedral' ? cfg.arenaZ + 78 : cfg.arenaZ + 22;
     this.player.position.set(cfg.arenaX, cfg.arenaY + 0.5, spawnZ);
     this.player.velocity.set(0, 0, 0);
     this.player.isGliding = false;
@@ -1310,7 +1313,7 @@ export class AetherGameEngine {
     soundFX.playShrineDiscover();
     this.showBanner(
       cfg.secondaryBossName
-        ? `Entered Obsidian Cathedral! Face Lv.${cfg.secondaryLevel} ${cfg.secondaryBossName} & Lv.${cfg.level} ${cfg.bossName}!`
+        ? `Entered the Fire-Lit Rocky Colosseum! Face Lv.${cfg.secondaryLevel} ${cfg.secondaryBossName} & Lv.${cfg.level} ${cfg.bossName}!`
         : `Entered ${cfg.bossName} Boss Hall (Lv.${cfg.level})! Press [T] to light your Torch in the darkness!`
     );
     this.updateProximityInteractions();
@@ -1376,6 +1379,7 @@ export class AetherGameEngine {
     this.palAI.clearBossCaveEncounter();
     this.activeBossCave = null;
     this.rig.inBossCave = false;
+    this.rig.inCathedralColosseum = false;
     const ret = this.bossCaveReturnPos;
     if (ret) {
       this.player.position.set(ret.x, ret.y + 0.3, ret.z + 3.2);
@@ -1595,6 +1599,7 @@ export class AetherGameEngine {
     }
     this.activeBossCave = null;
     this.rig.inBossCave = false;
+    this.rig.inCathedralColosseum = false;
     this.dismountCompanion(true);
     this.player.triggerTravelSlam();
     soundFX.playTravelSlam();
@@ -2865,6 +2870,7 @@ export class AetherGameEngine {
 
     this.activeBossCave = null;
     this.rig.inBossCave = false;
+    this.rig.inCathedralColosseum = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.palAI.clearBossCaveEncounter();
@@ -2879,6 +2885,7 @@ export class AetherGameEngine {
   public respawnAtTarget(target: 'palbox' | string) {
     this.activeBossCave = null;
     this.rig.inBossCave = false;
+    this.rig.inCathedralColosseum = false;
     this.bossCaveReturnPos = null;
     this.pendingBossCavePrompt = null;
     this.palAI.clearBossCaveEncounter();
