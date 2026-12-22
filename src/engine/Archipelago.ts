@@ -10803,7 +10803,32 @@ export class Archipelago {
         workPedestal.position.set(0, 1.5, 110);
         arenaGroup.add(spring, feastTable, workPedestal);
 
-        // Grand SECOND-WORLD PORTAL DOOR + Golden Key Pedestal at the far north edge!
+        // Grand GOLDEN THRONE CHAIR & Stepped Royal Dais (where the Lv.70 Golden God Boss sits until Phase 3!)
+        const throneGoldMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xb45309, emissiveIntensity: 0.45, metalness: 0.82, roughness: 0.25 });
+        const throneMarbleMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45, metalness: 0.15 });
+        const godDomeMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.18, side: THREE.DoubleSide });
+        for (let st = 0; st < 4; st++) {
+          const step = new THREE.Mesh(new THREE.CylinderGeometry(28 - st * 4, 30 - st * 4, 1.4, 24), throneMarbleMat);
+          step.position.set(0, 0.7 + st * 1.4, -148);
+          arenaGroup.add(step);
+        }
+        const throneSeat = new THREE.Mesh(new THREE.BoxGeometry(14, 3.2, 11), throneGoldMat);
+        throneSeat.position.set(0, 7.2, -150);
+        const throneBack = new THREE.Mesh(new THREE.BoxGeometry(16, 22, 2.6), throneGoldMat);
+        throneBack.position.set(0, 17.5, -154.5);
+        const throneArmL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.2, 11), throneGoldMat);
+        throneArmL.position.set(-7.6, 9.8, -150);
+        const throneArmR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.2, 11), throneGoldMat);
+        throneArmR.position.set(7.6, 9.8, -150);
+        const throneCrown = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.75, 10, 24, Math.PI), throneGoldMat);
+        throneCrown.position.set(0, 28, -154.5);
+        const godDome = new THREE.Mesh(new THREE.SphereGeometry(24, 24, 18), godDomeMat);
+        godDome.position.set(0, 18, -148);
+        const throneLight = new THREE.PointLight(0xfde047, 520, 140, 1.0);
+        throneLight.position.set(0, 26, -142);
+        arenaGroup.add(throneSeat, throneBack, throneArmL, throneArmR, throneCrown, godDome, throneLight);
+
+        // Grand SECOND-WORLD PORTAL DOOR + Golden Key Pedestal behind the throne at the far north edge!
         const swArch = new THREE.Mesh(new THREE.TorusGeometry(16, 2.4, 12, 32, Math.PI), pillarMat);
         swArch.position.set(0, 14, -185);
         const swGlow = new THREE.Mesh(new THREE.CircleGeometry(14.5, 32), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75, side: THREE.DoubleSide }));

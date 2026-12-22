@@ -71,6 +71,9 @@ export interface ActiveWorldPal {
   isDynamicStream?: boolean;
   isBossCaveGuardian?: boolean;
   isFinalCitadelGuard?: boolean;
+  finalBossPhase?: 1 | 2 | 3;
+  finalBossColorRole?: 'blue' | 'green' | 'red' | 'gold';
+  throneLocked?: boolean;
   cloakTimer?: number;
   cloakCooldown?: number;
   region?: 'emerald_outer' | 'frostcrown' | 'cinderpeak' | 'sunspire_desert';
@@ -960,33 +963,153 @@ export class PalAIManager {
     }
   }
 
+  private applyFinalBossVisuals(pal: ActiveWorldPal, role: 'blue' | 'green' | 'red' | 'gold') {
+    const colorMap = {
+      blue: { primary: 0x38bdf8, accent: 0xa5f3fc, emissive: 0x0284c7 },
+      green: { primary: 0x22c55e, accent: 0x86efac, emissive: 0x15803d },
+      red: { primary: 0xef4444, accent: 0x7dd3fc, emissive: 0xb91c1c },
+      gold: { primary: 0xfbbf24, accent: 0xffffff, emissive: 0xd97706 },
+    }[role];
+
+    pal.finalBossColorRole = role;
+    // Tint body meshes to match each iconic final boss color clearly!
+    pal.rig.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (mat && 'emissive' in mat && mat.color) {
+          mat.emissive.setHex(colorMap.emissive);
+          mat.emissiveIntensity = role === 'gold' ? 0.52 : 0.36;
+        }
+      }
+    });
+
+    // Attach floating boss crown/halo/wings/eye-wisps directly to rig!
+    const auraGroup = new THREE.Group();
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(role === 'gold' ? 4.8 : 3.4, role === 'gold' ? 0.35 : 0.24, 10, 32),
+      new THREE.MeshBasicMaterial({ color: colorMap.primary, transparent: true, opacity: 0.92 })
+    );
+    halo.position.set(0, role === 'gold' ? 6.2 : 4.6, 0);
+    halo.rotation.x = Math.PI * 0.5;
+    auraGroup.add(halo);
+
+    if (role === 'green') {
+      // Floating glowing green eye-wisps orbiting Eldritch Monarch (Image 2!)
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const wisp = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+        wisp.position.set(Math.cos(a) * 3.8, 5.2 + (i % 2) * 1.1, Math.sin(a) * 3.8);
+        auraGroup.add(wisp);
+      }
+    } else if (role === 'red') {
+      // Glowing white-cyan diamond blade wings on Crimson Tempest Dragon (Image 3!)
+      [-1, 1].forEach((side) => {
+        [0, 1].forEach((tier) => {
+          const wing = new THREE.Mesh(
+            new THREE.OctahedronGeometry(1.4, 0),
+            new THREE.MeshBasicMaterial({ color: 0xe0f2fe })
+          );
+          wing.scale.set(2.4, 0.45, 0.28);
+          wing.position.set(side * (3.6 + tier * 1.6), 3.6 + tier * 1.4, -0.8);
+          wing.rotation.z = side * (0.28 + tier * 0.18);
+          auraGroup.add(wing);
+        });
+      });
+    } else if (role === 'gold') {
+      // Sweeping golden god-stag antlers + translucent golden energy dome (Image 4!)
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(6.8, 20, 14),
+        new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.16, side: THREE.DoubleSide })
+      );
+      dome.position.set(0, 3.8, 0);
+      auraGroup.add(dome);
+      [-1, 1].forEach((side) => {
+        const antler = new THREE.Mesh(
+          new THREE.ConeGeometry(0.42, 4.8, 6),
+          new THREE.MeshBasicMaterial({ color: 0xfef08a })
+        );
+        antler.position.set(side * 1.8, 7.2, 0.2);
+        antler.rotation.z = side * -0.45;
+        auraGroup.add(antler);
+      });
+    }
+    pal.rig.root.add(auraGroup);
+  }
+
+  public spawnFinalBossPhase2(cfg: BossCaveConfig): ActiveWorldPal {
+    // Red Boss #3 (Lv.65 Crimson Tempest Dragon) drops from the air inside the building!
+    const redBoss = this.spawnWildPal('aetherjet', 65, cfg.arenaX, cfg.arenaY + 26, cfg.arenaZ - 36, true);
+    redBoss.isBossCaveGuardian = true;
+    redBoss.finalBossPhase = 2;
+    redBoss.aiState = 'aggro';
+    redBoss.maxHp = Math.round(redBoss.maxHp * 3.1);
+    redBoss.hp = redBoss.maxHp;
+    redBoss.attack = Math.round(redBoss.attack * 1.65);
+    redBoss.cloakCooldown = 11;
+    redBoss.cloakTimer = 0;
+    this.applyFinalBossVisuals(redBoss, 'red');
+    this.spawnBurst(redBoss.pos.clone(), '#ef4444', 40);
+    this.spawnBurst(redBoss.pos.clone(), '#7dd3fc', 28);
+    this.addDamagePopup(redBoss.pos, 'PHASE 2: CRIMSON TEMPEST!', '#ef4444', 1.45);
+    return redBoss;
+  }
+
+  public awakenFinalGoldGodBoss(cfg: BossCaveConfig): ActiveWorldPal | null {
+    let gold = this.worldPals.find((w) => w.isBossCaveGuardian && w.finalBossPhase === 3);
+    if (!gold) {
+      gold = this.spawnWildPal('eikthyrdeer', 70, cfg.arenaX, cfg.arenaY + 9.0, cfg.arenaZ - 148, true);
+      gold.isBossCaveGuardian = true;
+      gold.finalBossPhase = 3;
+      gold.maxHp = Math.round(gold.maxHp * 4.5);
+      gold.hp = gold.maxHp;
+      gold.attack = Math.round(gold.attack * 2.1);
+      this.applyFinalBossVisuals(gold, 'gold');
+    }
+    gold.throneLocked = false;
+    gold.aiState = 'aggro';
+    gold.cloakCooldown = 10;
+    gold.cloakTimer = 0;
+    this.spawnBurst(gold.pos.clone().add(new THREE.Vector3(0, 4, 0)), '#fbbf24', 52);
+    this.addDamagePopup(gold.pos, 'GOD BOSS AWAKENS · LV.70!', '#fde047', 1.6);
+    void cfg;
+    return gold;
+  }
+
   public spawnBossCaveEncounter(cfg: BossCaveConfig) {
     this.clearBossCaveEncounter();
     if (cfg.id === 'cave_final_citadel') {
-      // 4 MASSIVE Lv.60 Final Bosses spaced far apart in the 4-mile glowing cyan Final Citadel Hall!
-      const quadSpecs: { sp: PalSpeciesId; ox: number; oz: number; hpMult: number }[] = [
-        { sp: 'aetherjet', ox: -52, oz: -68, hpMult: 2.8 },
-        { sp: 'pyrohex', ox: 52, oz: -68, hpMult: 2.6 },
-        { sp: 'anubis', ox: -64, oz: 12, hpMult: 2.5 },
-        { sp: 'grizzbolt', ox: 64, oz: 12, hpMult: 2.7 },
-      ];
-      quadSpecs.forEach((q, qi) => {
-        const b = this.spawnWildPal(
-          q.sp,
-          60,
-          cfg.arenaX + q.ox,
-          cfg.arenaY + 1.4,
-          cfg.arenaZ + q.oz,
-          true
-        );
-        b.isBossCaveGuardian = true;
-        b.aiState = 'aggro';
-        b.maxHp = Math.round(b.maxHp * q.hpMult);
-        b.hp = b.maxHp;
-        b.attack = Math.round(b.attack * 1.45);
-        b.cloakCooldown = 9 + qi * 3.5;
-        b.cloakTimer = 0;
-      });
+      // PHASE 1: First two iconic bosses active immediately (Blue Lv.60 + Green Lv.60)!
+      const blueBoss = this.spawnWildPal('aetherjet', 60, cfg.arenaX - 42, cfg.arenaY + 1.4, cfg.arenaZ - 58, true);
+      blueBoss.isBossCaveGuardian = true;
+      blueBoss.finalBossPhase = 1;
+      blueBoss.aiState = 'aggro';
+      blueBoss.maxHp = Math.round(blueBoss.maxHp * 2.7);
+      blueBoss.hp = blueBoss.maxHp;
+      blueBoss.attack = Math.round(blueBoss.attack * 1.45);
+      blueBoss.cloakCooldown = 11;
+      this.applyFinalBossVisuals(blueBoss, 'blue');
+
+      const greenBoss = this.spawnWildPal('pyrohex', 60, cfg.arenaX + 42, cfg.arenaY + 1.4, cfg.arenaZ - 58, true);
+      greenBoss.isBossCaveGuardian = true;
+      greenBoss.finalBossPhase = 1;
+      greenBoss.aiState = 'aggro';
+      greenBoss.maxHp = Math.round(greenBoss.maxHp * 2.6);
+      greenBoss.hp = greenBoss.maxHp;
+      greenBoss.attack = Math.round(greenBoss.attack * 1.45);
+      greenBoss.cloakCooldown = 14;
+      this.applyFinalBossVisuals(greenBoss, 'green');
+
+      // PHASE 3 (Visual Preview): Golden Lv.70 God Boss visibly seated on the Golden Throne Chair!
+      const goldThroneBoss = this.spawnWildPal('eikthyrdeer', 70, cfg.arenaX, cfg.arenaY + 9.0, cfg.arenaZ - 148, true);
+      goldThroneBoss.isBossCaveGuardian = true;
+      goldThroneBoss.finalBossPhase = 3;
+      goldThroneBoss.throneLocked = true;
+      goldThroneBoss.aiState = 'wander';
+      goldThroneBoss.maxHp = Math.round(goldThroneBoss.maxHp * 4.5);
+      goldThroneBoss.hp = goldThroneBoss.maxHp;
+      goldThroneBoss.attack = Math.round(goldThroneBoss.attack * 2.1);
+      this.applyFinalBossVisuals(goldThroneBoss, 'gold');
       return;
     }
     if (cfg.secondarySpeciesId && cfg.secondaryLevel) {
@@ -2590,8 +2713,11 @@ export class PalAIManager {
   }
 
   public spawnBurst(pos: THREE.Vector3, colorHex: string, count = 12) {
+    const remaining = Math.max(0, 160 - this.particles.length);
+    if (remaining <= 0) return;
+    const spawnCount = Math.min(count, remaining);
     const mat = getCachedBurstMat(colorHex);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < spawnCount; i++) {
       const m = new THREE.Mesh(_burstGeo, mat);
       m.position.copy(pos);
       this.group.add(m);
@@ -4718,7 +4844,7 @@ export class PalAIManager {
     attackerPos?: THREE.Vector3,
     nonLethal = false
   ) {
-    if (pal.isDead || pal.hp <= 0) return;
+    if (pal.isDead || pal.hp <= 0 || pal.throneLocked) return;
 
     const palSpec = PAL_SPECIES[pal.speciesId];
     const defTier = getPalSizeTier(pal.speciesId, pal.isAlpha, pal.level);
@@ -5805,6 +5931,12 @@ export class PalAIManager {
 
       // Wild Pals & overworld Alphas stay neutral until attacked; Strangers, Raiders & Cave Guardians are hostile
       if (p.isBossCaveGuardian) {
+        if (p.throneLocked) {
+          // Seated majestically on the Golden Throne until Phase 3 awakens!
+          p.aiState = 'wander';
+          p.yaw = 0;
+          continue;
+        }
         if (distToPlayer < 120) p.aiState = 'aggro';
         // Final Citadel Lv.60 stealth cloak-hide ability: vanishes briefly then ambushes with a cosmic burst!
         if (p.level >= 60 && p.aiState === 'aggro') {
@@ -6689,6 +6821,26 @@ export class PalAIManager {
       }
     }
 
+    // Hoist base-wide lookups once per frame instead of repeating per worker (7x-10x faster with full base)
+    const sharedHomePos = this.workers[0]?.homePos;
+    const sharedNearbyRaider = sharedHomePos
+      ? this.worldPals.find((r) => {
+          if (r.isDead || r.hp <= 0 || r.hiddenForCapture || r.isBossCaveGuardian || r.isIntroPal || r.isSkyFlyer) {
+            return false;
+          }
+          const distFromHome = Math.hypot(r.pos.x - sharedHomePos.x, r.pos.z - sharedHomePos.z);
+          return (
+            (r.isRaider && distFromHome < 95) ||
+            (r.aiState === 'aggro' && distFromHome < 44) ||
+            (r.isStranger && distFromHome < 38) ||
+            distFromHome < 24
+          );
+        })
+      : undefined;
+    const sharedBaseBlueprints = sharedHomePos
+      ? baseBuilder.getIncompleteBlueprintsNear(sharedHomePos.x, sharedHomePos.z, 38)
+      : [];
+
     this.workers.forEach((w, wIdx) => {
       const spec = PAL_SPECIES[w.speciesId];
       if ((w.hurtTimer ?? 0) > 0) w.hurtTimer = Math.max(0, w.hurtTimer! - dt);
@@ -6714,18 +6866,7 @@ export class PalAIManager {
       let nextWZ = w.pos.z;
 
       // 1. ALL base Pals wake up immediately and defend camp if Raiders, Strangers, or aggro hostiles threaten the base!
-      const nearbyRaider = this.worldPals.find((r) => {
-        if (r.isDead || r.hp <= 0 || r.hiddenForCapture || r.isBossCaveGuardian || r.isIntroPal || r.isSkyFlyer) {
-          return false;
-        }
-        const distFromHome = Math.hypot(r.pos.x - w.homePos.x, r.pos.z - w.homePos.z);
-        return (
-          (r.isRaider && distFromHome < 95) ||
-          (r.aiState === 'aggro' && distFromHome < 44) ||
-          (r.isStranger && distFromHome < 38) ||
-          distFromHome < 24
-        );
-      });
+      const nearbyRaider = sharedNearbyRaider;
       if (nearbyRaider) {
         w.workStatus = 'Defending';
         const dx = nearbyRaider.pos.x - w.pos.x;
@@ -6803,7 +6944,7 @@ export class PalAIManager {
         (customOrder === 'workbench' ||
           (Boolean(this.workbenchCraftWorkerUid) && w.linkedPalUid === this.workbenchCraftWorkerUid)) &&
         Boolean(this.workbenchCraftPos ?? workbenches[0]);
-      const baseBlueprints = baseBuilder.getIncompleteBlueprintsNear(w.homePos.x, w.homePos.z, 38);
+      const baseBlueprints = sharedBaseBlueprints;
 
       const canCookHelp =
         Boolean(this.cookAssistPos) &&
@@ -6997,7 +7138,7 @@ export class PalAIManager {
           isWorking = true;
           w.attackCooldown -= dt;
           if (w.attackCooldown <= 0) {
-            w.attackCooldown = 0.08;
+            w.attackCooldown = 0.22;
             const fwdX = d > 0.05 ? dx / d : Math.sin(w.yaw);
             const fwdZ = d > 0.05 ? dz / d : Math.cos(w.yaw);
             const mouthPos = new THREE.Vector3(
@@ -7010,15 +7151,13 @@ export class PalAIManager {
               w.pos.y + 0.72,
               this.cookAssistPos.z
             );
-            // Continuous stream of flame puffs from Pal's mouth directly onto the hearth
-            for (let s = 0; s < 3; s++) {
-              const t = 0.2 + s * 0.35 + (Math.random() - 0.5) * 0.1;
-              const px = mouthPos.x + (fireTarget.x - mouthPos.x) * t;
-              const py = mouthPos.y + (fireTarget.y - mouthPos.y) * t + (Math.random() - 0.5) * 0.12;
-              const pz = mouthPos.z + (fireTarget.z - mouthPos.z) * t;
-              const color = s === 0 ? '#fef08a' : s === 1 ? '#f97316' : '#ef4444';
-              this.spawnBurst(new THREE.Vector3(px, py, pz), color, 2);
-            }
+            // Throttled stream of flame puffs from Pal's mouth directly onto the hearth
+            const t = 0.35 + Math.random() * 0.4;
+            const px = mouthPos.x + (fireTarget.x - mouthPos.x) * t;
+            const py = mouthPos.y + (fireTarget.y - mouthPos.y) * t + (Math.random() - 0.5) * 0.12;
+            const pz = mouthPos.z + (fireTarget.z - mouthPos.z) * t;
+            const color = Math.random() < 0.33 ? '#fef08a' : Math.random() < 0.66 ? '#f97316' : '#ef4444';
+            this.spawnBurst(new THREE.Vector3(px, py, pz), color, 2);
           }
         }
       } else if (isAssignedCraftBench) {

@@ -4407,6 +4407,40 @@ export class AetherGameEngine {
     this.grantXp(xpGain);
     this.grantCompanionXp(pal.isAlpha ? 110 : 24 + pal.level * 3);
     if (pal.isBossCaveGuardian && pal.isAlpha && this.activeBossCave) {
+      // Phased Final Citadel Boss Progression:
+      // Phase 1 (Blue Lv.60 + Green Lv.60) -> Phase 2 (Red Lv.65 drops from air!) -> Phase 3 (Golden Lv.70 God Boss awakens from throne!)
+      if (this.activeBossCave.id === 'cave_final_citadel') {
+        const phase1Alive = this.palAI.worldPals.some(
+          (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.finalBossPhase === 1 && !w.isDead && w.hp > 0
+        );
+        const phase2Exists = this.palAI.worldPals.some(
+          (w) => w.isBossCaveGuardian && w.finalBossPhase === 2
+        );
+        const phase2Alive = this.palAI.worldPals.some(
+          (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.finalBossPhase === 2 && !w.isDead && w.hp > 0
+        );
+        const goldBoss = this.palAI.worldPals.find(
+          (w) => w.isBossCaveGuardian && w.finalBossPhase === 3
+        );
+        if (pal.finalBossPhase === 1 && !phase1Alive && !phase2Exists) {
+          this.palAI.spawnFinalBossPhase2(this.activeBossCave);
+          this.screenShakeTimer = 0.55;
+          this.screenShakeIntensity = 0.65;
+          soundFX.playShrineDiscover();
+          this.showBanner('PHASE 2: Red Lv.65 CRIMSON TEMPEST DRAGON descends from the sky inside the hall!');
+          this.persistState();
+          return;
+        }
+        if (pal.finalBossPhase === 2 && !phase2Alive && goldBoss && goldBoss.throneLocked) {
+          this.palAI.awakenFinalGoldGodBoss(this.activeBossCave);
+          this.screenShakeTimer = 0.7;
+          this.screenShakeIntensity = 0.8;
+          soundFX.playLevelUp();
+          this.showBanner('FINAL PHASE: Lv.70 GOLDEN GOD BOSS rises from the Golden Throne!');
+          this.persistState();
+          return;
+        }
+      }
       const othersAlive = this.palAI.worldPals.some(
         (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.isAlpha && !w.isDead && w.hp > 0
       );
