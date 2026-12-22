@@ -3125,6 +3125,26 @@ export class AetherGameEngine {
     }
   }
 
+  public unstuckPlayer() {
+    this.pendingTravelTarget = null;
+    this.sleepingInBed = false;
+    this.player.sleepingInBed = false;
+    if (this.fusionScene) {
+      this.rig.scene.remove(this.fusionScene.group);
+      this.fusionScene = null;
+    }
+    this.resetTransientInputs();
+    const nx = this.player.position.x + 2.8;
+    const nz = this.player.position.z + 2.8;
+    const groundY = this.activeBossCave
+      ? this.activeBossCave.arenaY + 0.6
+      : Math.max(this.world.getGroundHeight(nx, nz) + 0.8, this.player.position.y + 1.2);
+    this.player.position.set(nx, groundY, nz);
+    this.player.velocity.set(0, 0, 0);
+    this.showBanner('Unstuck! Moved safely clear of nearby obstacles.');
+    this.emitHudSnapshot();
+  }
+
   private handleKeyDown(e: KeyboardEvent) {
     if (this.modalOpen || this.phase !== 'playing') return;
     if (this.introActive) {
@@ -3132,6 +3152,11 @@ export class AetherGameEngine {
         e.preventDefault();
         this.skipIntro();
       }
+      return;
+    }
+    if (e.code === 'KeyU' && !e.repeat) {
+      e.preventDefault();
+      this.unstuckPlayer();
       return;
     }
     if (this.pendingBossCavePrompt) {

@@ -292,10 +292,12 @@ export class PhysicsWorld {
         const minD = radius + c.radius + 0.05;
         const dSq = dx * dx + dz * dz;
         if (dSq < minD * minD) {
-          const d = Math.sqrt(dSq) || 0.001;
+          const d = Math.sqrt(dSq);
+          const nx = d > 0.001 ? dx / d : 1;
+          const nz = d > 0.001 ? dz / d : 0;
           const push = Math.min(3.8, minD - d);
-          x += (dx / d) * push;
-          z += (dz / d) * push;
+          x += nx * push;
+          z += nz * push;
           pushed = true;
         }
       }
@@ -428,10 +430,12 @@ export class PhysicsWorld {
         const minD = radius + c.radius + 0.06;
         const dSq = dx * dx + dz * dz;
         if (dSq < minD * minD) {
-          const d = Math.sqrt(dSq) || 0.001;
+          const d = Math.sqrt(dSq);
+          const nx = d > 0.001 ? dx / d : 1;
+          const nz = d > 0.001 ? dz / d : 0;
           const push = Math.min(3.5, minD - d);
-          x += (dx / d) * push;
-          z += (dz / d) * push;
+          x += nx * push;
+          z += nz * push;
           pinched = true;
         }
       }
