@@ -59,7 +59,7 @@ export function TitleScreen({
             Dark Jungle Glade · Frostcrown Fortress · Cinderpeak Ridge · Hostile Tribe Citadel
           </p>
           <h1 className="font-display text-4xl md:text-5xl font-bold tracking-tight text-white">
-            WILDBOUND: JUNGLE RESCUE
+            BEASTSWORLD
           </h1>
           <p className="text-sm text-slate-300 mt-2.5 leading-relaxed">
             Four friends entered the deep forest together. After a sudden ambush, three were dragged into guarded tribe strongholds—leaving you beside the river with your rolled archipelago map. Gather wood and flint, light an exterior campfire before night falls, tame wild beasts, craft gear, and rescue every friend.

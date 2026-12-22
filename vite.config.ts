@@ -16,8 +16,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'PALWORLD 1.0',
-          short_name: 'PALWORLD',
+          name: 'BeastsWorld',
+          short_name: 'BEASTSWORLD',
           description: 'Offline-ready 3D open-world creature survival with home building and live multiplayer voice rooms.',
           theme_color: '#020617',
           background_color: '#020617',

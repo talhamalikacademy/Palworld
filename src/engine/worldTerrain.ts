@@ -840,7 +840,7 @@ export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
 
   return {
     id: 'open_sea',
-    name: 'Wildbound Sea',
+    name: 'BeastsWorld Sea',
     subtitle: 'Outer Archipelago Waters',
     biomeKind: 'zephyr',
     col: 0,

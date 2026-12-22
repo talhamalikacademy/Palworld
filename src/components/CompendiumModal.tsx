@@ -360,7 +360,7 @@ export function CompendiumModal({ hud, onOpenWorldMap, onClose }: CompendiumModa
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base font-bold text-white leading-tight truncate">
-                Wildbound Beastdex
+                BeastsWorld BeastDeck
               </h2>
               <p className="text-xs text-slate-400">
                 0★–4★ Star Scaling · Active Skill Shapes · Drops · 13 Mood Expressions · Biome Habitats
