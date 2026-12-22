@@ -4931,78 +4931,99 @@ export class AetherGameEngine {
               const r = 3.6 - p * 0.5;
               orb.position.set(Math.cos(a) * r, 0.5 + (idx % 5) * 0.4, Math.sin(a) * r);
             });
-            const camAng = p * Math.PI * 0.65;
+            const camAng = p * Math.PI * 0.75;
+            const zoomR = 11.2 - p * 2.2;
             this.rig.camera.position.set(
-              fs.center.x + Math.sin(camAng) * 10.5,
-              fs.center.y + 3.2 + p * 1.6,
-              fs.center.z + Math.cos(camAng) * 10.5
+              fs.center.x + Math.sin(camAng) * zoomR,
+              fs.center.y + 2.4 + Math.sin(p * Math.PI) * 1.4,
+              fs.center.z + Math.cos(camAng) * zoomR
             );
-            this.rig.camera.lookAt(fs.center.x, fs.center.y + 1.6, fs.center.z);
+            this.rig.camera.lookAt(fs.center.x, fs.center.y + 1.5, fs.center.z);
           } else if (t < 4.0) {
-            // Phase 2: Levitate into the sky, orbit & spiral closer together!
+            // Phase 2: Levitate into the sky, corkscrew double-helix orbit & dramatic sweeping low-to-high camera!
             const p = (t - 1.5) / 2.5;
-            const lift = THREE.MathUtils.smoothstep(p, 0, 1) * 6.0;
-            const sep = (1 - THREE.MathUtils.smoothstep(p, 0.2, 1)) * 2.5;
-            const spin = p * p * 16;
+            const lift = THREE.MathUtils.smoothstep(p, 0, 1) * 6.8;
+            const sep = (1 - THREE.MathUtils.smoothstep(p, 0.22, 1)) * 2.8;
+            const spin = p * p * 18;
             fs.parentARig.root.position.set(Math.cos(spin) * sep, lift, Math.sin(spin) * sep);
             fs.parentBRig.root.position.set(-Math.cos(spin) * sep, lift, -Math.sin(spin) * sep);
             fs.parentARig.root.rotation.y = spin + Math.PI * 0.5;
             fs.parentBRig.root.rotation.y = spin - Math.PI * 0.5;
-            animatePalRig(fs.parentARig, 2, true, false, t * 4);
-            animatePalRig(fs.parentBRig, 2, true, false, t * 4 + 0.7);
-            fs.haloMesh.position.y = 1.8 + lift * 0.9;
-            fs.haloMesh.rotation.y = t * 5;
-            fs.haloMesh.rotation.x = t * 2.4;
-            fs.haloMesh.scale.setScalar(0.8 + p * 0.6);
-            fs.ringMesh.scale.setScalar(1.3 + Math.sin(t * 9) * 0.2);
+            animatePalRig(fs.parentARig, 2, true, false, t * 4.5);
+            animatePalRig(fs.parentBRig, 2, true, false, t * 4.5 + 0.7);
+            fs.haloMesh.position.y = 1.8 + lift * 0.92;
+            fs.haloMesh.rotation.y = t * 6.2;
+            fs.haloMesh.rotation.x = t * 3.1;
+            fs.haloMesh.scale.setScalar(0.9 + p * 0.85);
+            fs.ringMesh.scale.setScalar(1.35 + Math.sin(t * 11) * 0.26);
             fs.orbs.forEach((orb, idx) => {
-              const a = orbAngleBase * 2.2 + (idx / fs.orbs.length) * Math.PI * 2;
-              const r = (1 - p * 0.65) * 3.4;
-              orb.position.set(Math.cos(a) * r, lift + Math.sin(t * 4 + idx) * 1.4, Math.sin(a) * r);
+              const arm = idx % 2 === 0 ? 0 : Math.PI;
+              const a = orbAngleBase * 2.5 + arm + (idx / fs.orbs.length) * Math.PI * 2;
+              const r = (1 - p * 0.62) * 3.8;
+              orb.position.set(Math.cos(a) * r, lift + Math.sin(t * 5.2 + idx * 1.1) * 1.8, Math.sin(a) * r);
             });
-            const camAng = Math.PI * 0.65 + p * Math.PI * 2.1;
+            const camAng = Math.PI * 0.75 + p * Math.PI * 2.4;
+            const camDist = 9.2 - p * 2.4;
+            const camHeight = p < 0.5 ? 2.8 + lift * 0.35 : 3.6 + lift * 0.78;
             this.rig.camera.position.set(
-              fs.center.x + Math.sin(camAng) * (10.5 - p * 1.5),
-              fs.center.y + 4.8 + lift * 0.68,
-              fs.center.z + Math.cos(camAng) * (10.5 - p * 1.5)
+              fs.center.x + Math.sin(camAng) * camDist,
+              fs.center.y + camHeight,
+              fs.center.z + Math.cos(camAng) * camDist
             );
-            this.rig.camera.lookAt(fs.center.x, fs.center.y + lift + 0.8, fs.center.z);
+            this.rig.camera.lookAt(fs.center.x, fs.center.y + lift + 0.9, fs.center.z);
           } else if (t < 4.7) {
-            // Phase 3: Blinding white-gold merge flash & expanding shockwave ring!
+            // Phase 3: Blinding white-gold merge flash, close-up impact punch & giant shockwave ring!
             const p = (t - 4.0) / 0.7;
             if (!fs.mergedSoundPlayed) {
               fs.mergedSoundPlayed = true;
               soundFX.playLevelUp();
+              this.screenShakeTimer = 0.45;
+              this.screenShakeIntensity = 0.55;
               fs.parentARig.root.visible = false;
               fs.parentBRig.root.visible = false;
               fs.resultRig.root.visible = true;
             }
-            fs.resultRig.root.position.set(0, 6.0, 0);
-            fs.resultRig.root.rotation.y = t * 6;
+            fs.resultRig.root.position.set(0, 6.8, 0);
+            fs.resultRig.root.rotation.y = t * 7.5;
             const fMat = fs.flashRing.material as THREE.MeshBasicMaterial;
             fMat.opacity = Math.max(0, 1 - p);
-            fs.flashRing.scale.setScalar(1 + p * 8.5);
+            fs.flashRing.scale.setScalar(1.2 + p * 12.0);
             fs.orbs.forEach((orb, idx) => {
               const a = (idx / fs.orbs.length) * Math.PI * 2;
-              const r = p * 7.5;
-              orb.position.set(Math.cos(a) * r, 6.0 + Math.sin(idx) * p * 3.0, Math.sin(a) * r);
+              const r = p * 9.0;
+              orb.position.set(Math.cos(a) * r, 6.8 + Math.sin(idx * 1.4) * p * 3.6, Math.sin(a) * r);
             });
+            const punchAng = Math.PI * 3.15 + p * 0.35;
+            const punchR = 6.8 + p * 2.2;
+            this.rig.camera.position.set(
+              fs.center.x + Math.sin(punchAng) * punchR,
+              fs.center.y + 7.2 + Math.sin(p * Math.PI) * 1.1,
+              fs.center.z + Math.cos(punchAng) * punchR
+            );
+            this.rig.camera.lookAt(fs.center.x, fs.center.y + 6.8, fs.center.z);
           } else if (t < fs.duration) {
-            // Phase 4: Descend gracefully in brand-new unique fusion color!
+            // Phase 4: Heroic low-angle reveal orbit as the fused beast descends in radiant halo!
             const p = (t - 4.7) / (fs.duration - 4.7);
             const drop = THREE.MathUtils.smoothstep(p, 0, 0.72);
-            const ry = (1 - drop) * 6.0;
+            const ry = (1 - drop) * 6.8;
             fs.resultRig.root.position.set(0, ry, 0);
-            fs.resultRig.root.rotation.y = (1 - drop) * 4.5 + p * 0.6;
+            fs.resultRig.root.rotation.y = (1 - drop) * 4.8 + p * 0.85;
             animatePalRig(fs.resultRig, 0, false, false, t * 2);
-            fs.haloMesh.position.y = ry + 1.2;
-            fs.haloMesh.rotation.y = t * 2.2;
-            fs.haloMesh.scale.setScalar(1.2 - p * 0.35);
+            fs.haloMesh.position.y = ry + 1.3;
+            fs.haloMesh.rotation.y = t * 2.4;
+            fs.haloMesh.scale.setScalar(1.3 - p * 0.35);
             fs.orbs.forEach((orb, idx) => {
-              const a = t * 1.8 + (idx / fs.orbs.length) * Math.PI * 2;
-              const r = 2.8 + Math.sin(t * 2 + idx) * 0.4;
-              orb.position.set(Math.cos(a) * r, ry + 0.8 + (idx % 4) * 0.6, Math.sin(a) * r);
+              const a = t * 2.0 + (idx / fs.orbs.length) * Math.PI * 2;
+              const r = 3.0 + Math.sin(t * 2.2 + idx) * 0.45;
+              orb.position.set(Math.cos(a) * r, ry + 0.85 + (idx % 4) * 0.65, Math.sin(a) * r);
             });
+            const revAng = Math.PI * 3.5 + p * Math.PI * 0.65;
+            this.rig.camera.position.set(
+              fs.center.x + Math.sin(revAng) * (8.6 + p * 1.4),
+              fs.center.y + Math.max(2.1, ry + 1.2),
+              fs.center.z + Math.cos(revAng) * (8.6 + p * 1.4)
+            );
+            this.rig.camera.lookAt(fs.center.x, fs.center.y + ry + 1.2, fs.center.z);
             const camAng = Math.PI * 0.15 + p * Math.PI * 0.55;
             this.rig.camera.position.set(
               fs.center.x + Math.sin(camAng) * (8.5 - p * 1.6),
