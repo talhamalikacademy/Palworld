@@ -441,13 +441,13 @@ export class Archipelago {
   private streamChunksSynced = false;
   private streamChunkCooldown = 0;
   private readonly streamChunkSize = 220;
-  private readonly streamChunkSegs = 20;
+  private readonly streamChunkSegs = 14;
   private readonly starterChunkW = 560;
   private readonly starterChunkD = 560;
   private readonly starterChunkCX = 0;
   private readonly starterChunkCZ = -40;
-  private readonly terrainSegX = 140;
-  private readonly terrainSegZ = 140;
+  private readonly terrainSegX = 96;
+  private readonly terrainSegZ = 96;
   private outerWorldBuilt = false;
   private outerStreamedEnabled = true;
   private lowSpecMode = false;
@@ -559,12 +559,8 @@ export class Archipelago {
     this.buildOcean();
     this.buildAllIslands(false);
     this.buildSkyIslandsAndHorizonTree();
-    // Pre-build only the immediate 3x3 chunk ring around spawn so startup is instant
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        this.buildSingleStreamedChunk(dx, dz);
-      }
-    }
+    // Pre-build ONLY the immediate spawn chunk so startup is ultra-fast; surrounding chunks stream in smoothly
+    this.buildSingleStreamedChunk(0, 0);
     this.buildEmeraldRuinsLandmarks();
     this.buildWesternWaterfallRanch();
     this.buildWesternSlantedSpireCanyon();
@@ -725,6 +721,17 @@ export class Archipelago {
       const mesh = child as THREE.Mesh;
       if (mesh.geometry && !mesh.geometry.userData?.sharedGeo) {
         mesh.geometry.dispose();
+      }
+      const mat = mesh.material;
+      if (Array.isArray(mat)) {
+        for (const m of mat) {
+          if (m && !m.userData?.sharedResource) m.dispose();
+        }
+      } else if (mat && !mat.userData?.sharedResource) {
+        mat.dispose();
+      }
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh && typeof (mesh as THREE.InstancedMesh).dispose === 'function') {
+        (mesh as THREE.InstancedMesh).dispose();
       }
     });
   }
@@ -1350,27 +1357,28 @@ export class Archipelago {
       this.terrainGridHeights = new Float32Array(pos.count);
     }
 
-    const colWetSand = new THREE.Color(0xbfaa82);
-    const colSand = new THREE.Color(0xe6cfa4);
-    const colSakura = new THREE.Color(0xe8aec6);
-    const colGrass = new THREE.Color(0x5c963b);
-    const colLush = new THREE.Color(0x367328);
-    const colDryMeadow = new THREE.Color(0xb0aa48);
-    const colSoilPatch = new THREE.Color(0x8e6f4c);
-    const colZephyr = new THREE.Color(0x528d5b);
-    const colDirtPath = new THREE.Color(0xb58d58);
-    const colSlate = new THREE.Color(0x9aa2ad);
-    const colBasalt = new THREE.Color(0x88837c);
-    const colEmber = new THREE.Color(0x8a5b52);
-    const colMagma = new THREE.Color(0xf05224);
-    const colSnow = new THREE.Color(0xf2f7fc);
-    const colIce = new THREE.Color(0x96d0f4);
-    const colDesertGold = new THREE.Color(0xdfbe8c);
-    const colDesertDune = new THREE.Color(0xc99c66);
-    const colJade = new THREE.Color(0x3c8252);
-    const colJadeDeep = new THREE.Color(0x235e36);
-    const colTwilight = new THREE.Color(0x76589e);
-    const colTwilightMoss = new THREE.Color(0x4c3c76);
+    const colWetSand = new THREE.Color(0xcab48a);
+    const colSand = new THREE.Color(0xedd8ad);
+    const colSakura = new THREE.Color(0xf0b8d0);
+    // Bright sunlit light-green meadows contrasted with rich dark volcanic & twilight zones
+    const colGrass = new THREE.Color(0x82d450);
+    const colLush = new THREE.Color(0x3b9630);
+    const colDryMeadow = new THREE.Color(0xc9d658);
+    const colSoilPatch = new THREE.Color(0x8f6b47);
+    const colZephyr = new THREE.Color(0x6ec468);
+    const colDirtPath = new THREE.Color(0xc2985d);
+    const colSlate = new THREE.Color(0x68707d);
+    const colBasalt = new THREE.Color(0x3a353d);
+    const colEmber = new THREE.Color(0x6a352f);
+    const colMagma = new THREE.Color(0xff5a26);
+    const colSnow = new THREE.Color(0xf4f9ff);
+    const colIce = new THREE.Color(0x8bd0f8);
+    const colDesertGold = new THREE.Color(0xe6c387);
+    const colDesertDune = new THREE.Color(0xc89558);
+    const colJade = new THREE.Color(0x4cb05c);
+    const colJadeDeep = new THREE.Color(0x1f5732);
+    const colTwilight = new THREE.Color(0x5c3e88);
+    const colTwilightMoss = new THREE.Color(0x2f204e);
 
     const tmpCol = new THREE.Color();
     const biomeCol = new THREE.Color();
@@ -2124,7 +2132,7 @@ export class Archipelago {
       return;
     }
 
-    const radiusChunks = this.lowSpecMode ? 1 : 2;
+    const radiusChunks = 1;
     const keepKeys = new Set<string>();
     const urgentMissing: { cx: number; cz: number; distSq: number }[] = [];
     const outerMissing: { cx: number; cz: number; distSq: number }[] = [];

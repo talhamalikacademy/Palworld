@@ -2428,7 +2428,36 @@ export interface PalInstance {
   passives?: PassiveSkill[];
   fusionColorHex?: string;
   fusionStyleId?: string;
+  fusionTitle?: string;
+  fusionSecondaryElement?: ElementType;
+  fusionUniqueSkills?: FusionUniqueSkill[];
+  fusionChoreo?: FusionChoreoId;
   fusedFromNames?: [string, string];
+}
+
+export type FusionChoreoId =
+  | 'double_helix'
+  | 'eclipse_merge'
+  | 'spiral_vortex'
+  | 'sky_slam'
+  | 'prism_bloom'
+  | 'lightning_clash'
+  | 'meteor_dive'
+  | 'seraph_ascension'
+  | 'abyssal_maelstrom'
+  | 'chrono_mirror';
+
+export interface FusionUniqueSkill {
+  id: string;
+  name: string;
+  element: ElementType;
+  power: number;
+  ct: number;
+  rangeMin: number;
+  rangeMax: number;
+  colorHex: string;
+  summary: string;
+  pattern: 'beam_volley' | 'meteor_rain' | 'dash_charge' | 'nova_ring' | 'rapid_burst' | 'slam_wave';
 }
 
 export interface PlacedStructure {
@@ -2441,6 +2470,7 @@ export interface PlacedStructure {
   doorOpen?: boolean;
   buildProgress?: number;
   buildRequired?: number;
+  colorHex?: string;
 }
 
 export interface FloatingDamage {
@@ -2585,6 +2615,9 @@ export interface GameHudSnapshot {
   buildValid: boolean;
   buildInvalidReason?: string | null;
   buildRotDeg?: number;
+  buildDefaultColor?: string | null;
+  paintMode?: boolean;
+  paintTargetName?: string | null;
   demolishMode: boolean;
   demolishTargetName: string | null;
   demolishTargetScreen?: {
@@ -2756,6 +2789,25 @@ export interface GameHudSnapshot {
     resultLevel: number;
     resultStars: number;
     resultColor: string;
+    accentColor?: string;
+    impactColor?: string;
+    styleTitle?: string;
+    choreo?: FusionChoreoId;
+    choreoLabel?: string;
+    primaryElement?: ElementType;
+    secondaryElement?: ElementType;
+    newSkillNames?: string[];
+  } | null;
+  bossCinematic?: {
+    active: boolean;
+    bossName: string;
+    skillName: string;
+    element: ElementType;
+    primaryHex: string;
+    secondaryHex: string;
+    coreHex: string;
+    phase: 'charge' | 'launch' | 'impact';
+    progress: number;
   } | null;
   nearbyBasePal?: {
     uid: string;
@@ -2764,6 +2816,9 @@ export interface GameHudSnapshot {
     level: number;
     workStatus: string;
     order?: 'workbench' | 'cook' | 'gather' | 'guard' | 'rest' | null;
+    fusionColorHex?: string;
+    fusionStyleId?: string;
+    fusionSecondaryElement?: ElementType;
   } | null;
   bossCaveGateInfo?: {
     allowed: boolean;

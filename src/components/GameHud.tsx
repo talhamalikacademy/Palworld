@@ -78,6 +78,8 @@ interface GameHudProps {
   onTouchLook: (dx: number, dy: number) => void;
   onTouchAction: (action: 'jump' | 'dodge' | 'attack' | 'sphere' | 'interact') => void;
   onClearGps?: () => void;
+  onSetBuildColor?: (hex: string | null) => void;
+  onTogglePaintMode?: () => void;
 }
 
 const SPHERE_CYCLE: SphereTier[] = ['standard', 'mega', 'giga', 'ultra', 'dark', 'travel'];
@@ -146,6 +148,8 @@ export function GameHud({
   onTouchLook,
   onTouchAction,
   onClearGps,
+  onSetBuildColor,
+  onTogglePaintMode,
 }: GameHudProps) {
   const lookTouchRef = useRef<{ x: number; y: number } | null>(null);
   const moveOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -270,6 +274,44 @@ export function GameHud({
     : hud.mountedSpeciesId
     ? getMountedSkillsForSpecies(hud.mountedSpeciesId)
     : [];
+
+  // Hide all HUD controls & show sleek text-free widescreen framing during Boss Ultimate cutscene
+  if (hud.bossCinematic?.active) {
+    const bc = hud.bossCinematic;
+    const accentHex = bc.primaryHex || '#38bdf8';
+    const secHex = bc.secondaryHex || accentHex;
+    const barHeightClass =
+      bc.phase === 'launch' ? 'h-10 sm:h-12' : bc.phase === 'impact' ? 'h-6 sm:h-8' : 'h-12 sm:h-14';
+    return (
+      <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between overflow-hidden select-none">
+        <div
+          className="fixed inset-0 transition-opacity duration-200"
+          style={{
+            background: `radial-gradient(ellipse at center, transparent 48%, ${accentHex}2e 100%)`,
+          }}
+        />
+        <div
+          className={`relative z-10 w-full ${barHeightClass} bg-slate-950/90 transition-[height] duration-300`}
+          style={{ borderBottom: `1px solid ${accentHex}55` }}
+        />
+        <div
+          className={`relative z-10 w-full ${barHeightClass} bg-slate-950/90 flex items-end transition-[height] duration-300`}
+          style={{ borderTop: `1px solid ${accentHex}55` }}
+        >
+          <div className="w-full h-[3px] bg-white/10 overflow-hidden">
+            <div
+              className="h-full transition-[width] duration-75"
+              style={{
+                width: `${Math.max(4, Math.min(100, Math.round(bc.progress * 100)))}%`,
+                background: `linear-gradient(90deg, ${accentHex}, ${secHex})`,
+                boxShadow: `0 0 12px ${accentHex}`,
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden transform-gpu">
@@ -582,7 +624,13 @@ export function GameHud({
                     className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
                   >
                     <div className="relative shrink-0">
-                      <CreaturePortrait speciesId={pal.speciesId} size={22} />
+                      <CreaturePortrait
+                        speciesId={pal.speciesId}
+                        size={22}
+                        fusionColorHex={pal.fusionColorHex}
+                        fusionStyleId={pal.fusionStyleId}
+                        fusionElement={pal.fusionSecondaryElement}
+                      />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1 text-[10px] leading-none">
@@ -634,8 +682,8 @@ export function GameHud({
       </div>
 
       {/* Top-Center Auto-Hiding Rotating Helpful Suggestion Toast (clear of party list, compass & summon wheel) */}
-      {hud.tutorialHint && !hud.bossBanner && !hud.fusionCinematic?.active && (
-        <div className="hidden sm:flex items-center gap-2 max-w-[440px] px-3.5 py-2 rounded-lg bg-[#0d1f19]/88 border border-emerald-400/35 shadow-xl text-xs text-white leading-snug absolute top-[62px] left-1/2 -translate-x-1/2 pointer-events-none z-20 backdrop-blur-sm transition-all duration-300">
+      {hud.tutorialHint && !hud.bossBanner && !hud.fusionCinematic?.active && !hud.bossCinematic?.active && (
+        <div className="hidden sm:flex items-center gap-2 max-w-[440px] px-3.5 py-2 rounded-lg bg-[#0d1f19]/94 border border-emerald-400/35 shadow-xl text-xs text-white leading-snug absolute top-[62px] left-1/2 -translate-x-1/2 pointer-events-none z-20 transition-all duration-300">
           <div className="flex items-center gap-1 shrink-0">
             {hud.tutorialHint.keys.map((keyCap) => (
               <kbd
@@ -660,7 +708,13 @@ export function GameHud({
             >
               {activePal && (
                 <span className="w-5 h-5 rounded-full bg-slate-950/75 border border-white/20 flex items-center justify-center shrink-0">
-                  <CreaturePortrait speciesId={activePal.speciesId} size={15} />
+                  <CreaturePortrait
+                    speciesId={activePal.speciesId}
+                    size={15}
+                    fusionColorHex={activePal.fusionColorHex}
+                    fusionStyleId={activePal.fusionStyleId}
+                    fusionElement={activePal.fusionSecondaryElement}
+                  />
                 </span>
               )}
               <span className="truncate">{item.text}</span>
@@ -684,7 +738,13 @@ export function GameHud({
                       title={`Previous: ${prevPal.nickname} [${kLabel('partyPrev')}]`}
                       className="relative w-10 h-10 rounded-full bg-slate-950/75 border border-white/30 hover:border-white/60 flex items-center justify-center cursor-pointer shadow-lg"
                     >
-                      <CreaturePortrait speciesId={prevPal.speciesId} size={30} />
+                      <CreaturePortrait
+                        speciesId={prevPal.speciesId}
+                        size={30}
+                        fusionColorHex={prevPal.fusionColorHex}
+                        fusionStyleId={prevPal.fusionStyleId}
+                        fusionElement={prevPal.fusionSecondaryElement}
+                      />
                       <span className="absolute -left-2.5 top-1/2 -translate-y-1/2 px-1 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold leading-none shadow">
                         {kLabel('partyPrev')}
                       </span>
@@ -710,7 +770,13 @@ export function GameHud({
                         : 'bg-slate-950/80 border-sky-300/60 hover:border-amber-300'
                     }`}
                   >
-                    <CreaturePortrait speciesId={activePal.speciesId} size={44} />
+                    <CreaturePortrait
+                      speciesId={activePal.speciesId}
+                      size={44}
+                      fusionColorHex={activePal.fusionColorHex}
+                      fusionStyleId={activePal.fusionStyleId}
+                      fusionElement={activePal.fusionSecondaryElement}
+                    />
                     <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold leading-none shadow">
                       {kLabel('summonRecall')}
                     </span>
@@ -742,7 +808,13 @@ export function GameHud({
                       title={`Next: ${nextPal.nickname} [${kLabel('partyNext')}]`}
                       className="relative w-10 h-10 rounded-full bg-slate-950/75 border border-white/30 hover:border-white/60 flex items-center justify-center cursor-pointer shadow-lg"
                     >
-                      <CreaturePortrait speciesId={nextPal.speciesId} size={30} />
+                      <CreaturePortrait
+                        speciesId={nextPal.speciesId}
+                        size={30}
+                        fusionColorHex={nextPal.fusionColorHex}
+                        fusionStyleId={nextPal.fusionStyleId}
+                        fusionElement={nextPal.fusionSecondaryElement}
+                      />
                       <span className="absolute -right-2.5 top-1/2 -translate-y-1/2 px-1 py-0.5 rounded bg-white text-slate-950 text-[9px] font-mono-num font-bold leading-none shadow">
                         {kLabel('partyNext')}
                       </span>
@@ -1013,7 +1085,13 @@ export function GameHud({
           {/* Center Tilted Mount Diamond */}
           <div className="w-11 h-11 rotate-45 rounded-md bg-slate-900/90 border border-white/40 flex items-center justify-center mx-1 shrink-0">
             <div className="-rotate-45">
-              <CreaturePortrait speciesId={hud.mountedSpeciesId} size={32} />
+              <CreaturePortrait
+                speciesId={hud.mountedSpeciesId}
+                size={32}
+                fusionColorHex={mountedPal?.fusionColorHex}
+                fusionStyleId={mountedPal?.fusionStyleId}
+                fusionElement={mountedPal?.fusionSecondaryElement}
+              />
             </div>
           </div>
 
@@ -1877,7 +1955,13 @@ export function GameHud({
             {hud.nearbyBasePal && (
               <div className="rounded-xl bg-emerald-950/45 border border-emerald-400/35 p-3 space-y-2.5">
                 <div className="flex items-center gap-2.5">
-                  <CreaturePortrait speciesId={hud.nearbyBasePal.speciesId} size={34} />
+                  <CreaturePortrait
+                    speciesId={hud.nearbyBasePal.speciesId}
+                    size={34}
+                    fusionColorHex={hud.nearbyBasePal.fusionColorHex}
+                    fusionStyleId={hud.nearbyBasePal.fusionStyleId}
+                    fusionElement={hud.nearbyBasePal.fusionSecondaryElement}
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-white truncate">
                       {hud.nearbyBasePal.name}{' '}
@@ -2076,7 +2160,7 @@ export function GameHud({
             : 'TURN RIGHT';
 
         return (
-          <div className="fixed right-3 top-28 z-30 pointer-events-auto flex flex-col gap-1.5 w-[210px] rounded-2xl bg-slate-950/92 border shadow-2xl p-3 backdrop-blur-sm"
+          <div className="fixed right-3 top-28 z-30 pointer-events-auto flex flex-col gap-1.5 w-[210px] rounded-2xl bg-slate-950/95 border shadow-2xl p-3"
             style={{ borderColor: isRightWay ? 'rgba(250,204,21,0.72)' : 'rgba(248,113,113,0.72)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -2228,6 +2312,58 @@ export function GameHud({
           </div>
         )}
 
+      {/* Active Paint Mode Bar (recolor individual placed walls/floors/roofs/furniture) */}
+      {hud.paintMode && (() => {
+        const swatches: { hex: string | null; label: string }[] = [
+          { hex: null, label: 'Default' },
+          { hex: '#f8fafc', label: 'Cream' },
+          { hex: '#c2410c', label: 'Terracotta' },
+          { hex: '#1e3a5f', label: 'Slate Navy' },
+          { hex: '#4d7c0f', label: 'Sage' },
+          { hex: '#eab308', label: 'Gold' },
+          { hex: '#e11d48', label: 'Coral' },
+          { hex: '#0284c7', label: 'Sky' },
+          { hex: '#334155', label: 'Charcoal' },
+          { hex: '#7c3aed', label: 'Lavender' },
+          { hex: '#10b981', label: 'Mint' },
+        ];
+        return (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 pointer-events-auto bg-slate-950/95 border border-cyan-400/60 rounded-2xl px-4 py-2.5 shadow-2xl flex flex-wrap items-center justify-center gap-2.5 text-xs">
+            <span className="font-semibold text-cyan-200 whitespace-nowrap">
+              {hud.paintTargetName
+                ? `Paint ${hud.paintTargetName} · [LMB]`
+                : 'Paint Mode · Aim at any piece & click [LMB]'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {swatches.map((sw) => {
+                const selected = (hud.buildDefaultColor ?? null) === sw.hex;
+                return (
+                  <button
+                    key={sw.label}
+                    type="button"
+                    title={sw.label}
+                    onClick={() => onSetBuildColor?.(sw.hex)}
+                    className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
+                      selected ? 'ring-2 ring-white scale-110' : 'ring-1 ring-white/25 hover:scale-105'
+                    }`}
+                    style={{
+                      background: sw.hex ?? 'linear-gradient(135deg,#a16207 50%,#64748b 50%)',
+                    }}
+                  />
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={onTogglePaintMode}
+              className="px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white font-semibold cursor-pointer transition-colors"
+            >
+              Done [Esc]
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Bottom-Center Upgraded Blueprint Build Dock (Shown ONLY in Active Build Mode [B]) */}
       {hud.buildMode && (() => {
         const filteredPieces = BUILD_PIECES.filter((bp) => {
@@ -2252,7 +2388,7 @@ export function GameHud({
           buildStripRef.current?.scrollBy({ left: dir * 340, behavior: 'smooth' });
         };
         return (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(1080px,calc(100vw-24px))] bg-slate-950/95 backdrop-blur-md border border-cyan-400/45 rounded-2xl p-3.5 shadow-[0_20px_60px_rgba(0,0,0,0.85)] space-y-2.5">
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(1080px,calc(100vw-24px))] bg-slate-950/96 border border-cyan-400/45 rounded-2xl p-3.5 shadow-[0_20px_60px_rgba(0,0,0,0.85)] space-y-2.5">
             {/* Header Row: Compact 2-Step Hint + Placement Status + Big Action Buttons */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -2294,6 +2430,14 @@ export function GameHud({
                 </button>
                 <button
                   type="button"
+                  onClick={onTogglePaintMode}
+                  title="Paint individual placed pieces"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/90 border border-cyan-400/55 hover:bg-cyan-800 text-xs font-semibold text-cyan-200 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <span>Paint Piece</span>
+                </button>
+                <button
+                  type="button"
                   onClick={onToggleDemolishMode}
                   title="Switch to targeted Removal Mode"
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-950/90 border border-rose-400/55 hover:bg-rose-800 text-xs font-semibold text-rose-200 whitespace-nowrap cursor-pointer transition-colors"
@@ -2309,6 +2453,51 @@ export function GameHud({
                   Close [{kLabel('toggleBuild')}]
                 </button>
               </div>
+            </div>
+
+            {/* Default Build Color Swatches Row (applies automatically to newly placed pieces) */}
+            <div className="flex flex-wrap items-center gap-2 py-1 border-b border-white/10">
+              <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider shrink-0">
+                Build Color
+              </span>
+              {(
+                [
+                  { hex: null, label: 'Default' },
+                  { hex: '#f8fafc', label: 'Cream' },
+                  { hex: '#c2410c', label: 'Terracotta' },
+                  { hex: '#1e3a5f', label: 'Slate Navy' },
+                  { hex: '#4d7c0f', label: 'Sage' },
+                  { hex: '#eab308', label: 'Gold' },
+                  { hex: '#e11d48', label: 'Coral' },
+                  { hex: '#0284c7', label: 'Sky' },
+                  { hex: '#334155', label: 'Charcoal' },
+                  { hex: '#7c3aed', label: 'Lavender' },
+                  { hex: '#10b981', label: 'Mint' },
+                ] as { hex: string | null; label: string }[]
+              ).map((sw) => {
+                const selected = (hud.buildDefaultColor ?? null) === sw.hex;
+                return (
+                  <button
+                    key={sw.label}
+                    type="button"
+                    title={sw.label}
+                    onClick={() => onSetBuildColor?.(sw.hex)}
+                    className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer transition-all ${
+                      selected
+                        ? 'bg-white/20 text-white ring-1 ring-white'
+                        : 'bg-slate-900/80 text-slate-300 hover:bg-slate-800 border border-white/10'
+                    }`}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/30"
+                      style={{
+                        background: sw.hex ?? 'linear-gradient(135deg,#a16207 50%,#64748b 50%)',
+                      }}
+                    />
+                    <span className="hidden sm:inline">{sw.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Category Tabs Row */}
@@ -2445,24 +2634,27 @@ export function GameHud({
       {hud.touchControlsEnabled && (
         <>
           <div
-            className="absolute bottom-56 left-4 w-28 h-28 rounded-full bg-slate-950/60 border border-white/20 pointer-events-auto flex items-center justify-center touch-none"
-            onTouchStart={(e) => {
-              const t = e.touches[0];
-              moveOriginRef.current = { x: t.clientX, y: t.clientY };
+            className="absolute bottom-56 left-4 w-28 h-28 rounded-full bg-white/65 border border-white/85 shadow-lg pointer-events-auto flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              moveOriginRef.current = { x: e.clientX, y: e.clientY };
             }}
-            onTouchMove={(e) => {
-              const t = e.touches[0];
+            onPointerMove={(e) => {
               if (!moveOriginRef.current) return;
-              const dx = Math.max(-1, Math.min(1, (t.clientX - moveOriginRef.current.x) / 42));
-              const dy = Math.max(-1, Math.min(1, -(t.clientY - moveOriginRef.current.y) / 42));
+              const dx = Math.max(-1, Math.min(1, (e.clientX - moveOriginRef.current.x) / 36));
+              const dy = Math.max(-1, Math.min(1, -(e.clientY - moveOriginRef.current.y) / 36));
               onTouchMove(dx, dy);
             }}
-            onTouchEnd={() => {
+            onPointerUp={() => {
+              moveOriginRef.current = null;
+              onTouchMove(0, 0);
+            }}
+            onPointerCancel={() => {
               moveOriginRef.current = null;
               onTouchMove(0, 0);
             }}
           >
-            <span className="text-[11px] text-slate-300 font-medium">Move</span>
+            <span className="text-[11px] text-slate-800 font-semibold pointer-events-none">Move</span>
           </div>
 
           <div
@@ -2918,41 +3110,85 @@ export function GameHud({
         </div>
       )}
       {/* Cinematic 3D Pal Fusion Flash & Reveal Overlay */}
-      {hud.fusionCinematic?.active && (
-        <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between items-center py-10">
-          {/* Blinding merge flash */}
-          <div
-            className="fixed inset-0 bg-gradient-to-br from-white via-amber-100 to-cyan-100 transition-opacity duration-75"
-            style={{ opacity: Math.max(0, Math.min(1, hud.fusionCinematic.flashOpacity)) }}
-          />
-          <div className="relative z-10 px-5 py-1.5 rounded-full bg-slate-950/80 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-display font-bold tracking-widest uppercase shadow-2xl">
-            {hud.fusionCinematic.phase === 'ground'
-              ? `${hud.fusionCinematic.parentAName}  ×  ${hud.fusionCinematic.parentBName}`
-              : hud.fusionCinematic.phase === 'rise_orbit'
-              ? 'Resonance Rising…'
-              : hud.fusionCinematic.phase === 'flash_merge'
-              ? 'FUSION!'
-              : 'NEW EVOLUTION REVEALED'}
-          </div>
-          {hud.fusionCinematic.phase === 'descend_reveal' && (
-            <div className="relative z-10 px-7 py-3.5 rounded-2xl bg-slate-950/88 border-2 shadow-2xl flex flex-col items-center gap-1"
-                 style={{ borderColor: hud.fusionCinematic.resultColor }}>
-              <div className="flex items-center gap-2">
-                <span
-                  className="inline-block w-3.5 h-3.5 rounded-full border border-white/80 shadow"
-                  style={{ backgroundColor: hud.fusionCinematic.resultColor }}
-                />
-                <span className="font-display text-xl sm:text-2xl font-black text-white tracking-wide">
-                  {hud.fusionCinematic.resultName}
-                </span>
-              </div>
-              <div className="text-xs font-mono-num text-amber-300 font-bold">
-                Lv.{hud.fusionCinematic.resultLevel} · {'★'.repeat(Math.max(1, hud.fusionCinematic.resultStars))} · Unique Fusion Color
-              </div>
+      {hud.fusionCinematic?.active && (() => {
+        const fc = hud.fusionCinematic;
+        const accent = fc.accentColor || '#fde047';
+        const impact = fc.impactColor || fc.resultColor;
+        return (
+          <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between items-center py-10">
+            {/* Style-tinted merge flash */}
+            <div
+              className="fixed inset-0 transition-opacity duration-75"
+              style={{
+                opacity: Math.max(0, Math.min(1, fc.flashOpacity)),
+                background: `radial-gradient(circle at center, #ffffff 0%, ${accent} 42%, ${impact} 100%)`,
+              }}
+            />
+            <div
+              className="relative z-10 px-5 py-1.5 rounded-full bg-slate-950/88 border-2 text-xs sm:text-sm font-display font-bold tracking-widest uppercase shadow-2xl"
+              style={{ borderColor: fc.resultColor, color: accent }}
+            >
+              {fc.phase === 'ground'
+                ? `${fc.parentAName}  ×  ${fc.parentBName}`
+                : fc.phase === 'rise_orbit'
+                ? fc.choreoLabel || 'Resonance Rising…'
+                : fc.phase === 'flash_merge'
+                ? `${(fc.styleTitle || 'FUSION').toUpperCase()}!`
+                : `✦ ${fc.styleTitle || 'NEW EVOLUTION'} REVEALED`}
             </div>
-          )}
-        </div>
-      )}
+            {fc.phase === 'descend_reveal' && (
+              <div
+                className="relative z-10 px-7 py-4 rounded-2xl bg-slate-950/92 border-2 shadow-2xl flex flex-col items-center gap-1.5 max-w-[90vw]"
+                style={{ borderColor: fc.resultColor }}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="inline-block w-3.5 h-3.5 rounded-full border border-white/80 shadow"
+                    style={{ backgroundColor: fc.resultColor }}
+                  />
+                  <span className="font-display text-xl sm:text-2xl font-black text-white tracking-wide">
+                    {fc.resultName}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-mono-num font-bold">
+                  <span className="text-amber-300">
+                    Lv.{fc.resultLevel} · {'★'.repeat(Math.max(1, fc.resultStars))}
+                  </span>
+                  {fc.primaryElement && (
+                    <span
+                      className="px-2 py-0.5 rounded bg-slate-900 border border-white/15 text-[10px]"
+                      style={{ color: ELEMENT_COLORS[fc.primaryElement] }}
+                    >
+                      {fc.primaryElement}
+                    </span>
+                  )}
+                  {fc.secondaryElement && fc.secondaryElement !== fc.primaryElement && (
+                    <span
+                      className="px-2 py-0.5 rounded bg-slate-900 border border-white/15 text-[10px]"
+                      style={{ color: ELEMENT_COLORS[fc.secondaryElement] }}
+                    >
+                      {fc.secondaryElement}
+                    </span>
+                  )}
+                </div>
+                {fc.newSkillNames && fc.newSkillNames.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                    {fc.newSkillNames.map((nm) => (
+                      <span
+                        key={nm}
+                        className="px-2 py-0.5 rounded bg-slate-900/90 border text-[10px] font-semibold text-white"
+                        style={{ borderColor: accent }}
+                      >
+                        ✦ {nm}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

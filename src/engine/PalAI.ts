@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getMountedSkillsForPal } from '../data/mountSkills';
 import { resolveFusionStyle } from '../data/fusionStyles';
+import { BossPowerSpec, pickKingBossPower } from '../data/bossPowers';
 import {
   BASE_TERRITORY_RADIUS,
   BossCaveConfig,
@@ -118,6 +119,7 @@ export interface ActiveWorldPal {
   maxStamina: number;
   energy: number;
   maxEnergy: number;
+  fusionUniqueSkills?: PalInstance['fusionUniqueSkills'];
   mood?: 'calm' | 'fierce' | 'playful' | 'proud' | 'sleepy';
   moodTimer?: number;
   eatingTimer?: number;
@@ -151,6 +153,8 @@ export interface ActiveWorldPal {
   hurtTimer?: number;
   activeSkillVfxName?: string;
   activeSkillVfxTimer?: number;
+  ultimatesUsed?: number;
+  ultimateCooldown?: number;
   skillCooldowns?: Record<string, number>;
   pendingSkill?: {
     skillName: string;
@@ -162,6 +166,29 @@ export interface ActiveWorldPal {
     targetPos: THREE.Vector3;
     isCasterComp: boolean;
   };
+}
+
+export type BossUltimateKind =
+  | 'thunderstorm'
+  | 'tornado'
+  | 'black_hole'
+  | 'meteor_inferno'
+  | 'glacial_nova'
+  | 'tidal_maelstrom'
+  | 'seismic_shatter';
+
+export interface BossUltimateEvent {
+  bossUid: string;
+  bossName: string;
+  bossSpeciesId: PalSpeciesId;
+  skillName: string;
+  element: ElementType;
+  ultimateKind: BossUltimateKind;
+  power: BossPowerSpec;
+  bossPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  aoeRadius: number;
+  damagePctOfMaxHp: number;
 }
 
 const TITAN_SPECIES = new Set<PalSpeciesId>([
@@ -242,9 +269,21 @@ interface BeamVfx {
   life: number;
   maxLife: number;
   growSpeed?: number;
+  spinY?: number;
+  pullRadius?: number;
+  pullCenter?: THREE.Vector3;
 }
 
-type PillarStyle = 'holy_pillar' | 'rock_lance' | 'lightning_bolt' | 'ground_slam' | 'geyser_pillar';
+type PillarStyle =
+  | 'holy_pillar'
+  | 'rock_lance'
+  | 'lightning_bolt'
+  | 'ground_slam'
+  | 'geyser_pillar'
+  | 'thunderstorm_call'
+  | 'cyclone_tornado'
+  | 'black_hole'
+  | 'meteor_inferno';
 
 interface PillarTelegraph {
   mesh: THREE.Mesh;
@@ -259,6 +298,8 @@ interface PillarTelegraph {
   attackerTier: SizeTier;
   attackerIsAlpha?: boolean;
   style?: PillarStyle;
+  pctMaxHpDamage?: number;
+  cloudGroup?: THREE.Group;
 }
 
 interface ThrownSphere {
@@ -357,6 +398,42 @@ function getCachedProjectileMat(colorHex: string): THREE.MeshBasicMaterial {
     _projMatCache.set(colorHex, mat);
   }
   return mat;
+}
+
+const _sharedGeosSet = new Set<THREE.BufferGeometry>([_burstGeo]);
+const _sharedMatsSet = new Set<THREE.Material>();
+
+function disposeNonSharedObject(obj: THREE.Object3D) {
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    const geo = mesh.geometry;
+    if (geo && !geo.userData?.sharedGeo && !_sharedGeosSet.has(geo)) {
+      let cached = false;
+      for (const v of _projGeoCache.values()) {
+        if (v === geo) {
+          cached = true;
+          break;
+        }
+      }
+      if (!cached) geo.dispose();
+    }
+    const mat = mesh.material;
+    const disposeSingleMat = (m: THREE.Material | undefined) => {
+      if (!m || m.userData?.sharedResource || _sharedMatsSet.has(m)) return;
+      for (const v of _burstMatCache.values()) {
+        if (v === m) return;
+      }
+      for (const v of _projMatCache.values()) {
+        if (v === m) return;
+      }
+      m.dispose();
+    };
+    if (Array.isArray(mat)) {
+      for (const m of mat) disposeSingleMat(m);
+    } else {
+      disposeSingleMat(mat);
+    }
+  });
 }
 
 function createProjectileVisual(
@@ -761,8 +838,11 @@ export class PalAIManager {
   private particles: BurstParticle[] = [];
   private popups: PopupDamage[] = [];
   private beamVfxs: BeamVfx[] = [];
-  private explosionLights: { light: THREE.PointLight; life: number; maxLife: number; baseInt: number }[] = [];
+  // Fixed pool of 2 permanently-mounted blast PointLights to eliminate shader recompilations on explosions
+  private blastLightPool: { light: THREE.PointLight; life: number; maxLife: number; baseInt: number }[] = [];
+  private blastLightCursor = 0;
   public onExplosion?: (pos: THREE.Vector3, radius: number, isFire: boolean) => void;
+  public onBossUltimate?: (ev: BossUltimateEvent) => void;
   private pillarTelegraphs: PillarTelegraph[] = [];
   private turretCooldowns = new Map<string, number>();
   private lastBaseBuilder: BaseBuilder | null = null;
@@ -868,19 +948,55 @@ export class PalAIManager {
 
   constructor(scene: THREE.Scene, world: Archipelago) {
     scene.add(this.group);
+    // Permanently attach 2 pooled PointLights (intensity 0 when idle) so blasts never trigger shader recompiles
+    for (let i = 0; i < 2; i++) {
+      const pLight = new THREE.PointLight(0xfacc15, 0, 26);
+      pLight.position.set(0, -500, 0);
+      this.group.add(pLight);
+      this.blastLightPool.push({ light: pLight, life: 0, maxLife: 0.42, baseInt: 0 });
+    }
     this.spawnInitialArchipelagoPals(world);
   }
 
   public resetWorld(world: Archipelago) {
-    this.worldPals.forEach((p) => this.group.remove(p.rig.root));
-    this.companions.forEach((c) => c.rig.root.parent?.remove(c.rig.root));
-    this.workers.forEach((w) => this.group.remove(w.rig.root));
-    this.projectiles.forEach((pr) => this.group.remove(pr.mesh));
+    this.worldPals.forEach((p) => {
+      this.group.remove(p.rig.root);
+      disposeNonSharedObject(p.rig.root);
+    });
+    this.companions.forEach((c) => {
+      c.rig.root.parent?.remove(c.rig.root);
+      disposeNonSharedObject(c.rig.root);
+    });
+    this.workers.forEach((w) => {
+      this.group.remove(w.rig.root);
+      disposeNonSharedObject(w.rig.root);
+    });
+    this.projectiles.forEach((pr) => {
+      this.group.remove(pr.mesh);
+      disposeNonSharedObject(pr.mesh);
+    });
     this.spheres.forEach((sp) => this.disposeThrownSphere(sp));
-    this.lootDrops.forEach((ld) => this.group.remove(ld.mesh));
+    this.lootDrops.forEach((ld) => {
+      this.group.remove(ld.mesh);
+      disposeNonSharedObject(ld.mesh);
+    });
     this.particles.forEach((pt) => this.group.remove(pt.mesh));
-    this.beamVfxs.forEach((bv) => this.group.remove(bv.mesh));
-    this.pillarTelegraphs.forEach((pt) => this.group.remove(pt.mesh));
+    this.beamVfxs.forEach((bv) => {
+      this.group.remove(bv.mesh);
+      disposeNonSharedObject(bv.mesh);
+    });
+    this.pillarTelegraphs.forEach((pt) => {
+      this.group.remove(pt.mesh);
+      disposeNonSharedObject(pt.mesh);
+      if (pt.cloudGroup) {
+        this.group.remove(pt.cloudGroup);
+        disposeNonSharedObject(pt.cloudGroup);
+      }
+    });
+    for (const slot of this.blastLightPool) {
+      slot.life = 0;
+      slot.light.intensity = 0;
+    }
 
     this.worldPals = [];
     this.companions = [];
@@ -908,7 +1024,9 @@ export class PalAIManager {
   public clearBossCaveEncounter() {
     for (let i = this.worldPals.length - 1; i >= 0; i--) {
       if (this.worldPals[i].isBossCaveGuardian) {
-        this.group.remove(this.worldPals[i].rig.root);
+        const root = this.worldPals[i].rig.root;
+        this.group.remove(root);
+        disposeNonSharedObject(root);
         this.worldPals.splice(i, 1);
       }
     }
@@ -919,7 +1037,9 @@ export class PalAIManager {
   public clearGrottoResidents() {
     for (let i = this.worldPals.length - 1; i >= 0; i--) {
       if (this.grottoResidentUids.has(this.worldPals[i].uid)) {
-        this.group.remove(this.worldPals[i].rig.root);
+        const root = this.worldPals[i].rig.root;
+        this.group.remove(root);
+        disposeNonSharedObject(root);
         this.worldPals.splice(i, 1);
       }
     }
@@ -1196,12 +1316,17 @@ export class PalAIManager {
             (baseBuilder.isPointInsideSealedYard(x, z) || baseBuilder.isNearAnyStructure(x, z, 5.5)))
       );
 
+    if (basePalboxPos) {
+      this.evictForeignPalsFromBase(basePalboxPos, world);
+    }
+
     // 1. Prune distant dynamic-streamed Pals cleanly
     for (let i = this.worldPals.length - 1; i >= 0; i--) {
       const p = this.worldPals[i];
       if (!p.isDynamicStream || p.aiState === 'aggro' || p.hiddenForCapture) continue;
       if (p.pos.distanceToSquared(playerPos) > 165 * 165) {
         this.group.remove(p.rig.root);
+        disposeNonSharedObject(p.rig.root);
         this.worldPals.splice(i, 1);
       }
     }
@@ -1651,6 +1776,7 @@ export class PalAIManager {
     for (let i = this.worldPals.length - 1; i >= 0; i--) {
       if (this.worldPals[i].isIntroPal) {
         this.group.remove(this.worldPals[i].rig.root);
+        disposeNonSharedObject(this.worldPals[i].rig.root);
         this.worldPals.splice(i, 1);
       }
     }
@@ -1820,6 +1946,7 @@ export class PalAIManager {
       const p = this.worldPals[i];
       if (p.region === region && p.role === 'wild' && !p.isBossCaveGuardian) {
         this.group.remove(p.rig.root);
+        disposeNonSharedObject(p.rig.root);
         this.worldPals.splice(i, 1);
       }
     }
@@ -2244,6 +2371,7 @@ export class PalAIManager {
     for (let i = this.worldPals.length - 1; i >= 0; i--) {
       if (this.worldPals[i].isIntroPal) {
         this.group.remove(this.worldPals[i].rig.root);
+        disposeNonSharedObject(this.worldPals[i].rig.root);
         this.worldPals.splice(i, 1);
       }
     }
@@ -2338,6 +2466,7 @@ export class PalAIManager {
         }
       }
       this.group.remove(c.rig.root);
+      disposeNonSharedObject(c.rig.root);
     }
 
     const updated: ActiveWorldPal[] = [];
@@ -2353,6 +2482,7 @@ export class PalAIManager {
         kept.stars = pal.stars;
         kept.hunger = pal.hunger ?? kept.hunger;
         kept.isDead = pal.hp <= 0;
+        kept.fusionUniqueSkills = pal.fusionUniqueSkills;
         updated.push(kept);
         return;
       }
@@ -2384,6 +2514,7 @@ export class PalAIManager {
         defense: pal.defense ?? PAL_SPECIES[pal.speciesId].statProfile?.defense ?? 84,
         stars: pal.stars,
         isAlpha: pal.isAlpha,
+        fusionUniqueSkills: pal.fusionUniqueSkills,
         role: 'companion',
         aiState: 'follow',
         pos: spawnPos.clone(),
@@ -2460,6 +2591,16 @@ export class PalAIManager {
 
   public getCompanionUid(): string | null {
     return this.companions[0]?.linkedPalUid ?? null;
+  }
+
+  public getWorldPalByUid(uid: string): ActiveWorldPal | null {
+    for (const p of this.worldPals) {
+      if (p.uid === uid) return p;
+    }
+    for (const p of this.companions) {
+      if (p.uid === uid) return p;
+    }
+    return null;
   }
 
   public getCompanionInfo(playerPos?: THREE.Vector3): {
@@ -2645,12 +2786,54 @@ export class PalAIManager {
   }
 
   public syncBaseWorkers(workerPals: PalInstance[], palboxPos: { x: number; y: number; z: number } | null) {
-    this.workers.forEach((w) => this.group.remove(w.rig.root));
-    this.workers = [];
-    if (!palboxPos) return;
+    if (!palboxPos) {
+      this.workers.forEach((w) => {
+        this.group.remove(w.rig.root);
+        disposeNonSharedObject(w.rig.root);
+      });
+      this.workers = [];
+      return;
+    }
 
-    workerPals.slice(0, 10).forEach((p, idx) => {
-      const ang = (idx / Math.max(1, Math.min(10, workerPals.length))) * Math.PI * 2;
+    const capped = workerPals.slice(0, 10);
+    const nextUids = new Set(capped.map((p) => p.uid));
+    const existingMap = new Map<string, ActiveWorldPal>();
+
+    for (const w of this.workers) {
+      if (w.linkedPalUid && nextUids.has(w.linkedPalUid)) {
+        const latest = capped.find((p) => p.uid === w.linkedPalUid)!;
+        if (
+          latest.stars === w.stars &&
+          latest.speciesId === w.speciesId &&
+          (latest.fusionColorHex ?? undefined) === w.rig.fusionColorHex &&
+          (latest.fusionStyleId ?? undefined) === w.rig.fusionStyleId
+        ) {
+          existingMap.set(w.linkedPalUid, w);
+          continue;
+        }
+      }
+      this.group.remove(w.rig.root);
+      disposeNonSharedObject(w.rig.root);
+    }
+
+    const updated: ActiveWorldPal[] = [];
+    capped.forEach((p, idx) => {
+      const kept = existingMap.get(p.uid);
+      if (kept) {
+        kept.level = p.level;
+        kept.rig.level = p.level;
+        kept.hp = Math.min(p.maxHp, Math.max(1, kept.hp));
+        kept.maxHp = p.maxHp;
+        kept.attack = p.attack;
+        kept.stars = p.stars;
+        kept.hunger = p.hunger ?? kept.hunger;
+        kept.fusionUniqueSkills = p.fusionUniqueSkills;
+        kept.homePos.set(palboxPos.x, palboxPos.y, palboxPos.z);
+        updated.push(kept);
+        return;
+      }
+
+      const ang = (idx / Math.max(1, capped.length)) * Math.PI * 2;
       const sx = palboxPos.x + Math.cos(ang) * 4.5;
       const sz = palboxPos.z + Math.sin(ang) * 4.5;
       const rig = createPalVisualRig(
@@ -2664,7 +2847,7 @@ export class PalAIManager {
       rig.root.position.set(sx, palboxPos.y, sz);
       this.group.add(rig.root);
 
-      this.workers.push({
+      updated.push({
         uid: `work_${p.uid}`,
         speciesId: p.speciesId,
         level: p.level,
@@ -2673,6 +2856,7 @@ export class PalAIManager {
         attack: p.attack,
         stars: p.stars,
         isAlpha: p.isAlpha,
+        fusionUniqueSkills: p.fusionUniqueSkills,
         role: 'worker',
         aiState: 'work',
         pos: new THREE.Vector3(sx, palboxPos.y, sz),
@@ -2698,6 +2882,82 @@ export class PalAIManager {
         workStatus: 'Working',
       });
     });
+    this.workers = updated;
+  }
+
+  /**
+   * Immediately clears all foreign/wild Pals (ground, flying, Alpha, roaming) out of a placed
+   * Base Terminal territory ring and shifts their home/orbit anchors outside so only your tamed
+   * base workers live and work inside (active raid attackers are unaffected).
+   */
+  public evictForeignPalsFromBase(
+    basePalboxPos: { x: number; z: number },
+    world: Archipelago | null
+  ) {
+    const minDist = BASE_TERRITORY_RADIUS + 4;
+    const pushR = BASE_TERRITORY_RADIUS + 14;
+    for (let i = 0; i < this.worldPals.length; i++) {
+      const p = this.worldPals[i];
+      if (p.isDead || p.isRaider || p.isBossCaveGuardian || p.isIntroPal || p.hiddenForCapture) {
+        continue;
+      }
+      const bdx = p.pos.x - basePalboxPos.x;
+      const bdz = p.pos.z - basePalboxPos.z;
+      const bDist = Math.hypot(bdx, bdz);
+      if (bDist < minDist) {
+        const awayX = bDist > 0.1 ? bdx / bDist : Math.cos(i * 1.7);
+        const awayZ = bDist > 0.1 ? bdz / bDist : Math.sin(i * 1.7);
+        const nx = basePalboxPos.x + awayX * pushR;
+        const nz = basePalboxPos.z + awayZ * pushR;
+        const gy = world ? Math.max(0.8, world.getGroundHeight(nx, nz)) : p.pos.y;
+        p.pos.x = nx;
+        p.pos.z = nz;
+        if (!p.isSkyFlyer) {
+          p.pos.y = gy;
+        }
+        p.homePos.set(nx, gy, nz);
+        p.wanderTarget.set(
+          basePalboxPos.x + awayX * (pushR + 12),
+          gy,
+          basePalboxPos.z + awayZ * (pushR + 12)
+        );
+        p.wanderTimer = 4.5;
+        if (p.aiState === 'aggro' && !p.isRaider) {
+          p.aiState = 'wander';
+        }
+        if (p.isSkyFlyer) {
+          p.flyCenterX = basePalboxPos.x + awayX * (pushR + (p.flyRadius ?? 22) + 8);
+          p.flyCenterZ = basePalboxPos.z + awayZ * (pushR + (p.flyRadius ?? 22) + 8);
+          p.flyPerchPos = undefined;
+          p.flyDrinkCenterX = undefined;
+          p.flyDrinkCenterZ = undefined;
+        }
+        p.rig.root.position.copy(p.pos);
+        continue;
+      }
+      // Also shift any home/fly anchor that sits inside the base so wild Pals won't drift back in
+      const hdx = p.homePos.x - basePalboxPos.x;
+      const hdz = p.homePos.z - basePalboxPos.z;
+      const hDist = Math.hypot(hdx, hdz);
+      if (hDist < minDist) {
+        const awayX = hDist > 0.1 ? hdx / hDist : Math.cos(i * 1.7);
+        const awayZ = hDist > 0.1 ? hdz / hDist : Math.sin(i * 1.7);
+        p.homePos.x = basePalboxPos.x + awayX * pushR;
+        p.homePos.z = basePalboxPos.z + awayZ * pushR;
+      }
+      if (p.isSkyFlyer && p.flyCenterX !== undefined && p.flyCenterZ !== undefined) {
+        const fdx = p.flyCenterX - basePalboxPos.x;
+        const fdz = p.flyCenterZ - basePalboxPos.z;
+        const fDist = Math.hypot(fdx, fdz);
+        const safeFlyDist = BASE_TERRITORY_RADIUS + (p.flyRadius ?? 22) + 8;
+        if (fDist < safeFlyDist) {
+          const awayX = fDist > 0.1 ? fdx / fDist : Math.cos(i * 1.7);
+          const awayZ = fDist > 0.1 ? fdz / fDist : Math.sin(i * 1.7);
+          p.flyCenterX = basePalboxPos.x + awayX * safeFlyDist;
+          p.flyCenterZ = basePalboxPos.z + awayZ * safeFlyDist;
+        }
+      }
+    }
   }
 
   public addDamagePopup(pos: THREE.Vector3, value: string, color: string, scale = 1, tag?: string) {
@@ -2878,16 +3138,342 @@ export class PalAIManager {
     this.spawnBurst(burstOrigin, '#fff7ed', 10);
     this.spawnBurst(burstOrigin, '#57534e', 12);
 
-    // 6. Brief dynamic blast flash PointLight (auto-removed when life hits 0)
-    if (this.explosionLights.length < 3) {
-      const pLight = new THREE.PointLight(midColor, isFire ? 9.5 : 7.5, Math.max(18, radius * 3.8));
-      pLight.position.set(pos.x, pos.y + 2.4, pos.z);
-      this.group.add(pLight);
-      this.explosionLights.push({ light: pLight, life: 0.42, maxLife: 0.42, baseInt: pLight.intensity });
+    // 6. Reuse pooled blast flash PointLight (zero shader recompilation / zero scene add-remove)
+    if (this.blastLightPool.length > 0) {
+      const slot = this.blastLightPool[this.blastLightCursor % this.blastLightPool.length];
+      this.blastLightCursor++;
+      slot.light.color.setHex(midColor);
+      slot.light.distance = Math.max(18, radius * 3.8);
+      slot.light.position.set(pos.x, pos.y + 2.4, pos.z);
+      slot.baseInt = isFire ? 9.5 : 7.5;
+      slot.life = 0.42;
+      slot.maxLife = 0.42;
+      slot.light.intensity = slot.baseInt;
+    }
+
+    // Hard cap active beam/ring VFX meshes so rapid battles never stall GPU frame times
+    while (this.beamVfxs.length > 38) {
+      const oldest = this.beamVfxs.shift();
+      if (oldest) {
+        this.group.remove(oldest.mesh);
+        disposeNonSharedObject(oldest.mesh);
+      }
     }
 
     soundFX.playExplosion(isFire);
     this.onExplosion?.(pos, radius, isFire);
+  }
+
+  private getBossUltimateProfile(pal: ActiveWorldPal): {
+    kind: BossUltimateKind;
+    skillName: string;
+    element: ElementType;
+    colorHex: number;
+    aoeRadius: number;
+    damagePctOfMaxHp: number;
+    style: PillarStyle;
+  } {
+    const spec = PAL_SPECIES[pal.speciesId];
+    const el = spec.element;
+    if (pal.speciesId === 'grizzbolt' || pal.speciesId === 'mossanda_lux' || el === 'Electric') {
+      return {
+        kind: 'thunderstorm',
+        skillName: 'TEMPEST THUNDERSTORM',
+        element: 'Electric',
+        colorHex: 0xfacc15,
+        aoeRadius: 15.5,
+        damagePctOfMaxHp: 0.4,
+        style: 'thunderstorm_call',
+      };
+    }
+    if (el === 'Dark' || pal.speciesId === 'eye_of_cthulhu') {
+      return {
+        kind: 'black_hole',
+        skillName: 'EVENT HORIZON VORTEX',
+        element: 'Dark',
+        colorHex: 0xa855f7,
+        aoeRadius: 16.0,
+        damagePctOfMaxHp: 0.38,
+        style: 'black_hole',
+      };
+    }
+    if (el === 'Grass' || el === 'Dragon' || pal.speciesId === 'sky_dragon' || pal.speciesId === 'aetherjet') {
+      return {
+        kind: 'tornado',
+        skillName: 'CATACLYSM CYCLONE',
+        element: el,
+        colorHex: 0x34d399,
+        aoeRadius: 14.5,
+        damagePctOfMaxHp: 0.35,
+        style: 'cyclone_tornado',
+      };
+    }
+    if (el === 'Fire') {
+      return {
+        kind: 'meteor_inferno',
+        skillName: 'SOLAR METEOR INFERNO',
+        element: 'Fire',
+        colorHex: 0xf97316,
+        aoeRadius: 15.0,
+        damagePctOfMaxHp: 0.4,
+        style: 'meteor_inferno',
+      };
+    }
+    if (el === 'Ice') {
+      return {
+        kind: 'glacial_nova',
+        skillName: 'ABSOLUTE ZERO STORM',
+        element: 'Ice',
+        colorHex: 0x67e8f9,
+        aoeRadius: 14.0,
+        damagePctOfMaxHp: 0.36,
+        style: 'thunderstorm_call',
+      };
+    }
+    if (el === 'Water') {
+      return {
+        kind: 'tidal_maelstrom',
+        skillName: 'TIDAL MAELSTROM',
+        element: 'Water',
+        colorHex: 0x38bdf8,
+        aoeRadius: 14.5,
+        damagePctOfMaxHp: 0.35,
+        style: 'geyser_pillar',
+      };
+    }
+    return {
+      kind: 'seismic_shatter',
+      skillName: 'SEISMIC CATACLYSM',
+      element: el,
+      colorHex: 0xf59e0b,
+      aoeRadius: 14.0,
+      damagePctOfMaxHp: 0.38,
+      style: 'rock_lance',
+    };
+  }
+
+  private createStormClouds(center: THREE.Vector3, tintHex: number): THREE.Group {
+    const cloudGroup = new THREE.Group();
+    const darkMat = new THREE.MeshBasicMaterial({
+      color: 0x1e293b,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: tintHex,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 9; i++) {
+      const ang = (i / 9) * Math.PI * 2;
+      const dist = i === 0 ? 0 : 4.2 + (i % 3) * 2.6;
+      const puff = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(i === 0 ? 5.2 : 3.2 + (i % 2) * 1.1, 1),
+        darkMat
+      );
+      puff.position.set(Math.cos(ang) * dist, 18.5 + (i % 3) * 1.4, Math.sin(ang) * dist);
+      puff.scale.set(1.5, 0.55, 1.35);
+      cloudGroup.add(puff);
+    }
+    const coreFlash = new THREE.Mesh(new THREE.SphereGeometry(5.5, 12, 8), glowMat);
+    coreFlash.position.set(0, 17.5, 0);
+    coreFlash.scale.set(1.9, 0.35, 1.9);
+    cloudGroup.add(coreFlash);
+    cloudGroup.position.set(center.x, center.y, center.z);
+    return cloudGroup;
+  }
+
+  private spawnCycloneTornadoVfx(pos: THREE.Vector3, colorHex: number, duration = 2.4, radius = 12) {
+    const group = new THREE.Group();
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (let t = 0; t < 7; t++) {
+      const r = 1.1 + t * 0.85;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.24 + t * 0.05, 8, 22), t % 2 === 0 ? outerMat : innerMat);
+      ring.rotation.x = Math.PI / 2 + (t % 2 === 0 ? 0.14 : -0.14);
+      ring.position.y = 0.8 + t * 2.4;
+      group.add(ring);
+    }
+    const funnel = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 1.35, 17.5, 16, 1, true), outerMat);
+    funnel.position.y = 8.8;
+    group.add(funnel);
+    group.position.set(pos.x, pos.y, pos.z);
+    this.group.add(group);
+    this.beamVfxs.push({
+      mesh: group,
+      life: duration,
+      maxLife: duration,
+      spinY: 9.5,
+      pullRadius: radius,
+      pullCenter: pos.clone(),
+    });
+  }
+
+  private spawnBlackHoleVfx(pos: THREE.Vector3, duration = 2.6, radius = 14) {
+    const group = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 16, 14),
+      new THREE.MeshBasicMaterial({ color: 0x05020a })
+    );
+    core.position.y = 3.2;
+    const horizon = new THREE.Mesh(
+      new THREE.TorusGeometry(4.2, 0.48, 10, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xc084fc,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    horizon.position.y = 3.2;
+    horizon.rotation.x = Math.PI / 2 - 0.25;
+    const outerDisk = new THREE.Mesh(
+      new THREE.RingGeometry(4.8, 8.2, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    outerDisk.position.y = 3.2;
+    outerDisk.rotation.x = Math.PI / 2 - 0.25;
+    group.add(core, horizon, outerDisk);
+    group.position.set(pos.x, pos.y, pos.z);
+    this.group.add(group);
+    this.beamVfxs.push({
+      mesh: group,
+      life: duration,
+      maxLife: duration,
+      spinY: 6.5,
+      pullRadius: radius,
+      pullCenter: pos.clone(),
+    });
+  }
+
+  private triggerBossUltimate(boss: ActiveWorldPal, targetPos: THREE.Vector3): boolean {
+    const used = boss.ultimatesUsed ?? 0;
+    if (used >= 3) return false;
+    const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+    const threshold = used === 0 ? 0.78 : used === 1 ? 0.48 : 0.24;
+    if (hpRatio > threshold) return false;
+    if ((boss.ultimateCooldown ?? 0) > 0) return false;
+
+    const profile = this.getBossUltimateProfile(boss);
+    const bossSpec = PAL_SPECIES[boss.speciesId];
+    const power = pickKingBossPower(boss.uid, boss.speciesId, bossSpec.element, used);
+    const powerColorNum = parseInt(power.primaryHex.replace('#', ''), 16) || profile.colorHex;
+    const mappedStyle: PillarStyle =
+      power.buildupKind === 'storm_clouds' || power.buildupKind === 'frost_crown'
+        ? 'thunderstorm_call'
+        : power.buildupKind === 'wind_sphere' || power.buildupKind === 'blossom_vortex'
+        ? 'cyclone_tornado'
+        : power.buildupKind === 'void_orb'
+        ? 'black_hole'
+        : power.buildupKind === 'solar_core' || power.buildupKind === 'dragon_helix'
+        ? 'meteor_inferno'
+        : power.buildupKind === 'tidal_spiral'
+        ? 'geyser_pillar'
+        : 'rock_lance';
+    const mappedKind: BossUltimateKind =
+      power.buildupKind === 'storm_clouds'
+        ? 'thunderstorm'
+        : power.buildupKind === 'wind_sphere' || power.buildupKind === 'blossom_vortex'
+        ? 'tornado'
+        : power.buildupKind === 'void_orb'
+        ? 'black_hole'
+        : power.buildupKind === 'solar_core' || power.buildupKind === 'dragon_helix'
+        ? 'meteor_inferno'
+        : power.buildupKind === 'frost_crown'
+        ? 'glacial_nova'
+        : power.buildupKind === 'tidal_spiral'
+        ? 'tidal_maelstrom'
+        : 'seismic_shatter';
+
+    boss.ultimatesUsed = used + 1;
+    boss.ultimateCooldown = 22.0;
+    boss.attackCooldown = 5.4;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(power.aoeRadius * 0.62, power.aoeRadius, 40),
+      new THREE.MeshBasicMaterial({
+        color: powerColorNum,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(targetPos.x, targetPos.y + 0.18, targetPos.z);
+    this.group.add(ring);
+
+    const cloudGroup =
+      power.buildupKind === 'storm_clouds' ||
+      power.buildupKind === 'frost_crown' ||
+      power.buildupKind === 'solar_core'
+        ? this.createStormClouds(targetPos, powerColorNum)
+        : undefined;
+    if (cloudGroup) this.group.add(cloudGroup);
+    if (power.buildupKind === 'wind_sphere' || power.buildupKind === 'blossom_vortex') {
+      this.spawnCycloneTornadoVfx(targetPos, powerColorNum, 2.5, power.aoeRadius);
+    } else if (power.buildupKind === 'void_orb') {
+      this.spawnBlackHoleVfx(targetPos, 2.6, power.aoeRadius);
+    }
+
+    // Impact timer synchronized with the 3-phase cinematic:
+    // charge (1.55s * 0.25 = 0.388s) + launch (0.90s * 0.55 = 0.495s) ≈ 0.883s scaled
+    this.pillarTelegraphs.push({
+      mesh: ring,
+      pos: targetPos.clone(),
+      timer: 0.94,
+      damage: Math.max(95, Math.round(boss.attack * 2.2)),
+      element: power.element,
+      colorHex: powerColorNum,
+      aoeRadius: power.aoeRadius,
+      fromPlayerTeam: false,
+      attackerLevel: boss.level,
+      attackerTier: getPalSizeTier(boss.speciesId, boss.isAlpha, boss.level),
+      attackerIsAlpha: boss.isAlpha,
+      style: mappedStyle,
+      pctMaxHpDamage: power.damagePctOfMaxHp,
+      cloudGroup,
+    });
+
+    this.onBossUltimate?.({
+      bossUid: boss.uid,
+      bossName: bossSpec.name,
+      bossSpeciesId: boss.speciesId,
+      skillName: power.name,
+      element: power.element,
+      ultimateKind: mappedKind,
+      power,
+      bossPos: boss.pos.clone(),
+      targetPos: targetPos.clone(),
+      aoeRadius: power.aoeRadius,
+      damagePctOfMaxHp: power.damagePctOfMaxHp,
+    });
+    soundFX.playAttack(true);
+    return true;
   }
 
   public spawnProjectile(
@@ -2967,7 +3553,18 @@ export class PalAIManager {
 
   private pickPalSkill(caster: ActiveWorldPal): NonNullable<typeof PAL_SPECIES.kingpaca.activeSkills>[number] {
     const spec = PAL_SPECIES[caster.speciesId];
-    const skills = spec.activeSkills && spec.activeSkills.length > 0 ? spec.activeSkills : PAL_SPECIES.kingpaca.activeSkills!;
+    const baseSkills = spec.activeSkills && spec.activeSkills.length > 0 ? spec.activeSkills : PAL_SPECIES.kingpaca.activeSkills!;
+    const fusedSkills: NonNullable<typeof PAL_SPECIES.kingpaca.activeSkills> = (caster.fusionUniqueSkills ?? []).map((fsk) => ({
+      level: 1,
+      name: fsk.name,
+      element: fsk.element,
+      power: fsk.power,
+      ct: fsk.ct,
+      rangeMin: fsk.rangeMin,
+      rangeMax: fsk.rangeMax,
+      summary: fsk.summary,
+    }));
+    const skills = fusedSkills.length > 0 ? [...fusedSkills, ...baseSkills] : baseSkills;
     caster.skillCooldowns = caster.skillCooldowns ?? {};
     const unlocked = skills.filter(
       (sk) =>
@@ -2977,6 +3574,13 @@ export class PalAIManager {
     );
     if (unlocked.length === 0) return skills[0];
     if (unlocked.length === 1) return unlocked[0];
+    // Strongly favor casting newly forged fusion skills when off cooldown!
+    if (fusedSkills.length > 0 && Math.random() < 0.72) {
+      const readyFused = unlocked.filter((u) => fusedSkills.some((f) => f.name === u.name));
+      if (readyFused.length > 0) {
+        return readyFused[Math.floor(Math.random() * readyFused.length)];
+      }
+    }
     const pickIdx = Math.random() < 0.6 ? unlocked.length - 1 : Math.floor(Math.random() * unlocked.length);
     return unlocked[pickIdx];
   }
@@ -4024,6 +4628,49 @@ export class PalAIManager {
       }
       soundFX.playHit(true);
     } else if (
+      lowerName.includes('tornado') ||
+      lowerName.includes('cyclone') ||
+      lowerName.includes('whirlwind')
+    ) {
+      const tCol = skEl === 'Fire' ? 0xf97316 : skEl === 'Water' ? 0x38bdf8 : skEl === 'Ice' ? 0x67e8f9 : 0x34d399;
+      this.spawnCycloneTornadoVfx(targetPos, tCol, 2.0, 9.5);
+      this.spawnShockwaveRing(targetPos, tCol, 1.5, 0.55, 16);
+      this.spawnBurst(targetPos.clone().add(new THREE.Vector3(0, 1.8, 0)), '#ecfeff', 18);
+      if (isCasterComp) {
+        for (const wp of this.worldPals) {
+          if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+          if (wp.pos.distanceTo(targetPos) <= 9.5) {
+            this.damageWildPal(wp, Math.round(powerDmg * 1.3), skEl, true, 44, false, caster.level, atkTier, targetPos);
+          }
+        }
+      } else if (playerPos.distanceTo(targetPos) <= 9.0) {
+        const hitDmg = this.interceptFluffyShieldHit(targetPos, playerPos, playerYaw, Math.round(powerDmg * 0.45), callbacks);
+        if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: caster.level, isAlpha: caster.isAlpha });
+      }
+      soundFX.playAttack(true);
+    } else if (
+      lowerName.includes('black hole') ||
+      lowerName.includes('dark hole') ||
+      lowerName.includes('void') ||
+      lowerName.includes('vortex') ||
+      lowerName.includes('singularity')
+    ) {
+      this.spawnBlackHoleVfx(targetPos, 2.2, 11.0);
+      this.spawnShockwaveRing(targetPos, '#c084fc', 1.8, 0.6, 15);
+      this.spawnBurst(targetPos.clone().add(new THREE.Vector3(0, 2.5, 0)), '#c084fc', 20);
+      if (isCasterComp) {
+        for (const wp of this.worldPals) {
+          if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
+          if (wp.pos.distanceTo(targetPos) <= 11.0) {
+            this.damageWildPal(wp, Math.round(powerDmg * 1.35), 'Dark', true, 46, false, caster.level, atkTier, targetPos);
+          }
+        }
+      } else if (playerPos.distanceTo(targetPos) <= 10.5) {
+        const hitDmg = this.interceptFluffyShieldHit(targetPos, playerPos, playerYaw, Math.round(powerDmg * 0.48), callbacks);
+        if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: caster.level, isAlpha: caster.isAlpha });
+      }
+      soundFX.playExplosion(false);
+    } else if (
       lowerName.includes('geyser') ||
       lowerName.includes('rock lance') ||
       lowerName.includes('tri-lightning') ||
@@ -4039,6 +4686,8 @@ export class PalAIManager {
         ? 'geyser_pillar'
         : lowerName.includes('rock lance')
         ? 'rock_lance'
+        : lowerName.includes('thunderstorm') || (lowerName.includes('thunder') && caster.level >= 25)
+        ? 'thunderstorm_call'
         : lowerName.includes('tri-lightning') || skEl === 'Electric'
         ? 'lightning_bolt'
         : 'holy_pillar';
@@ -4047,7 +4696,7 @@ export class PalAIManager {
           ? 0x38bdf8
           : style === 'rock_lance'
           ? 0xd97706
-          : style === 'lightning_bolt'
+          : style === 'lightning_bolt' || style === 'thunderstorm_call'
           ? 0xfacc15
           : colorHex;
       const ringRad = style === 'geyser_pillar' ? 4.2 : Math.max(2.6, (pend.aoeRadius ?? 4.8) * 0.65);
@@ -5354,7 +6003,7 @@ export class PalAIManager {
     camera: THREE.PerspectiveCamera,
     inventory: Inventory,
     callbacks: {
-      onPlayerDamaged: (dmg: number, attackerMeta?: { level: number; isAlpha: boolean }) => void;
+      onPlayerDamaged: (dmg: number, attackerMeta?: { level: number; isAlpha: boolean; pctMaxHpDamage?: number }) => void;
       onPalDefeated: (pal: ActiveWorldPal) => void;
       onPalCaptured: (pal: ActiveWorldPal) => void;
       onWorkerGenerated: (item: keyof Inventory, amount: number, pos: THREE.Vector3) => void;
@@ -5398,6 +6047,7 @@ export class PalAIManager {
             callbacks.onPalDefeated(p);
             if (p.isRaider || p.isStranger || p.isDynamicStream || p.isBossCaveGuardian) {
               this.group.remove(p.rig.root);
+              disposeNonSharedObject(p.rig.root);
               this.worldPals.splice(idx, 1);
               continue;
             }
@@ -5418,6 +6068,7 @@ export class PalAIManager {
               if (nextSpecies !== p.speciesId) {
                 p.speciesId = nextSpecies;
                 this.group.remove(p.rig.root);
+                disposeNonSharedObject(p.rig.root);
                 p.rig = createPalVisualRig(nextSpecies, false, 1, p.level);
                 this.group.add(p.rig.root);
               } else {
@@ -6014,6 +6665,7 @@ export class PalAIManager {
         const distFromHome = Math.hypot(dxHome, dzHome);
         if (distFromHome >= 50 || p.retreatTimer >= 12) {
           this.group.remove(p.rig.root);
+          disposeNonSharedObject(p.rig.root);
           this.worldPals.splice(idx, 1);
           continue;
         }
@@ -6087,8 +6739,15 @@ export class PalAIManager {
           }
         }
 
+        if ((p.ultimateCooldown ?? 0) > 0) {
+          p.ultimateCooldown = Math.max(0, (p.ultimateCooldown ?? 0) - dt);
+        }
         p.attackCooldown -= dt * freezeSpeedMult;
         if (p.attackCooldown <= 0 && dist < band.maxCastDist) {
+          const isBossEligible = (p.isAlpha || p.isBossCaveGuardian || p.level >= 40) && !p.isStranger;
+          if (isBossEligible && this.triggerBossUltimate(p, target)) {
+            continue;
+          }
           p.attackCooldown = p.speciesId === 'pyrohex' || p.speciesId === 'aetherjet' ? 2.6 : p.isAlpha ? 1.85 : 2.15;
           if ((spec.activeSkills?.length ?? 0) > 0) {
             this.startPalSkill(p, target, false);
@@ -6110,28 +6769,32 @@ export class PalAIManager {
           }
         }
       } else {
-        // Keep small/non-Boss wild Pals strictly outside the blue base territory ring — only Alpha/Boss Pals can enter
+        // Keep ALL foreign/wild Pals (including Alphas & roamers) strictly outside a placed Base Terminal ring
+        // Only active raiders are allowed to enter during a raid.
         if (
           basePalboxPos &&
-          !p.isAlpha &&
           !p.isRaider &&
-          !p.isStranger &&
           !p.isBossCaveGuardian &&
           !p.isIntroPal
         ) {
           const bdx = p.pos.x - basePalboxPos.x;
           const bdz = p.pos.z - basePalboxPos.z;
           const bDist = Math.hypot(bdx, bdz);
-          if (bDist < BASE_TERRITORY_RADIUS) {
+          if (bDist < BASE_TERRITORY_RADIUS + 2) {
             const awayX = bDist > 0.1 ? bdx / bDist : 1;
             const awayZ = bDist > 0.1 ? bdz / bDist : 0;
-            const pushR = BASE_TERRITORY_RADIUS + 4;
-            p.pos.x = basePalboxPos.x + awayX * pushR;
-            p.pos.z = basePalboxPos.z + awayZ * pushR;
+            const pushR = BASE_TERRITORY_RADIUS + 10;
+            const nx = basePalboxPos.x + awayX * pushR;
+            const nz = basePalboxPos.z + awayZ * pushR;
+            const gy = Math.max(0.8, world.getGroundHeight(nx, nz));
+            p.pos.x = nx;
+            p.pos.z = nz;
+            p.pos.y = gy;
+            p.homePos.set(nx, gy, nz);
             p.wanderTarget.set(
-              basePalboxPos.x + awayX * (BASE_TERRITORY_RADIUS + 20),
-              p.homePos.y,
-              basePalboxPos.z + awayZ * (BASE_TERRITORY_RADIUS + 20)
+              basePalboxPos.x + awayX * (BASE_TERRITORY_RADIUS + 24),
+              gy,
+              basePalboxPos.z + awayZ * (BASE_TERRITORY_RADIUS + 24)
             );
             p.wanderTimer = 4.0;
           }
@@ -7738,17 +8401,29 @@ export class PalAIManager {
 
       if (remove) {
         this.group.remove(pr.mesh);
+        disposeNonSharedObject(pr.mesh);
         this.projectiles.splice(i, 1);
       }
     }
 
-    // 4b. Beam, Shockwave Ring & Pillar/Spire/Lightning VFX updates
+    // 4b. Beam, Shockwave Ring, Cyclone, Black Hole & Pillar/Spire/Lightning VFX updates
     for (let i = this.beamVfxs.length - 1; i >= 0; i--) {
       const bv = this.beamVfxs[i];
       bv.life -= dt;
       const alpha = Math.max(0, bv.life / Math.max(0.05, bv.maxLife)) * 0.88;
       if (bv.growSpeed) {
         bv.mesh.scale.addScalar(bv.growSpeed * dt);
+      }
+      if (bv.spinY) {
+        bv.mesh.rotation.y += bv.spinY * dt;
+      }
+      if (bv.pullRadius && bv.pullCenter) {
+        const pDist = Math.hypot(playerPos.x - bv.pullCenter.x, playerPos.z - bv.pullCenter.z);
+        if (pDist > 1.8 && pDist < bv.pullRadius) {
+          const pullStrength = (1 - pDist / bv.pullRadius) * 4.2 * dt;
+          playerPos.x += ((bv.pullCenter.x - playerPos.x) / pDist) * pullStrength;
+          playerPos.z += ((bv.pullCenter.z - playerPos.z) / pDist) * pullStrength;
+        }
       }
       bv.mesh.traverse((child) => {
         const m = (child as THREE.Mesh).material;
@@ -7758,26 +8433,67 @@ export class PalAIManager {
       });
       if (bv.life <= 0) {
         this.group.remove(bv.mesh);
+        disposeNonSharedObject(bv.mesh);
         this.beamVfxs.splice(i, 1);
       }
     }
-    for (let i = this.explosionLights.length - 1; i >= 0; i--) {
-      const el = this.explosionLights[i];
-      el.life -= dt;
-      el.light.intensity = el.baseInt * Math.max(0, el.life / Math.max(0.05, el.maxLife));
-      if (el.life <= 0) {
-        this.group.remove(el.light);
-        this.explosionLights.splice(i, 1);
+    for (const slot of this.blastLightPool) {
+      if (slot.life > 0) {
+        slot.life -= dt;
+        slot.light.intensity = slot.baseInt * Math.max(0, slot.life / Math.max(0.05, slot.maxLife));
+      } else if (slot.light.intensity !== 0) {
+        slot.light.intensity = 0;
       }
     }
     for (let i = this.pillarTelegraphs.length - 1; i >= 0; i--) {
       const pt = this.pillarTelegraphs[i];
       pt.timer -= dt;
       pt.mesh.rotation.z += dt * 3.5;
+      if (pt.cloudGroup) {
+        pt.cloudGroup.rotation.y += dt * 0.45;
+      }
       if (pt.timer <= 0) {
         const style = pt.style ?? 'holy_pillar';
         this.spawnShockwaveRing(pt.pos, pt.colorHex, 1.0, 0.48, 12);
-        if (style === 'geyser_pillar') {
+        if (style === 'thunderstorm_call') {
+          // Massive sky thunderstorm pillars crashing down from the summoned storm clouds!
+          for (let k = 0; k < 7; k++) {
+            const ang = (k / 7) * Math.PI * 2;
+            const r = k === 0 ? 0 : Math.min(pt.aoeRadius * 0.58, 6.2);
+            const bolt = new THREE.Group();
+            const upper = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.45, 0.72, 11.5, 6),
+              new THREE.MeshBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.96 })
+            );
+            upper.position.set(0.65, 13.5, 0);
+            upper.rotation.z = -0.18;
+            const lower = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.7, 0.34, 9.5, 6),
+              new THREE.MeshBasicMaterial({ color: pt.colorHex, transparent: true, opacity: 0.96 })
+            );
+            lower.position.set(-0.35, 4.7, 0);
+            lower.rotation.z = 0.2;
+            bolt.add(upper, lower);
+            bolt.position.set(pt.pos.x + Math.cos(ang) * r, pt.pos.y, pt.pos.z + Math.sin(ang) * r);
+            this.group.add(bolt);
+            this.beamVfxs.push({ mesh: bolt, life: 0.72, maxLife: 0.72 });
+          }
+          this.spawnBlastExplosion(pt.pos, Math.min(11, pt.aoeRadius * 0.75), '#facc15', false);
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 2.2, 0)), '#fef08a', 24);
+        } else if (style === 'meteor_inferno') {
+          for (let k = 0; k < 5; k++) {
+            const ang = (k / 5) * Math.PI * 2;
+            const r = k === 0 ? 0 : 4.5;
+            const mp = new THREE.Vector3(pt.pos.x + Math.cos(ang) * r, pt.pos.y, pt.pos.z + Math.sin(ang) * r);
+            this.spawnBlastExplosion(mp, 6.2, '#f97316', true);
+          }
+        } else if (style === 'black_hole') {
+          this.spawnBlastExplosion(pt.pos, 9.5, '#a855f7', false);
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 2.4, 0)), '#38bdf8', 22);
+        } else if (style === 'cyclone_tornado') {
+          this.spawnShockwaveRing(pt.pos, 0x34d399, 2.2, 0.7, 18);
+          this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 3.0, 0)), '#6ee7b7', 24);
+        } else if (style === 'geyser_pillar') {
           // 5 Towering pressurized multi-tier Water Geysers + foaming crowns + surge rings!
           const gOffsets: [number, number, number][] = [
             [0, 0, 1.15],
@@ -7874,10 +8590,37 @@ export class PalAIManager {
           }
         } else if (playerPos.distanceTo(pt.pos) <= pt.aoeRadius) {
           const hitDmg = this.interceptFluffyShieldHit(pt.pos, playerPos, playerYaw, Math.round(pt.damage * 0.4), callbacks);
-          if (hitDmg > 0) callbacks.onPlayerDamaged(hitDmg, { level: pt.attackerLevel, isAlpha: Boolean(pt.attackerIsAlpha) });
+          if (hitDmg > 0) {
+            callbacks.onPlayerDamaged(hitDmg, {
+              level: pt.attackerLevel,
+              isAlpha: Boolean(pt.attackerIsAlpha),
+              pctMaxHpDamage: pt.pctMaxHpDamage,
+            });
+          }
+          if (pt.pctMaxHpDamage && this.companions.length > 0) {
+            for (const c of this.companions) {
+              if (!c.isDead && c.hp > 0 && c.pos.distanceTo(pt.pos) <= pt.aoeRadius) {
+                const ultDmg = Math.max(20, Math.round(c.maxHp * pt.pctMaxHpDamage));
+                c.hp = Math.max(0, c.hp - ultDmg);
+                this.addDamagePopup(c.pos, `-${ultDmg} ULTIMATE`, '#facc15', 1.2);
+                if (c.linkedPalUid) {
+                  callbacks.onCompanionUpdated?.(c.linkedPalUid, c.hp, c.hunger);
+                  if (c.hp <= 0) {
+                    c.isDead = true;
+                    callbacks.onCompanionKO?.(c.linkedPalUid);
+                  }
+                }
+              }
+            }
+          }
         }
         soundFX.playHit(true);
         this.group.remove(pt.mesh);
+        disposeNonSharedObject(pt.mesh);
+        if (pt.cloudGroup) {
+          this.group.remove(pt.cloudGroup);
+          disposeNonSharedObject(pt.cloudGroup);
+        }
         this.pillarTelegraphs.splice(i, 1);
       }
     }
@@ -8160,11 +8903,13 @@ export class PalAIManager {
         soundFX.playHarvest();
         callbacks.onLootPickedUp(ld.kind, ld.amount);
         this.group.remove(ld.mesh);
+        disposeNonSharedObject(ld.mesh);
         this.lootDrops.splice(i, 1);
         continue;
       }
       if (ld.life <= 0) {
         this.group.remove(ld.mesh);
+        disposeNonSharedObject(ld.mesh);
         this.lootDrops.splice(i, 1);
       }
     }

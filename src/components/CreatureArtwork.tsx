@@ -1,11 +1,88 @@
-import { BodyArchetype, ELEMENT_COLORS, PAL_SPECIES, PalSpeciesId } from '../types/aether';
+import { BodyArchetype, ELEMENT_COLORS, ElementType, PAL_SPECIES, PalSpeciesId } from '../types/aether';
 import type { PalExpression } from '../engine/Textures';
+import { resolveFusionStyle } from '../data/fusionStyles';
 
 interface PortraitProps {
   speciesId: PalSpeciesId;
   size?: number;
   className?: string;
   expression?: PalExpression;
+  fusionColorHex?: string;
+  fusionStyleId?: string;
+  fusionElement?: ElementType;
+}
+
+function buildFusionColorMatrix(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0';
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  // Preserve luminance contrast for eyes/outlines while boldly shifting the creature's coat toward fusionColorHex
+  const tint = 0.56;
+  const keep = 1 - tint;
+  const r1 = (keep + tint * 0.65 * r).toFixed(3);
+  const r2 = (tint * 0.55 * r).toFixed(3);
+  const r3 = (tint * 0.28 * r).toFixed(3);
+  const g1 = (tint * 0.42 * g).toFixed(3);
+  const g2 = (keep + tint * 0.65 * g).toFixed(3);
+  const g3 = (tint * 0.28 * g).toFixed(3);
+  const b1 = (tint * 0.36 * b).toFixed(3);
+  const b2 = (tint * 0.42 * b).toFixed(3);
+  const b3 = (keep + tint * 0.65 * b).toFixed(3);
+  const ro = (r * 0.08).toFixed(3);
+  const go = (g * 0.08).toFixed(3);
+  const bo = (b * 0.08).toFixed(3);
+  return `${r1} ${r2} ${r3} 0 ${ro}  ${g1} ${g2} ${g3} 0 ${go}  ${b1} ${b2} ${b3} 0 ${bo}  0 0 0 1 0`;
+}
+
+function FusionPortraitCrest({
+  styleId,
+  primary,
+  accent,
+}: {
+  styleId: string;
+  primary: string;
+  accent: string;
+}) {
+  if (styleId === 'solar_flare' || styleId === 'obsidian_supernova' || styleId === 'celestial_seraph') {
+    return (
+      <g>
+        <polygon points="32,1 35,8 29,8" fill={accent} />
+        <polygon points="15,6 20,12 15,13" fill={primary} />
+        <polygon points="49,6 44,12 49,13" fill={primary} />
+        <circle cx="32" cy="32" r="28" fill="none" stroke={accent} strokeOpacity="0.65" strokeWidth="1" strokeDasharray="4 4" />
+      </g>
+    );
+  }
+  if (styleId === 'void_eclipse' || styleId === 'chrono_vortex' || styleId === 'abyssal_kraken') {
+    return (
+      <g>
+        <ellipse cx="32" cy="32" rx="28.5" ry="12" transform="rotate(-24 32 32)" fill="none" stroke={accent} strokeOpacity="0.72" strokeWidth="1.4" />
+        <circle cx="9" cy="21" r="2.2" fill={primary} stroke={accent} strokeWidth="0.7" />
+        <circle cx="55" cy="43" r="2.2" fill={accent} stroke={primary} strokeWidth="0.7" />
+      </g>
+    );
+  }
+  if (styleId === 'frost_prism' || styleId === 'glacier_volt' || styleId === 'storm_tempest') {
+    return (
+      <g>
+        <polygon points="11,10 15,16 10,18" fill={accent} />
+        <polygon points="53,10 49,16 54,18" fill={accent} />
+        <polygon points="8,44 13,42 12,48" fill={primary} />
+        <polygon points="56,44 51,42 52,48" fill={primary} />
+        <path d="M23 5 L27 11 L32 4 L37 11 L41 5" fill="none" stroke={accent} strokeWidth="1.3" strokeLinejoin="round" />
+      </g>
+    );
+  }
+  return (
+    <g>
+      <circle cx="32" cy="32" r="27.5" fill="none" stroke={primary} strokeOpacity="0.7" strokeWidth="1.2" strokeDasharray="7 3" />
+      <polygon points="32,2 34.5,7 32,9.5 29.5,7" fill={accent} />
+      <circle cx="11" cy="18" r="2" fill={accent} />
+      <circle cx="53" cy="18" r="2" fill={accent} />
+    </g>
+  );
 }
 
 const BESPOKE_SPECIES = new Set<string>([
@@ -295,11 +372,26 @@ function ExpressionStatusOverlay({ expression }: { expression: PalExpression }) 
   );
 }
 
-export function CreaturePortrait({ speciesId, size = 48, className = '', expression = 'idle' }: PortraitProps) {
+export function CreaturePortrait({
+  speciesId,
+  size = 48,
+  className = '',
+  expression = 'idle',
+  fusionColorHex,
+  fusionStyleId,
+  fusionElement,
+}: PortraitProps) {
   const isBespoke = BESPOKE_SPECIES.has(speciesId);
   const spec = PAL_SPECIES[speciesId];
-  const rimTint = spec ? ELEMENT_COLORS[spec.element] : '#475569';
+  const fStyle = fusionColorHex || fusionStyleId ? resolveFusionStyle(fusionStyleId, fusionColorHex, speciesId) : null;
+  const fPrimary = fusionColorHex || fStyle?.primaryHex;
+  const fAccent = fStyle?.accentHex || '#fef08a';
+  const rimTint = fPrimary ?? (spec ? ELEMENT_COLORS[spec.element] : '#475569');
+  const safeKey = `${speciesId}_${fStyle?.id ?? 'base'}_${(fPrimary ?? '').replace('#', '')}`;
+  const bgId = `bg_${safeKey}`;
+  const filterId = `fmat_${safeKey}`;
   const showGenericOverlay = speciesId !== 'fuack' && speciesId !== 'fuack_ignis' && expression !== 'idle';
+  const fBadgeHex = fusionElement ? ELEMENT_COLORS[fusionElement] : fStyle ? ELEMENT_COLORS[fStyle.element] : null;
 
   return (
     <svg
@@ -310,21 +402,41 @@ export function CreaturePortrait({ speciesId, size = 48, className = '', express
       aria-hidden="true"
     >
       <defs>
-        <radialGradient id={`bg_${speciesId}`} cx="40%" cy="35%" r="70%">
-          <stop offset="0%" stopColor="#334155" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#0f172a" stopOpacity="0.98" />
+        <radialGradient id={bgId} cx="40%" cy="32%" r="72%">
+          {fPrimary ? (
+            <>
+              <stop offset="0%" stopColor={fAccent} stopOpacity="0.45" />
+              <stop offset="48%" stopColor={fPrimary} stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#090d16" stopOpacity="0.98" />
+            </>
+          ) : (
+            <>
+              <stop offset="0%" stopColor="#334155" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#0f172a" stopOpacity="0.98" />
+            </>
+          )}
         </radialGradient>
+        {fPrimary && (
+          <filter id={filterId} colorInterpolationFilters="sRGB">
+            <feColorMatrix type="matrix" values={buildFusionColorMatrix(fPrimary)} />
+          </filter>
+        )}
       </defs>
       <circle
         cx="32"
         cy="32"
         r="30"
-        fill={`url(#bg_${speciesId})`}
-        stroke={isBespoke ? '#475569' : rimTint}
-        strokeOpacity={isBespoke ? 0.6 : 0.45}
-        strokeWidth="1.25"
+        fill={`url(#${bgId})`}
+        stroke={rimTint}
+        strokeOpacity={fPrimary ? 0.96 : isBespoke ? 0.6 : 0.45}
+        strokeWidth={fPrimary ? '2.2' : '1.25'}
       />
 
+      {fStyle && fPrimary && (
+        <FusionPortraitCrest styleId={fStyle.id} primary={fPrimary} accent={fAccent} />
+      )}
+
+      <g filter={fPrimary ? `url(#${filterId})` : undefined}>
       {!isBespoke && <GenericCreatureArtwork speciesId={speciesId} />}
 
       {speciesId === 'kingpaca' && (
@@ -1131,7 +1243,23 @@ export function CreaturePortrait({ speciesId, size = 48, className = '', express
       )}
 
       {showGenericOverlay && <ExpressionStatusOverlay expression={expression} />}
+      </g>
 
+      {fPrimary && (
+        <g>
+          {/* Fused color-sheen rim glint + corner star/element gem */}
+          <circle cx="32" cy="32" r="29" fill="none" stroke={fAccent} strokeOpacity="0.32" strokeWidth="1" />
+          {fBadgeHex && (
+            <circle cx="13" cy="51" r="5.2" fill={fBadgeHex} stroke="#0f172a" strokeWidth="1.4" />
+          )}
+          <polygon
+            points="52,44 53.7,48.5 58.2,50.2 53.7,51.9 52,56.4 50.3,51.9 45.8,50.2 50.3,48.5"
+            fill={fAccent}
+            stroke="#0f172a"
+            strokeWidth="0.9"
+          />
+        </g>
+      )}
     </svg>
   );
 }

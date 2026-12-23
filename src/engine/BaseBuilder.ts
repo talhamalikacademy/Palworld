@@ -427,6 +427,7 @@ export class BaseBuilder {
       const solidMesh = this.createStructureMesh(st.pieceId, false, st.doorOpen, false);
       solidMesh.position.set(st.x, st.y, st.z);
       solidMesh.rotation.y = st.rotY;
+      this.applyColorToMesh(solidMesh, st.colorHex);
       this.tagStructureMesh(solidMesh, st.id);
       this.group.add(solidMesh);
       this.meshes.set(st.id, solidMesh);
@@ -511,12 +512,72 @@ export class BaseBuilder {
       const mesh = this.createStructureMesh(s.pieceId, false, s.doorOpen, isHolo);
       mesh.position.set(s.x, s.y, s.z);
       mesh.rotation.y = s.rotY;
+      if (!isHolo) this.applyColorToMesh(mesh, s.colorHex);
       this.tagStructureMesh(mesh, s.id);
       this.group.add(mesh);
       this.meshes.set(s.id, mesh);
     });
     this.collidersDirty = true;
     this.updateTerritoryRing();
+  }
+
+  public defaultBuildColor: string | null = null;
+
+  public applyColorToMesh(mesh: THREE.Object3D, colorHex?: string | null) {
+    const tint = colorHex ? new THREE.Color(colorHex) : null;
+    mesh.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach((m) => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return;
+        if (m.transparent && m.opacity < 0.85) return;
+        if (m.emissiveIntensity >= 0.65) return;
+        if (m.userData.baseColorHex === undefined) {
+          m.userData.baseColorHex = m.color.getHex();
+        }
+        if (tint) {
+          m.color.copy(tint);
+        } else {
+          m.color.setHex(m.userData.baseColorHex as number);
+        }
+        m.needsUpdate = true;
+      });
+    });
+  }
+
+  public paintStructureById(id: string, colorHex: string | null): PlacedStructure | null {
+    const st = this.structures.find((s) => s.id === id);
+    if (!st) return null;
+    st.colorHex = colorHex ?? undefined;
+    const obj = this.meshes.get(st.id);
+    if (obj && this.isStructureComplete(st)) {
+      this.applyColorToMesh(obj, st.colorHex);
+    }
+    return st;
+  }
+
+  public paintStructureAtCrosshair(
+    camera: THREE.Camera,
+    colorHex: string | null,
+    maxDist = 28
+  ): PlacedStructure | null {
+    const targets: THREE.Object3D[] = [];
+    for (const m of this.meshes.values()) {
+      if (m.visible) targets.push(m);
+    }
+    if (targets.length === 0) return null;
+    this.raycaster.setFromCamera(this.centerNdc, camera);
+    this.raycaster.far = maxDist;
+    const hits = this.raycaster.intersectObjects(targets, true);
+    for (const hit of hits) {
+      const id = this.findStructureIdFromObject(hit.object);
+      if (!id) continue;
+      const st = this.structures.find((s) => s.id === id);
+      if (st) {
+        return this.paintStructureById(st.id, colorHex);
+      }
+    }
+    return null;
   }
 
   public toggleDoor(id: string): boolean | null {
@@ -2744,13 +2805,18 @@ export class BaseBuilder {
   public updateDemolishHighlight(
     active: boolean,
     camera: THREE.Camera,
-    maxDist = 28
+    maxDist = 28,
+    accentColorHex?: string | null
   ): PlacedStructure | null {
     if (!active || this.structures.length === 0) {
       this.demolishTargetId = null;
       this.demolishHighlightGroup.visible = false;
       return null;
     }
+    const fillCol = accentColorHex ? new THREE.Color(accentColorHex) : new THREE.Color(0xf43f5e);
+    const wireCol = accentColorHex ? new THREE.Color(accentColorHex) : new THREE.Color(0xfb7185);
+    this.demolishHighlightMat.color.copy(fillCol);
+    this.demolishHighlightWireMat.color.copy(wireCol);
     const targets: THREE.Object3D[] = [];
     for (const m of this.meshes.values()) {
       if (m.visible) targets.push(m);
@@ -3402,6 +3468,7 @@ export class BaseBuilder {
       doorOpen: pieceId === 'doorway' || pieceId === 'fence_gate' ? false : undefined,
       buildProgress: 0,
       buildRequired: reqHits,
+      colorHex: this.defaultBuildColor ?? undefined,
     };
     this.structures.push(st);
     const mesh = this.createStructureMesh(pieceId, false, st.doorOpen, true);

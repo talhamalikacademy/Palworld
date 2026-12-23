@@ -49,17 +49,24 @@ import {
   getPalAttackMultiplier,
   getPalXpRequired,
   calculatePalStats,
+  ElementType,
+  FusionChoreoId,
 } from '../types/aether';
 import { RendererRig, formatWatchTime } from './RendererRig';
 import { Archipelago } from './Archipelago';
 import { EXPLORE_CELL_SIZE, getExploreCellKey } from './worldTerrain';
 import { PlayerController } from './PlayerController';
-import { ActiveWorldPal, PalAIManager } from './PalAI';
+import { ActiveWorldPal, BossUltimateEvent, PalAIManager } from './PalAI';
 import { PalVisualRig, animatePalRig, createPalVisualRig } from './PalFactory';
 import { BaseBuilder } from './BaseBuilder';
 import { PhysicsWorld } from './PhysicsWorld';
 import { getMountMovementProfile } from '../data/mountSkills';
-import { pickUniqueFusionStyle } from '../data/fusionStyles';
+import {
+  FusionStyleSpec,
+  forgeFusionPowers,
+  pickUniqueFusionStyle,
+  resolveFusionStyle,
+} from '../data/fusionStyles';
 import {
   SavedGameState,
   SaveSystem,
@@ -115,10 +122,10 @@ function getSphereInvKey(tier: SphereTier): keyof Inventory {
 export class AetherGameEngine {
   private container: HTMLElement;
   private rig: RendererRig;
-  private world: Archipelago;
-  private player: PlayerController;
-  private palAI: PalAIManager;
-  private baseBuilder: BaseBuilder;
+  private world!: Archipelago;
+  private player!: PlayerController;
+  private palAI!: PalAIManager;
+  private baseBuilder!: BaseBuilder;
   private physics = new PhysicsWorld();
   private onHudUpdate: (hud: GameHudSnapshot) => void;
 
@@ -143,6 +150,8 @@ export class AetherGameEngine {
   private equippedSphere: SphereTier = 'standard';
   private buildMode = false;
   private demolishMode = false;
+  private paintMode = false;
+  private buildDefaultColor: string | null = null;
   private selectedBuildPiece: BuildPieceId = 'wood_foundation';
   private touchControlsEnabled = false;
 
@@ -258,6 +267,8 @@ export class AetherGameEngine {
     ringMesh: THREE.Mesh;
     haloMesh: THREE.Mesh;
     flashRing: THREE.Mesh;
+    shockRing2: THREE.Mesh;
+    beamPillar: THREE.Mesh;
     orbs: THREE.Mesh[];
     group: THREE.Group;
     parentAName: string;
@@ -266,9 +277,42 @@ export class AetherGameEngine {
     resultLevel: number;
     resultStars: number;
     resultColor: string;
+    accentColor: string;
+    impactColor: string;
+    styleTitle: string;
+    choreo: FusionChoreoId;
+    choreoLabel: string;
+    primaryElement: ElementType;
+    secondaryElement: ElementType;
+    newSkillNames: string[];
+    ringTiltX: number;
+    ringTiltZ: number;
+    orbitSpeed: number;
     levelBonus: number;
     mergedSoundPlayed: boolean;
   } | null = null;
+  private bossCinematic: {
+    timer: number;
+    chargeDuration: number;
+    launchEnd: number;
+    totalDuration: number;
+    event: BossUltimateEvent;
+    vfxGroup: THREE.Group;
+    buildupCore: THREE.Mesh;
+    buildupShell: THREE.Mesh;
+    orbitParts: THREE.Object3D[];
+    impactRing1: THREE.Mesh;
+    impactRing2: THREE.Mesh;
+    impactPillar: THREE.Mesh;
+    impactTriggered: boolean;
+    launchStart: THREE.Vector3;
+    powerPos: THREE.Vector3;
+    prevFov: number;
+  } | null = null;
+  private readonly _bossCamGoal = new THREE.Vector3();
+  private readonly _bossCamLook = new THREE.Vector3();
+  private readonly _bossTmpVec = new THREE.Vector3();
+  private initialWorldFresh = true;
   private nearbyRidePalName: string | null = null;
   private companionKoTimer = 0;
   private exploredSet = new Set<string>();
@@ -302,7 +346,54 @@ export class AetherGameEngine {
   private onWindowBlurBound: () => void;
   private onPageHideBound: () => void;
 
-  constructor(container: HTMLElement, onHudUpdate: (hud: GameHudSnapshot) => void) {
+  public static async createAsync(
+    container: HTMLElement,
+    onHudUpdate: (hud: GameHudSnapshot) => void,
+    onProgress?: (pct: number, label: string) => void
+  ): Promise<AetherGameEngine> {
+    const yieldFrame = () =>
+      new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => window.setTimeout(resolve, 0));
+        } else {
+          window.setTimeout(resolve, 0);
+        }
+      });
+
+    onProgress?.(18, 'Starting 3D renderer...');
+    await yieldFrame();
+    const engine = new AetherGameEngine(container, onHudUpdate, true);
+
+    onProgress?.(44, 'Loading 5-mile starting area...');
+    await yieldFrame();
+    engine.world = new Archipelago(engine.rig.scene, engine.rig.skyUniforms.uSunDir.value);
+
+    onProgress?.(66, 'Setting up explorer & camp...');
+    await yieldFrame();
+    engine.player = new PlayerController(engine.rig.scene);
+    engine.baseBuilder = new BaseBuilder(engine.rig.scene);
+
+    onProgress?.(82, 'Spawning nearby creatures...');
+    await yieldFrame();
+    engine.palAI = new PalAIManager(engine.rig.scene, engine.world);
+    engine.wirePalAICallbacks();
+    const isLowSpec = engine.state.quality === 'low' || engine.touchControlsEnabled;
+    engine.world.setStreamingQuality(isLowSpec);
+    engine.palAI.setQualityMode(isLowSpec);
+
+    onProgress?.(94, 'Applying saved progress...');
+    await yieldFrame();
+    engine.applySavedStateToWorld(engine.state);
+    engine.attachInputListeners();
+    engine.emitHudSnapshot();
+
+    onProgress?.(100, 'Ready!');
+    await yieldFrame();
+    engine.loop();
+    return engine;
+  }
+
+  constructor(container: HTMLElement, onHudUpdate: (hud: GameHudSnapshot) => void, deferInit = false) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
 
@@ -313,23 +404,6 @@ export class AetherGameEngine {
 
     this.rig = new RendererRig(container);
     this.rig.applyQuality(this.state.quality);
-
-    this.world = new Archipelago(this.rig.scene, this.rig.skyUniforms.uSunDir.value);
-    this.player = new PlayerController(this.rig.scene);
-    this.baseBuilder = new BaseBuilder(this.rig.scene);
-    this.palAI = new PalAIManager(this.rig.scene, this.world);
-    this.palAI.onExplosion = (pos, radius) => {
-      const dist = this.player.position.distanceTo(pos);
-      if (dist < Math.max(24, radius * 5.2)) {
-        const falloff = 1 - Math.min(1, dist / Math.max(24, radius * 5.2));
-        this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.25 + falloff * 0.35);
-      }
-    };
-    const isLowSpec = this.state.quality === 'low' || this.touchControlsEnabled;
-    this.world.setStreamingQuality(isLowSpec);
-    this.palAI.setQualityMode(isLowSpec);
-
-    this.applySavedStateToWorld(this.state);
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
     this.onKeyUpBound = this.handleKeyUp.bind(this);
@@ -363,6 +437,466 @@ export class AetherGameEngine {
       this.persistState();
     };
 
+    if (deferInit) return;
+
+    this.world = new Archipelago(this.rig.scene, this.rig.skyUniforms.uSunDir.value);
+    this.player = new PlayerController(this.rig.scene);
+    this.baseBuilder = new BaseBuilder(this.rig.scene);
+    this.palAI = new PalAIManager(this.rig.scene, this.world);
+    this.wirePalAICallbacks();
+    const isLowSpec = this.state.quality === 'low' || this.touchControlsEnabled;
+    this.world.setStreamingQuality(isLowSpec);
+    this.palAI.setQualityMode(isLowSpec);
+
+    this.applySavedStateToWorld(this.state);
+    this.attachInputListeners();
+    this.emitHudSnapshot();
+    this.loop();
+  }
+
+  private wirePalAICallbacks() {
+    this.palAI.onExplosion = (pos, radius) => {
+      const dist = this.player.position.distanceTo(pos);
+      if (dist < Math.max(24, radius * 5.2)) {
+        const falloff = 1 - Math.min(1, dist / Math.max(24, radius * 5.2));
+        this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.25 + falloff * 0.35);
+      }
+    };
+    this.palAI.onBossUltimate = (ev) => {
+      if (this.phase !== 'playing' || this.fusionScene) return;
+      this.startBossCinematic(ev);
+    };
+  }
+
+  private startBossCinematic(ev: BossUltimateEvent) {
+    this.clearBossCinematic();
+    const power = ev.power;
+    const primaryCol = new THREE.Color(power.primaryHex);
+    const secondaryCol = new THREE.Color(power.secondaryHex);
+    const coreCol = new THREE.Color(power.coreHex);
+
+    const vfxGroup = new THREE.Group();
+    const buildupCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.95, 22, 18),
+      new THREE.MeshBasicMaterial({
+        color: coreCol,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const buildupShell = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 20, 16),
+      new THREE.MeshBasicMaterial({
+        color: primaryCol,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        wireframe: power.buildupKind === 'void_orb' || power.buildupKind === 'storm_clouds',
+      })
+    );
+    vfxGroup.add(buildupCore, buildupShell);
+
+    const orbitParts: THREE.Object3D[] = [];
+    const secMat = new THREE.MeshBasicMaterial({
+      color: secondaryCol,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const priMat = new THREE.MeshBasicMaterial({
+      color: primaryCol,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    if (power.buildupKind === 'wind_sphere' || power.buildupKind === 'tidal_spiral') {
+      for (let i = 0; i < 4; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(1.9 + i * 0.45, 0.08 + i * 0.015, 6, 36),
+          i % 2 === 0 ? priMat : secMat
+        );
+        ring.rotation.set(i * 0.85, i * 1.1, i * 0.4);
+        vfxGroup.add(ring);
+        orbitParts.push(ring);
+      }
+      for (let i = 0; i < 8; i++) {
+        const streak = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.5, 6), secMat);
+        streak.userData.ang = (i / 8) * Math.PI * 2;
+        streak.userData.rad = 3.2;
+        vfxGroup.add(streak);
+        orbitParts.push(streak);
+      }
+    } else if (power.buildupKind === 'storm_clouds') {
+      const darkCloudMat = new THREE.MeshBasicMaterial({
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      });
+      for (let i = 0; i < 6; i++) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 + (i % 2) * 0.45, 0), darkCloudMat);
+        puff.userData.ang = (i / 6) * Math.PI * 2;
+        puff.userData.rad = 2.6 + (i % 2) * 0.6;
+        puff.userData.yOff = 0.8 + (i % 2) * 0.4;
+        vfxGroup.add(puff);
+        orbitParts.push(puff);
+      }
+      for (let i = 0; i < 6; i++) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 2.2, 5), secMat);
+        bolt.userData.ang = (i / 6) * Math.PI * 2;
+        bolt.userData.rad = 2.0;
+        vfxGroup.add(bolt);
+        orbitParts.push(bolt);
+      }
+    } else if (power.buildupKind === 'void_orb') {
+      for (let i = 0; i < 3; i++) {
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(2.1 + i * 0.55, 0.1, 8, 42), i === 0 ? secMat : priMat);
+        halo.rotation.set(i * 1.05, i * 0.7, 0);
+        vfxGroup.add(halo);
+        orbitParts.push(halo);
+      }
+      for (let i = 0; i < 10; i++) {
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), i % 2 === 0 ? priMat : secMat);
+        shard.userData.ang = (i / 10) * Math.PI * 2;
+        shard.userData.rad = 3.8;
+        shard.userData.yOff = ((i % 3) - 1) * 1.0;
+        vfxGroup.add(shard);
+        orbitParts.push(shard);
+      }
+    } else if (power.buildupKind === 'solar_core' || power.buildupKind === 'dragon_helix') {
+      for (let i = 0; i < 2; i++) {
+        const flare = new THREE.Mesh(new THREE.TorusGeometry(2.05 + i * 0.55, 0.12, 8, 38), i === 0 ? priMat : secMat);
+        flare.rotation.x = Math.PI * 0.5 + i * 0.9;
+        vfxGroup.add(flare);
+        orbitParts.push(flare);
+      }
+      for (let i = 0; i < 10; i++) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.9, 6), i % 2 === 0 ? secMat : priMat);
+        spike.userData.ang = (i / 10) * Math.PI * 2;
+        spike.userData.rad = 2.6;
+        vfxGroup.add(spike);
+        orbitParts.push(spike);
+      }
+    } else {
+      // frost_crown, boulder_ring, blossom_vortex
+      const shardGeo =
+        power.buildupKind === 'boulder_ring'
+          ? new THREE.DodecahedronGeometry(0.45, 0)
+          : power.buildupKind === 'frost_crown'
+          ? new THREE.ConeGeometry(0.28, 1.85, 5)
+          : new THREE.OctahedronGeometry(0.32, 0);
+      for (let i = 0; i < 10; i++) {
+        const s = new THREE.Mesh(shardGeo, i % 2 === 0 ? priMat : secMat);
+        s.userData.ang = (i / 10) * Math.PI * 2;
+        s.userData.rad = 3.1;
+        s.userData.yOff = Math.sin(i * 1.4) * 1.1;
+        vfxGroup.add(s);
+        orbitParts.push(s);
+      }
+      const crownRing = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.08, 6, 36), secMat);
+      crownRing.rotation.x = Math.PI * 0.5;
+      vfxGroup.add(crownRing);
+      orbitParts.push(crownRing);
+    }
+
+    const impactRing1 = new THREE.Mesh(
+      new THREE.RingGeometry(0.7, 1.0, 48),
+      new THREE.MeshBasicMaterial({
+        color: primaryCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    impactRing1.rotation.x = -Math.PI * 0.5;
+    impactRing1.visible = false;
+
+    const impactRing2 = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.85, 48),
+      new THREE.MeshBasicMaterial({
+        color: secondaryCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    impactRing2.rotation.x = -Math.PI * 0.5;
+    impactRing2.visible = false;
+
+    const impactPillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 2.3, 28, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: coreCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    impactPillar.visible = false;
+
+    this.rig.scene.add(vfxGroup, impactRing1, impactRing2, impactPillar);
+
+    const launchStart = ev.bossPos.clone();
+    launchStart.y += power.chargeOrigin === 'sky' ? 10.5 : power.chargeOrigin === 'head' ? 5.6 : 4.2;
+
+    this.bossCinematic = {
+      timer: 0,
+      chargeDuration: 1.55,
+      launchEnd: 2.45,
+      totalDuration: 3.25,
+      event: ev,
+      vfxGroup,
+      buildupCore,
+      buildupShell,
+      orbitParts,
+      impactRing1,
+      impactRing2,
+      impactPillar,
+      impactTriggered: false,
+      launchStart,
+      powerPos: launchStart.clone(),
+      prevFov: this.rig.camera.fov,
+    };
+    this.keys.clear();
+    this.jumpQueued = false;
+    this.dodgeQueued = false;
+    this.emitHudSnapshot();
+  }
+
+  private clearBossCinematic() {
+    const bc = this.bossCinematic;
+    if (!bc) return;
+    const boss = this.palAI.getWorldPalByUid(bc.event.bossUid);
+    if (boss) {
+      boss.rig.bodyPivot.rotation.set(0, 0, 0);
+      boss.rig.bodyPivot.position.x = 0;
+      boss.rig.headPivot.rotation.set(0, 0, 0);
+      if (boss.rig.leftArm) boss.rig.leftArm.rotation.set(0, 0, 0);
+      if (boss.rig.rightArm) boss.rig.rightArm.rotation.set(0, 0, 0);
+      if (boss.rig.leftWing) boss.rig.leftWing.rotation.set(0, 0, 0);
+      if (boss.rig.rightWing) boss.rig.rightWing.rotation.set(0, 0, 0);
+    }
+    const disposeObj = (obj: THREE.Object3D) => {
+      const disposedMats = new Set<THREE.Material>();
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry?.dispose();
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          mats.forEach((m) => {
+            if (m && !disposedMats.has(m)) {
+              disposedMats.add(m);
+              m.dispose();
+            }
+          });
+        }
+      });
+      this.rig.scene.remove(obj);
+    };
+    disposeObj(bc.vfxGroup);
+    disposeObj(bc.impactRing1);
+    disposeObj(bc.impactRing2);
+    disposeObj(bc.impactPillar);
+    this.rig.camera.fov = bc.prevFov;
+    this.rig.camera.updateProjectionMatrix();
+    this.bossCinematic = null;
+  }
+
+  private updateBossCinematicVisuals(baseDt: number) {
+    const bc = this.bossCinematic;
+    if (!bc) return;
+    const { event: ev, chargeDuration, launchEnd, totalDuration } = bc;
+    const power = ev.power;
+    const boss = this.palAI.getWorldPalByUid(ev.bossUid);
+    const liveBossPos = boss ? boss.pos : ev.bossPos;
+    const faceYaw = Math.atan2(ev.targetPos.x - liveBossPos.x, ev.targetPos.z - liveBossPos.z);
+    if (boss && bc.timer < launchEnd) {
+      boss.yaw = faceYaw;
+      boss.rig.root.rotation.y = faceYaw;
+    }
+
+    // Compute dynamic origin in front of/above the live boss rig
+    const sinY = Math.sin(faceYaw);
+    const cosY = Math.cos(faceYaw);
+    const fwdOff = power.chargeOrigin === 'head' ? 2.4 : power.chargeOrigin === 'hands' ? 2.8 : power.chargeOrigin === 'chest' ? 1.8 : 0.4;
+    const heightOff = power.chargeOrigin === 'sky' ? 10.2 : power.chargeOrigin === 'head' ? 5.2 : power.chargeOrigin === 'hands' ? 3.8 : 3.4;
+    const chargePos = this._bossTmpVec.set(
+      liveBossPos.x + sinY * fwdOff,
+      liveBossPos.y + heightOff,
+      liveBossPos.z + cosY * fwdOff
+    );
+
+    if (bc.timer < chargeDuration) {
+      const p = THREE.MathUtils.clamp(bc.timer / Math.max(0.05, chargeDuration), 0, 1);
+      const easeOut = 1 - Math.pow(1 - p, 2.2);
+      bc.launchStart.copy(chargePos);
+      bc.powerPos.copy(chargePos);
+      bc.vfxGroup.visible = true;
+      bc.vfxGroup.position.copy(chargePos);
+      const orbScale = 0.25 + easeOut * 1.45;
+      bc.buildupCore.scale.setScalar(orbScale * (0.94 + Math.sin(bc.timer * 22) * 0.08));
+      bc.buildupShell.scale.setScalar(orbScale * (1.1 + Math.sin(bc.timer * 14) * 0.12));
+      bc.buildupShell.rotation.y += baseDt * (2.6 + p * 7.5);
+      bc.buildupShell.rotation.x += baseDt * 1.8;
+
+      for (let i = 0; i < bc.orbitParts.length; i++) {
+        const part = bc.orbitParts[i];
+        const baseAng = (part.userData.ang as number | undefined) ?? 0;
+        if (part.userData.rad !== undefined) {
+          const ang = baseAng + bc.timer * (3.2 + p * 7.5);
+          const rad = (part.userData.rad as number) * (1.35 - easeOut * 0.85);
+          const yOff = (part.userData.yOff as number | undefined) ?? Math.sin(ang * 2) * 0.65;
+          part.position.set(Math.cos(ang) * rad, yOff * (1.1 - easeOut * 0.55), Math.sin(ang) * rad);
+          part.rotation.set(ang, ang * 1.4, p * 2.5);
+          part.lookAt(chargePos);
+        } else {
+          part.rotation.z += baseDt * (3.5 + p * 8.0);
+          part.rotation.y += baseDt * (2.2 + p * 5.0);
+          part.scale.setScalar(0.75 + (1 - easeOut * 0.25) * 0.7);
+        }
+      }
+
+      // Live heroic boss charge pose — arms/wings open, rear up, lean/spin
+      if (boss) {
+        const r = boss.rig;
+        const pulse = Math.sin(bc.timer * 14) * 0.06;
+        if (power.castPose === 'rear_up') {
+          r.bodyPivot.rotation.set(-0.42 * easeOut + pulse, 0, 0);
+          r.headPivot.rotation.set(-0.35 * easeOut, 0, 0);
+          if (r.leftArm) r.leftArm.rotation.set(-0.9 * easeOut, 0, -0.75 * easeOut);
+          if (r.rightArm) r.rightArm.rotation.set(-0.9 * easeOut, 0, 0.75 * easeOut);
+          if (r.leftWing) r.leftWing.rotation.set(0, 0, 0.85 * easeOut);
+          if (r.rightWing) r.rightWing.rotation.set(0, 0, -0.85 * easeOut);
+        } else if (power.castPose === 'arms_wide') {
+          r.bodyPivot.rotation.set(-0.18 * easeOut + pulse, 0, 0);
+          r.headPivot.rotation.set(-0.22 * easeOut, Math.sin(bc.timer * 6) * 0.14, 0);
+          if (r.leftArm) r.leftArm.rotation.set(-0.4 * easeOut, 0, -1.25 * easeOut);
+          if (r.rightArm) r.rightArm.rotation.set(-0.4 * easeOut, 0, 1.25 * easeOut);
+          if (r.leftWing) r.leftWing.rotation.set(0, 0, 1.05 * easeOut);
+          if (r.rightWing) r.rightWing.rotation.set(0, 0, -1.05 * easeOut);
+        } else if (power.castPose === 'head_charge') {
+          r.bodyPivot.rotation.set(0.28 * easeOut + pulse, 0, 0);
+          r.headPivot.rotation.set(0.24 * easeOut, 0, 0);
+          if (r.leftArm) r.leftArm.rotation.set(0.5 * easeOut, 0, -0.55 * easeOut);
+          if (r.rightArm) r.rightArm.rotation.set(0.5 * easeOut, 0, 0.55 * easeOut);
+          if (r.leftWing) r.leftWing.rotation.set(0, 0.35 * easeOut, 0.65 * easeOut);
+          if (r.rightWing) r.rightWing.rotation.set(0, -0.35 * easeOut, -0.65 * easeOut);
+        } else if (power.castPose === 'slam_ground') {
+          const coil = Math.sin(p * Math.PI * 0.85);
+          r.bodyPivot.rotation.set(-0.35 * coil + pulse, 0, 0);
+          r.headPivot.rotation.set(-0.25 * coil, 0, 0);
+          if (r.leftArm) r.leftArm.rotation.set(-1.35 * coil, 0, -0.35 * coil);
+          if (r.rightArm) r.rightArm.rotation.set(-1.35 * coil, 0, 0.35 * coil);
+        } else {
+          // spin_cast
+          r.bodyPivot.rotation.set(-0.14 * easeOut, p * Math.PI * 2, 0);
+          r.headPivot.rotation.set(-0.15 * easeOut, 0, 0);
+          if (r.leftArm) r.leftArm.rotation.set(-0.6 * easeOut, 0, -1.0 * easeOut);
+          if (r.rightArm) r.rightArm.rotation.set(-0.6 * easeOut, 0, 1.0 * easeOut);
+        }
+        r.legs.forEach((leg, idx) => {
+          const spread = idx % 2 === 0 ? -0.35 * easeOut : 0.35 * easeOut;
+          leg.rotation.set(spread * 0.65, 0, spread * 0.35);
+        });
+      }
+      // Subtle FOV tighten for charge tension
+      const goalFov = bc.prevFov - easeOut * 10;
+      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, goalFov, Math.min(1, baseDt * 5));
+      this.rig.camera.updateProjectionMatrix();
+    } else if (bc.timer < launchEnd) {
+      const lp = THREE.MathUtils.clamp((bc.timer - chargeDuration) / Math.max(0.05, launchEnd - chargeDuration), 0, 1);
+      const easeIn = lp * lp * 0.45 + lp * 0.55;
+      bc.powerPos.lerpVectors(bc.launchStart, ev.targetPos, easeIn);
+      if (power.releaseKind === 'meteor_drop') {
+        bc.powerPos.y += Math.sin(lp * Math.PI) * 14.0;
+      } else if (power.releaseKind === 'sky_strike') {
+        if (lp < 0.35) {
+          bc.powerPos.set(
+            THREE.MathUtils.lerp(bc.launchStart.x, ev.targetPos.x, 0.2),
+            bc.launchStart.y + lp * 28,
+            THREE.MathUtils.lerp(bc.launchStart.z, ev.targetPos.z, 0.2)
+          );
+        } else {
+          const sp = (lp - 0.35) / 0.65;
+          bc.powerPos.set(ev.targetPos.x, ev.targetPos.y + (1 - sp * sp) * 18.5, ev.targetPos.z);
+        }
+      } else if (power.releaseKind === 'projectile_hurl') {
+        bc.powerPos.y += Math.sin(lp * Math.PI) * 4.2;
+      } else if (power.releaseKind === 'vortex_rush') {
+        bc.powerPos.y = Math.max(ev.targetPos.y + 1.8, bc.powerPos.y - lp * 1.2);
+      } else {
+        // beam_sweep
+        bc.powerPos.y += Math.sin(lp * Math.PI) * 1.4;
+      }
+      bc.vfxGroup.position.copy(bc.powerPos);
+      bc.buildupCore.scale.setScalar(1.65 + lp * 0.9);
+      bc.buildupShell.scale.setScalar(2.1 + lp * 1.2);
+      bc.buildupShell.rotation.y += baseDt * 12;
+      bc.buildupShell.rotation.x += baseDt * 9;
+      for (let i = 0; i < bc.orbitParts.length; i++) {
+        bc.orbitParts[i].rotation.z += baseDt * 14;
+      }
+
+      // Snap boss forward into powerful throw/strike release follow-through
+      if (boss) {
+        const r = boss.rig;
+        const thrust = Math.sin(Math.min(1, lp * 1.8) * Math.PI * 0.5);
+        r.bodyPivot.rotation.set(0.46 * thrust, 0, 0);
+        r.headPivot.rotation.set(0.2 * thrust, 0, 0);
+        if (r.leftArm) r.leftArm.rotation.set(-1.15 * thrust, 0, -0.25);
+        if (r.rightArm) r.rightArm.rotation.set(-1.15 * thrust, 0, 0.25);
+        if (r.leftWing) r.leftWing.rotation.set(0.4 * thrust, 0, -0.35 * thrust);
+        if (r.rightWing) r.rightWing.rotation.set(0.4 * thrust, 0, 0.35 * thrust);
+      }
+      const goalFov = bc.prevFov + 4 * lp;
+      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, goalFov, Math.min(1, baseDt * 6));
+      this.rig.camera.updateProjectionMatrix();
+    } else {
+      const ip = THREE.MathUtils.clamp((bc.timer - launchEnd) / Math.max(0.05, totalDuration - launchEnd), 0, 1);
+      if (!bc.impactTriggered) {
+        bc.impactTriggered = true;
+        this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.55);
+        bc.vfxGroup.visible = false;
+        bc.impactRing1.visible = true;
+        bc.impactRing2.visible = true;
+        bc.impactPillar.visible = true;
+        bc.impactRing1.position.set(ev.targetPos.x, ev.targetPos.y + 0.35, ev.targetPos.z);
+        bc.impactRing2.position.set(ev.targetPos.x, ev.targetPos.y + 0.55, ev.targetPos.z);
+        bc.impactPillar.position.set(ev.targetPos.x, ev.targetPos.y + 13.5, ev.targetPos.z);
+      }
+      const maxR = Math.max(6, ev.aoeRadius);
+      bc.impactRing1.scale.setScalar(1 + ip * maxR * 1.15);
+      bc.impactRing2.scale.setScalar(0.8 + ip * maxR * 1.45);
+      (bc.impactRing1.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.92;
+      (bc.impactRing2.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.72;
+      bc.impactPillar.scale.set(1 + ip * 2.2, 1, 1 + ip * 2.2);
+      (bc.impactPillar.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.85;
+
+      // Return boss posture smoothly
+      if (boss) {
+        const settle = 1 - ip;
+        boss.rig.bodyPivot.rotation.set(0.32 * settle, 0, 0);
+        boss.rig.headPivot.rotation.set(0.1 * settle, 0, 0);
+      }
+      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, bc.prevFov, Math.min(1, baseDt * 4.5));
+      this.rig.camera.updateProjectionMatrix();
+    }
+  }
+
+  private attachInputListeners() {
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
@@ -378,10 +912,6 @@ export class AetherGameEngine {
     window.addEventListener('mousemove', this.onMouseMoveBound);
     canvas.addEventListener('wheel', this.onWheelBound, { passive: true });
     canvas.addEventListener('contextmenu', this.onContextMenuBound);
-
-    this.rig.prewarmShaders();
-    this.emitHudSnapshot();
-    this.loop();
   }
 
   private syncOuterWorldIfNeeded(px: number, pz: number, force = false) {
@@ -615,7 +1145,11 @@ export class AetherGameEngine {
     this.world.initSurvivalPickups(this.state.worldSeed, this.state.collectedPickups);
 
     const workers = this.state.pals.filter((p) => p.slot === 'base');
-    this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    const loadedPalbox = this.baseBuilder.getPalboxPos();
+    this.palAI.syncBaseWorkers(workers, loadedPalbox);
+    if (loadedPalbox) {
+      this.palAI.evictForeignPalsFromBase(loadedPalbox, this.world);
+    }
     this.palAI.commandMode = 'aggressive';
     this.palAI.playerLevel = saved.playerLevel;
     this.palAI.isCompanionMounted = false;
@@ -727,46 +1261,59 @@ export class AetherGameEngine {
     this.activeCookHealsKo = false;
     this.palAI.setCookAssistPos(null);
     this.resetTransientInputs();
-    this.world.resetHarvestNodes();
-    this.palAI.resetWorld(this.world);
+    if (!this.initialWorldFresh) {
+      this.world.resetHarvestNodes();
+      this.palAI.resetWorld(this.world);
+    }
+    this.initialWorldFresh = false;
   }
 
   public startNewGameWithAppearance(appearance: PlayerAppearance) {
     SaveSystem.clear();
+    const wasFresh = this.initialWorldFresh;
+    this.clearBossCinematic();
+    this.clearFusionScene();
     this.resetRuntimeWorldState();
     const fresh = createStarterSaveState(appearance);
     fresh.posture = 'stand';
     fresh.isLegInjured = false;
     fresh.hasMap = false;
     this.applySavedStateToWorld(fresh);
-    this.palAI.spawnStarterAmbientLife(this.player.position, this.world);
+    if (!wasFresh) {
+      this.palAI.spawnStarterAmbientLife(this.player.position, this.world);
+    }
     soundFX.setAmbientEnabled(true);
     soundFX.playIntroChime();
-    this.introActive = true;
+    // Skip blocking sky-descent cutscene so the player loads fast & can move immediately
+    this.introActive = false;
     this.introTimer = 0;
     this.introScattered = true;
+    this.modalOpen = false;
+    this.sleepingInBed = false;
+    this.player.sleepingInBed = false;
+    this.player.holdingMap = false;
     this.player.cameraMode = 'follow';
+    this.player.posture = 'stand';
     this.player.snapPosture('stand');
     this.player.isLegInjured = false;
     this.player.setCutscenePose(false);
-    // High aerial sky-descent start framing Sakurajima island & beach before swooping behind the player
-    this.rig.camera.position.set(
-      this.player.position.x + 14,
-      this.player.position.y + 78,
-      this.player.position.z + 44
-    );
-    this.rig.camera.lookAt(
-      this.player.position.x - 4,
-      this.player.position.y + 1.5,
-      this.player.position.z - 22
-    );
+    this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     this.calmGraceTimer = 15;
     this.phase = 'playing';
-    this.persistState();
+    this.showBanner('Welcome to BeastsWorld! Use WASD or Arrow keys to move.');
+    this.scheduleAsyncSave();
     this.emitHudSnapshot();
   }
 
   public continueGame() {
+    this.initialWorldFresh = false;
+    this.clearBossCinematic();
+    this.clearFusionScene();
+    this.modalOpen = false;
+    this.sleepingInBed = false;
+    this.player.sleepingInBed = false;
+    this.player.holdingMap = false;
+    this.player.posture = 'stand';
     const saved = SaveSystem.load();
     if (saved) {
       this.applySavedStateToWorld(saved);
@@ -774,6 +1321,7 @@ export class AetherGameEngine {
     this.introActive = false;
     this.palAI.clearIntroCutscenePals();
     this.player.setCutscenePose(false);
+    this.player.snapPosture('stand');
     this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     this.calmGraceTimer = 15;
     this.phase = 'playing';
@@ -888,7 +1436,9 @@ export class AetherGameEngine {
 
   public triggerAttackOrBuild() {
     if (this.sleepingInBed || this.player.posture === 'sleep') return;
-    if (this.demolishMode) {
+    if (this.paintMode) {
+      this.paintTargetedStructure();
+    } else if (this.demolishMode) {
       this.demolishTargetedStructure();
     } else if (this.buildMode) {
       this.tryPlaceSelectedBuild();
@@ -921,22 +1471,73 @@ export class AetherGameEngine {
 
   public toggleBuildMode() {
     this.buildMode = !this.buildMode;
-    if (this.buildMode && this.demolishMode) {
+    if (this.buildMode && (this.demolishMode || this.paintMode)) {
       this.demolishMode = false;
+      this.paintMode = false;
       this.baseBuilder.updateDemolishHighlight(false, this.rig.camera);
     }
     this.resetTransientInputs();
     soundFX.playUiClick();
     if (this.buildMode) {
-      this.showBanner('Build Mode [B] · [LMB] Place Blue Lines · [F] 4-5x to Finish · [R] Turn');
+      this.showBanner('Build Mode [B] · Choose a color & place with [LMB] · [F] 4-5x to Finish');
     }
     this.emitHudSnapshot();
+  }
+
+  public setBuildColor(hex: string | null) {
+    this.buildDefaultColor = hex;
+    this.baseBuilder.defaultBuildColor = hex;
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  public togglePaintMode() {
+    this.paintMode = !this.paintMode;
+    if (this.paintMode) {
+      this.buildMode = false;
+      this.demolishMode = false;
+      this.isHoldingSphereAim = false;
+      this.player.isAimingSphere = false;
+      this.player.isAimingWeapon = false;
+      this.player.isGuarding = false;
+      this.showBanner('Paint Mode · Aim at any wall, floor, or roof · [LMB] Paint · [Esc] Exit');
+    } else {
+      this.baseBuilder.updateDemolishHighlight(false, this.rig.camera);
+      this.showBanner('Exited Paint Mode');
+    }
+    this.resetTransientInputs();
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  public exitPaintMode() {
+    if (!this.paintMode) return;
+    this.paintMode = false;
+    this.baseBuilder.updateDemolishHighlight(false, this.rig.camera);
+    soundFX.playUiClick();
+    this.emitHudSnapshot();
+  }
+
+  private paintTargetedStructure() {
+    const updated = this.baseBuilder.paintStructureAtCrosshair(this.rig.camera, this.buildDefaultColor, 28);
+    if (updated) {
+      soundFX.playUiClick();
+      const pieceName = BUILD_PIECES.find((b) => b.id === updated.pieceId)?.name ?? 'Piece';
+      this.showBanner(
+        this.buildDefaultColor ? `Painted ${pieceName}!` : `Reset ${pieceName} to default look!`
+      );
+      this.scheduleAsyncSave();
+      this.emitHudSnapshot();
+    } else {
+      this.showBanner('Aim directly at a placed wall, floor, roof, or furniture piece to paint it.');
+    }
   }
 
   public toggleDemolishMode() {
     this.demolishMode = !this.demolishMode;
     if (this.demolishMode) {
       this.buildMode = false;
+      this.paintMode = false;
       this.isHoldingSphereAim = false;
       this.player.isAimingSphere = false;
       this.player.isAimingWeapon = false;
@@ -2204,16 +2805,40 @@ export class AetherGameEngine {
     return merged.toLowerCase() === cleanA.toLowerCase() ? `${cleanA} Nova` : merged;
   }
 
+  private clearFusionScene() {
+    if (!this.fusionScene) return;
+    const grp = this.fusionScene.group;
+    this.rig.scene.remove(grp);
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    grp.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (m.geometry && !m.geometry.userData?.sharedGeo && !disposedGeos.has(m.geometry)) {
+        disposedGeos.add(m.geometry);
+        m.geometry.dispose();
+      }
+      if (m.material) {
+        const list = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mt of list) {
+          if (mt && !mt.userData?.sharedResource && !disposedMats.has(mt)) {
+            disposedMats.add(mt);
+            mt.dispose();
+          }
+        }
+      }
+    });
+    this.fusionScene = null;
+    this.player.setCutscenePose(false);
+  }
+
   private startFusionCinematic(
     targetPal: PalInstance,
     fodderPal: PalInstance,
-    levelBonus: number
+    levelBonus: number,
+    style: FusionStyleSpec
   ) {
-    // Clean up any previous scene if somehow still running
-    if (this.fusionScene) {
-      this.rig.scene.remove(this.fusionScene.group);
-      this.fusionScene = null;
-    }
+    // Cleanly dispose any previous fusion scene if somehow still running
+    this.clearFusionScene();
 
     const fwdX = -Math.sin(this.player.cameraYaw);
     const fwdZ = -Math.cos(this.player.cameraYaw);
@@ -2249,64 +2874,107 @@ export class AetherGameEngine {
     );
     resultRig.root.visible = false;
 
-    parentARig.root.position.set(-2.9, 0, 0);
+    const choreo = style.choreo;
+    const startSep = choreo === 'sky_slam' ? 3.8 : choreo === 'eclipse_merge' ? 3.4 : 2.9;
+    parentARig.root.position.set(-startSep, 0, 0);
     parentARig.root.rotation.y = Math.PI * 0.5;
-    parentBRig.root.position.set(2.9, 0, 0);
+    parentBRig.root.position.set(startSep, 0, 0);
     parentBRig.root.rotation.y = -Math.PI * 0.5;
-    resultRig.root.position.set(0, 5.8, 0);
+    resultRig.root.position.set(0, choreo === 'sky_slam' ? 8.2 : 5.8, 0);
 
-    const colHex = targetPal.fusionColorHex ?? '#facc15';
+    const colHex = targetPal.fusionColorHex ?? style.primaryHex;
+    const accentHex = style.accentHex;
+    const impactHex = style.impactHex;
+
     const ringMesh = new THREE.Mesh(
-      new THREE.RingGeometry(2.6, 3.8, 40),
+      new THREE.RingGeometry(2.4, choreo === 'eclipse_merge' ? 4.4 : 3.7, 40),
       new THREE.MeshBasicMaterial({
         color: colHex,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     ringMesh.rotation.x = -Math.PI / 2;
-    ringMesh.position.y = 0.12;
+    ringMesh.position.y = 0.14;
 
     const haloMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(3.2, 0.14, 10, 40),
+      new THREE.TorusGeometry(choreo === 'spiral_vortex' ? 3.6 : 3.1, 0.16, 10, 40),
       new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        color: accentHex,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     haloMesh.position.y = 2.0;
+    haloMesh.rotation.set(style.ringTiltX, 0, style.ringTiltZ);
 
     const flashRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.5, 0.35, 12, 40),
+      new THREE.TorusGeometry(1.5, 0.38, 12, 40),
       new THREE.MeshBasicMaterial({
-        color: 0xfef08a,
+        color: impactHex,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    flashRing.rotation.x = Math.PI / 2;
+    flashRing.rotation.x = choreo === 'prism_bloom' ? 0.35 : Math.PI / 2;
     flashRing.position.y = 5.8;
 
+    const shockRing2 = new THREE.Mesh(
+      new THREE.TorusGeometry(2.1, 0.22, 10, 36),
+      new THREE.MeshBasicMaterial({
+        color: accentHex,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    shockRing2.rotation.set(0.55, 0, -0.35);
+    shockRing2.position.y = 5.8;
+
+    const beamPillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.9, 2.2, 24, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: accentHex,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    beamPillar.position.y = 12;
+
     const orbs: THREE.Mesh[] = [];
-    const orbGeo = new THREE.SphereGeometry(0.24, 10, 8);
-    const colA = new THREE.Color(PAL_SPECIES[targetPal.speciesId].primaryColor || '#38bdf8');
-    const colB = new THREE.Color(PAL_SPECIES[fodderPal.speciesId].primaryColor || '#f59e0b');
-    for (let i = 0; i < 22; i++) {
-      const mCol = i % 3 === 0 ? new THREE.Color(colHex) : i % 2 === 0 ? colA : colB;
+    const orbGeo =
+      style.orbShape === 'octa'
+        ? new THREE.OctahedronGeometry(0.32, 0)
+        : style.orbShape === 'cone'
+        ? new THREE.ConeGeometry(0.24, 0.62, 6)
+        : style.orbShape === 'box'
+        ? new THREE.BoxGeometry(0.38, 0.38, 0.38)
+        : style.orbShape === 'torus'
+        ? new THREE.TorusGeometry(0.26, 0.09, 6, 14)
+        : new THREE.SphereGeometry(0.26, 10, 8);
+    const colA = new THREE.Color(PAL_SPECIES[targetPal.speciesId].primaryColor || colHex);
+    const colB = new THREE.Color(PAL_SPECIES[fodderPal.speciesId].primaryColor || accentHex);
+    const orbTotal = Math.max(18, Math.min(30, 14 + style.orbCount * 2));
+    for (let i = 0; i < orbTotal; i++) {
+      const mCol =
+        i % 3 === 0 ? new THREE.Color(colHex) : i % 3 === 1 ? new THREE.Color(accentHex) : i % 2 === 0 ? colA : colB;
       const orb = new THREE.Mesh(
         orbGeo,
         new THREE.MeshBasicMaterial({
           color: mCol,
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.92,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
@@ -2315,13 +2983,21 @@ export class AetherGameEngine {
       group.add(orb);
     }
 
-    group.add(parentARig.root, parentBRig.root, resultRig.root, ringMesh, haloMesh, flashRing);
+    group.add(parentARig.root, parentBRig.root, resultRig.root, ringMesh, haloMesh, flashRing, shockRing2, beamPillar);
     this.rig.scene.add(group);
     this.player.setCutscenePose(true);
 
+    const primaryEl = PAL_SPECIES[targetPal.speciesId].element;
+    const secondaryEl = targetPal.fusionSecondaryElement || style.element;
+
     this.fusionScene = {
       timer: 0,
-      duration: 7.2,
+      duration:
+        choreo === 'sky_slam' || choreo === 'meteor_dive'
+          ? 7.5
+          : choreo === 'lightning_clash' || choreo === 'chrono_mirror'
+          ? 6.9
+          : 7.2,
       center,
       parentARig,
       parentBRig,
@@ -2329,6 +3005,8 @@ export class AetherGameEngine {
       ringMesh,
       haloMesh,
       flashRing,
+      shockRing2,
+      beamPillar,
       orbs,
       group,
       parentAName: PAL_SPECIES[targetPal.speciesId].name,
@@ -2337,6 +3015,17 @@ export class AetherGameEngine {
       resultLevel: targetPal.level,
       resultStars: targetPal.stars,
       resultColor: colHex,
+      accentColor: accentHex,
+      impactColor: impactHex,
+      styleTitle: style.title,
+      choreo,
+      choreoLabel: style.choreoLabel,
+      primaryElement: primaryEl,
+      secondaryElement: secondaryEl,
+      newSkillNames: (targetPal.fusionUniqueSkills ?? []).map((s) => s.name),
+      ringTiltX: style.ringTiltX,
+      ringTiltZ: style.ringTiltZ,
+      orbitSpeed: style.orbitSpeed,
       levelBonus,
       mergedSoundPlayed: false,
     };
@@ -2358,23 +3047,47 @@ export class AetherGameEngine {
     const baseLv = Math.max(target.level, fodder.level);
     const levelBonus = baseLv >= 20 ? 6 : baseLv >= 10 ? 5 : 4;
     const newLevel = Math.min(80, baseLv + levelBonus);
+    const salt = Math.floor(Math.random() * 10000) + this.state.pals.length * 37;
 
     const usedStyleIds = this.state.pals
+      .filter((p) => p.uid !== target.uid)
       .map((p) => p.fusionStyleId)
       .filter((s): s is string => Boolean(s));
-    const chosenStyle = pickUniqueFusionStyle(target.speciesId, fodder.speciesId, usedStyleIds);
-    const uniqueColor = chosenStyle.primaryHex || this.generateUniqueFusionColor(target.speciesId, fodder.speciesId);
-    const blendedName = this.generateBlendedFusionName(
-      target.nickname || spec.name,
-      fodder.nickname || PAL_SPECIES[fodder.speciesId].name
+    const chosenStyle = pickUniqueFusionStyle(target.speciesId, fodder.speciesId, usedStyleIds, salt);
+    const uniqueColor =
+      chosenStyle.id === target.fusionStyleId
+        ? this.generateUniqueFusionColor(target.speciesId, fodder.speciesId)
+        : chosenStyle.primaryHex || this.generateUniqueFusionColor(target.speciesId, fodder.speciesId);
+
+    const prevName = target.nickname || spec.name;
+    const fodderName = fodder.nickname || PAL_SPECIES[fodder.speciesId].name;
+    const rawBlend = this.generateBlendedFusionName(prevName, fodderName);
+    const styleWord = chosenStyle.title.split(' ')[0];
+    const blendedName =
+      rawBlend.toLowerCase() === prevName.toLowerCase()
+        ? `${styleWord} ${spec.name}`
+        : rawBlend;
+
+    const nextStars = target.stars + 1;
+    const forged = forgeFusionPowers(
+      target.speciesId,
+      fodderSnapshot.speciesId,
+      chosenStyle,
+      newLevel,
+      nextStars,
+      salt
     );
 
     this.state.pals.splice(fodderIdx, 1);
-    target.stars += 1;
+    target.stars = nextStars;
     target.level = newLevel;
     target.fusionColorHex = uniqueColor;
     target.fusionStyleId = chosenStyle.id;
-    target.fusedFromNames = [target.nickname || spec.name, fodderSnapshot.nickname || PAL_SPECIES[fodderSnapshot.speciesId].name];
+    target.fusionTitle = chosenStyle.title;
+    target.fusionChoreo = chosenStyle.choreo;
+    target.fusionSecondaryElement = forged.secondaryElement;
+    target.fusionUniqueSkills = forged.skills;
+    target.fusedFromNames = [prevName, fodderName];
     target.nickname = blendedName;
 
     const recalc = calculatePalStats(
@@ -2391,12 +3104,17 @@ export class AetherGameEngine {
     target.defense = Math.max(Math.round((target.defense ?? 10) * 1.12), recalc.defense);
 
     this.activeSquadUids = this.activeSquadUids.filter((id) => id !== fodderUid);
-    if (this.mountedPalUid === fodderUid) {
+    if (this.mountedPalUid === fodderUid || this.mountedPalUid === targetUid) {
       this.dismountCompanion(true);
     }
 
-    // Launch the dramatic full-screen 3D fusion cutscene!
-    this.startFusionCinematic(target, fodderSnapshot, levelBonus);
+    // Immediately sync world workers/squad + portraits so Box, Desk, and Side Squad update right away!
+    const workers = this.state.pals.filter((p) => p.slot === 'base');
+    this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+    if (this.activeSquadUids.length > 0) this.syncActiveSquadToAI();
+
+    // Launch the unique per-style 3D fusion cutscene!
+    this.startFusionCinematic(target, fodderSnapshot, levelBonus, chosenStyle);
     this.persistState();
     return true;
   }
@@ -3129,10 +3847,8 @@ export class AetherGameEngine {
     this.pendingTravelTarget = null;
     this.sleepingInBed = false;
     this.player.sleepingInBed = false;
-    if (this.fusionScene) {
-      this.rig.scene.remove(this.fusionScene.group);
-      this.fusionScene = null;
-    }
+    this.clearBossCinematic();
+    this.clearFusionScene();
     this.resetTransientInputs();
     const nx = this.player.position.x + 2.8;
     const nz = this.player.position.z + 2.8;
@@ -3147,12 +3863,9 @@ export class AetherGameEngine {
 
   private handleKeyDown(e: KeyboardEvent) {
     if (this.modalOpen || this.phase !== 'playing') return;
+    if (this.bossCinematic && this.bossCinematic.timer < this.bossCinematic.launchEnd) return;
     if (this.introActive) {
-      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
-        e.preventDefault();
-        this.skipIntro();
-      }
-      return;
+      this.skipIntro();
     }
     if (e.code === 'KeyU' && !e.repeat) {
       e.preventDefault();
@@ -3182,17 +3895,27 @@ export class AetherGameEngine {
       e.preventDefault();
     }
     this.syncModifierState(e);
+    const lowerKey = (e.key || '').toLowerCase();
     const normalizedCode =
-      e.key === 'ArrowLeft'
-        ? 'ArrowLeft'
-        : e.key === 'ArrowRight'
-        ? 'ArrowRight'
-        : e.key === 'ArrowUp'
-        ? 'ArrowUp'
-        : e.key === 'ArrowDown'
-        ? 'ArrowDown'
+      e.key === 'ArrowLeft' || lowerKey === 'a'
+        ? e.key === 'ArrowLeft'
+          ? 'ArrowLeft'
+          : 'KeyA'
+        : e.key === 'ArrowRight' || lowerKey === 'd'
+        ? e.key === 'ArrowRight'
+          ? 'ArrowRight'
+          : 'KeyD'
+        : e.key === 'ArrowUp' || lowerKey === 'w'
+        ? e.key === 'ArrowUp'
+          ? 'ArrowUp'
+          : 'KeyW'
+        : e.key === 'ArrowDown' || lowerKey === 's'
+        ? e.key === 'ArrowDown'
+          ? 'ArrowDown'
+          : 'KeyS'
         : e.code;
     this.keys.add(normalizedCode);
+    if (e.code && e.code !== normalizedCode) this.keys.add(e.code);
 
     if (SettingsManager.isActionCode('jumpGlide', e.code)) {
       e.preventDefault();
@@ -3304,6 +4027,11 @@ export class AetherGameEngine {
 
   private handleKeyUp(e: KeyboardEvent) {
     this.keys.delete(e.code);
+    const lowerKey = (e.key || '').toLowerCase();
+    if (lowerKey === 'w') this.keys.delete('KeyW');
+    else if (lowerKey === 's') this.keys.delete('KeyS');
+    else if (lowerKey === 'a') this.keys.delete('KeyA');
+    else if (lowerKey === 'd') this.keys.delete('KeyD');
     if (e.code === 'ArrowLeft' || e.code === 'Numpad4' || e.key === 'ArrowLeft') {
       this.keys.delete('ArrowLeft');
       this.keys.delete('Numpad4');
@@ -3337,6 +4065,7 @@ export class AetherGameEngine {
   private handleMouseDown(e: MouseEvent) {
     this.syncModifierState(e);
     if (this.modalOpen || this.phase !== 'playing' || this.pendingBossCavePrompt) return;
+    if (this.bossCinematic && this.bossCinematic.timer < this.bossCinematic.launchEnd) return;
     if (this.sleepingInBed || this.player.posture === 'sleep') return;
 
     if (e.button === 2) {
@@ -3346,6 +4075,10 @@ export class AetherGameEngine {
         this.player.isHoldingSphereReady = false;
         soundFX.playUiClick();
         this.emitHudSnapshot();
+        return;
+      }
+      if (this.paintMode) {
+        this.exitPaintMode();
         return;
       }
       if (this.demolishMode) {
@@ -3376,6 +4109,11 @@ export class AetherGameEngine {
       this.mouseDragDist = 0;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+
+      if (this.paintMode) {
+        this.paintTargetedStructure();
+        return;
+      }
 
       if (this.demolishMode) {
         this.demolishTargetedStructure();
@@ -4607,32 +5345,26 @@ export class AetherGameEngine {
     if (this.disposed) return;
 
     const rawDt = this.clock.getDelta();
-    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    const baseDt = Math.min(0.05, Math.max(0.001, rawDt));
+    let timeScale = 1.0;
+    if (this.bossCinematic) {
+      this.bossCinematic.timer += baseDt;
+      if (this.bossCinematic.timer < this.bossCinematic.chargeDuration) {
+        timeScale = 0.25;
+      } else if (this.bossCinematic.timer < this.bossCinematic.launchEnd) {
+        timeScale = 0.55;
+      } else if (this.bossCinematic.timer >= this.bossCinematic.totalDuration) {
+        this.clearBossCinematic();
+        this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
+        this.emitHudSnapshot();
+      }
+    }
+    const dt = baseDt * timeScale;
     this.rig.recordFrameTime(rawDt);
     this.elapsed += dt;
 
     if (this.phase === 'title') {
-      const tx = -22 + Math.sin(this.elapsed * 0.16) * 3.2;
-      const tz = 68 + Math.cos(this.elapsed * 0.12) * 1.8;
-      const ty = Math.max(18, this.world.getGroundHeight(tx, tz) + 12);
-      _titleCamGoal.set(tx, ty, tz);
-      const safeTitleCam = this.physics.resolveCameraPosition(
-        _titleCamLook,
-        _titleCamGoal,
-        this.world,
-        this.baseBuilder
-      );
-      this.rig.camera.position.copy(safeTitleCam);
-      this.rig.camera.lookAt(_titleCamLook);
-      this.rig.updateAtmosphere(this.rig.camera.position, 'emerald', this.elapsed, dt, 16.4);
-      this.world.update(
-        this.elapsed,
-        dt,
-        this.rig.camera.position,
-        this.rig.skyUniforms.uSunDir.value,
-        this.rig.skyUniforms.uHorizonColor.value,
-        this.rig.sunLight.color
-      );
+      // Full-bleed HD image slideshow owns the title screen — skip heavy 3D world ticks for max smoothness
     } else if (this.phase === 'playing') {
       if (!this.introActive) {
         const prevHour = this.state.gameHourFloat;
@@ -4746,14 +5478,42 @@ export class AetherGameEngine {
         if (this.recentLoot[i].ttl <= 0) this.recentLoot.splice(i, 1);
       }
 
-      // Movement input honoring rebindable SettingsManager codes + arrow keys
+      // Movement input honoring rebindable SettingsManager codes + guaranteed WASD / Arrow / Numpad fallbacks
       let fwd = 0;
       let strafe = 0;
       for (const code of this.keys) {
-        if (SettingsManager.isActionCode('moveForward', code) || code === 'ArrowUp') fwd += 1;
-        if (SettingsManager.isActionCode('moveBackward', code) || code === 'ArrowDown') fwd -= 1;
-        if (SettingsManager.isActionCode('moveRight', code) || code === 'ArrowRight') strafe += 1;
-        if (SettingsManager.isActionCode('moveLeft', code) || code === 'ArrowLeft') strafe -= 1;
+        if (
+          SettingsManager.isActionCode('moveForward', code) ||
+          code === 'KeyW' ||
+          code === 'ArrowUp' ||
+          code === 'Numpad8'
+        ) {
+          fwd += 1;
+        }
+        if (
+          SettingsManager.isActionCode('moveBackward', code) ||
+          code === 'KeyS' ||
+          code === 'ArrowDown' ||
+          code === 'Numpad2'
+        ) {
+          fwd -= 1;
+        }
+        if (
+          SettingsManager.isActionCode('moveRight', code) ||
+          code === 'KeyD' ||
+          code === 'ArrowRight' ||
+          code === 'Numpad6'
+        ) {
+          strafe += 1;
+        }
+        if (
+          SettingsManager.isActionCode('moveLeft', code) ||
+          code === 'KeyA' ||
+          code === 'ArrowLeft' ||
+          code === 'Numpad4'
+        ) {
+          strafe -= 1;
+        }
       }
       fwd = THREE.MathUtils.clamp(fwd + this.touchMoveY, -1, 1);
       strafe = THREE.MathUtils.clamp(strafe + this.touchMoveX, -1, 1);
@@ -4881,7 +5641,12 @@ export class AetherGameEngine {
           this.emitHudSnapshot();
         }
       } else {
-        const lockMove = Boolean(this.pendingTravelTarget || this.sleepingInBed || this.fusionScene);
+        const bossSummoning = Boolean(
+          this.bossCinematic && this.bossCinematic.timer < this.bossCinematic.launchEnd
+        );
+        const lockMove = Boolean(
+          this.pendingTravelTarget || this.sleepingInBed || this.fusionScene || bossSummoning
+        );
         const moveRes = this.player.update(
           dt,
           this.elapsed,
@@ -4967,144 +5732,467 @@ export class AetherGameEngine {
           this.rig.camera.position.y += (Math.random() - 0.5) * amp * 0.8;
         }
 
-        // Live 3D Cinematic Pal Fusion Cutscene override (ground -> rise & orbit -> flash merge -> descend reveal)
+        // Live 3D Cinematic Pal Fusion Cutscene — 6 distinct style choreographies!
         if (this.fusionScene) {
           const fs = this.fusionScene;
           fs.timer += dt;
           const t = fs.timer;
-          const orbAngleBase = t * 2.6;
+          const choreo = fs.choreo;
+          const orbSpeed = fs.orbitSpeed;
+          const orbAngleBase = t * orbSpeed;
+          const bMat = fs.beamPillar.material as THREE.MeshBasicMaterial;
+          const mergeY = choreo === 'sky_slam' ? 8.2 : choreo === 'eclipse_merge' ? 4.8 : 6.4;
+
           if (t < 1.5) {
-            // Phase 1: Stand face-to-face on ground while camera orbits low
+            // Phase 1: Unique opening stance & camera framing
             const p = t / 1.5;
-            fs.parentARig.root.position.set(-2.9 + p * 0.4, 0, 0);
-            fs.parentBRig.root.position.set(2.9 - p * 0.4, 0, 0);
-            animatePalRig(fs.parentARig, 0, false, false, t * 2);
-            animatePalRig(fs.parentBRig, 0, false, false, t * 2 + 1.1);
-            fs.ringMesh.scale.setScalar(0.85 + p * 0.45);
-            fs.haloMesh.rotation.x = Math.PI / 2;
+            const sep = (choreo === 'sky_slam' ? 3.8 : 2.9) - p * (choreo === 'lightning_clash' ? 1.1 : 0.45);
+            fs.parentARig.root.position.set(-sep, choreo === 'eclipse_merge' ? p * 1.2 : 0, 0);
+            fs.parentBRig.root.position.set(sep, choreo === 'eclipse_merge' ? p * 1.2 : 0, 0);
+            animatePalRig(fs.parentARig, choreo === 'lightning_clash' ? 2 : 0, false, false, t * 2.5);
+            animatePalRig(fs.parentBRig, choreo === 'lightning_clash' ? 2 : 0, false, false, t * 2.5 + 1.1);
+            fs.ringMesh.scale.setScalar(0.85 + p * (choreo === 'sky_slam' ? 0.95 : 0.45));
+            fs.haloMesh.rotation.set(fs.ringTiltX + p * 0.6, t * 1.8, fs.ringTiltZ);
             fs.haloMesh.position.y = 0.6 + p * 1.4;
+            bMat.opacity = choreo === 'prism_bloom' ? p * 0.25 : 0;
             fs.orbs.forEach((orb, idx) => {
-              const a = orbAngleBase + (idx / fs.orbs.length) * Math.PI * 2;
-              const r = 3.6 - p * 0.5;
-              orb.position.set(Math.cos(a) * r, 0.5 + (idx % 5) * 0.4, Math.sin(a) * r);
+              const frac = idx / fs.orbs.length;
+              const a = orbAngleBase + frac * Math.PI * 2;
+              const r = choreo === 'prism_bloom' ? 2.2 + p * 2.4 : 3.6 - p * 0.5;
+              orb.position.set(Math.cos(a) * r, 0.5 + (idx % 5) * 0.42, Math.sin(a) * r);
+              orb.rotation.set(t * 2 + idx, t * 1.5, 0);
             });
-            const camAng = p * Math.PI * 0.75;
-            const zoomR = 11.2 - p * 2.2;
+            const camAng =
+              choreo === 'eclipse_merge'
+                ? -Math.PI * 0.4 + p * Math.PI * 0.55
+                : choreo === 'sky_slam'
+                ? p * Math.PI * 0.35
+                : p * Math.PI * 0.75;
+            const zoomR = choreo === 'sky_slam' ? 12.6 - p * 2.0 : 11.2 - p * 2.2;
             this.rig.camera.position.set(
               fs.center.x + Math.sin(camAng) * zoomR,
-              fs.center.y + 2.4 + Math.sin(p * Math.PI) * 1.4,
+              fs.center.y + (choreo === 'sky_slam' ? 1.5 : 2.4) + Math.sin(p * Math.PI) * 1.3,
               fs.center.z + Math.cos(camAng) * zoomR
             );
             this.rig.camera.lookAt(fs.center.x, fs.center.y + 1.5, fs.center.z);
           } else if (t < 4.0) {
-            // Phase 2: Levitate into the sky, corkscrew double-helix orbit & dramatic sweeping low-to-high camera!
+            // Phase 2: Unique choreography per fusion style!
             const p = (t - 1.5) / 2.5;
-            const lift = THREE.MathUtils.smoothstep(p, 0, 1) * 6.8;
-            const sep = (1 - THREE.MathUtils.smoothstep(p, 0.22, 1)) * 2.8;
-            const spin = p * p * 18;
-            fs.parentARig.root.position.set(Math.cos(spin) * sep, lift, Math.sin(spin) * sep);
-            fs.parentBRig.root.position.set(-Math.cos(spin) * sep, lift, -Math.sin(spin) * sep);
-            fs.parentARig.root.rotation.y = spin + Math.PI * 0.5;
-            fs.parentBRig.root.rotation.y = spin - Math.PI * 0.5;
+            const lift = THREE.MathUtils.smoothstep(p, 0, 1) * mergeY;
+
+            if (choreo === 'eclipse_merge') {
+              // Slow planetary orbit with two opposing arcs pulling into a dark/glowing center eclipse
+              const sep = (1 - Math.pow(p, 1.8)) * 4.2;
+              const spin = p * Math.PI * 2.2;
+              fs.parentARig.root.position.set(Math.cos(spin) * sep, 2.2 + Math.sin(p * Math.PI) * 2.6, Math.sin(spin) * 1.2);
+              fs.parentBRig.root.position.set(-Math.cos(spin) * sep, 2.2 + Math.sin(p * Math.PI) * 2.6, -Math.sin(spin) * 1.2);
+              fs.haloMesh.position.y = 4.6;
+              fs.haloMesh.rotation.set(Math.PI * 0.1 + p * 0.4, t * 2.2, p * Math.PI);
+              fs.haloMesh.scale.setScalar(1.8 - p * 0.85);
+              bMat.opacity = p * 0.42;
+              fs.orbs.forEach((orb, idx) => {
+                const a = (idx / fs.orbs.length) * Math.PI * 2 + t * 1.6;
+                const r = 4.6 * (1 - p * 0.52);
+                orb.position.set(Math.cos(a) * r, 4.6 + Math.sin(a * 2 + t * 2) * 0.9, Math.sin(a) * r * 0.45);
+                orb.rotation.set(t * 2, t * 3, idx);
+              });
+              const camAng = 0.15 + p * 0.45;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * (10.5 - p * 2.8),
+                fs.center.y + 3.2 + p * 1.8,
+                fs.center.z + Math.cos(camAng) * (10.5 - p * 2.8)
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + 4.4, fs.center.z);
+            } else if (choreo === 'spiral_vortex') {
+              // Tornado funnel pulling both parents upward around a swirling vortex pillar
+              const sep = (1 - p) * 3.8 + Math.sin(p * Math.PI * 5) * 0.35;
+              const spin = p * p * 22;
+              fs.parentARig.root.position.set(Math.cos(spin) * sep, lift, Math.sin(spin) * sep);
+              fs.parentBRig.root.position.set(-Math.cos(spin) * sep, lift, -Math.sin(spin) * sep);
+              fs.haloMesh.position.y = lift * 0.85 + 1.0;
+              fs.haloMesh.rotation.set(Math.PI / 2, 0, t * 7.5);
+              fs.haloMesh.scale.setScalar(1.5 - p * 0.55);
+              bMat.opacity = 0.25 + p * 0.4;
+              fs.orbs.forEach((orb, idx) => {
+                const band = idx / fs.orbs.length;
+                const a = t * 5.2 + band * Math.PI * 6;
+                const r = (0.7 + band * 3.8) * (1 - p * 0.42);
+                orb.position.set(Math.cos(a) * r, band * (mergeY + 1.5), Math.sin(a) * r);
+                orb.rotation.set(t * 4, t * 4, idx);
+              });
+              const camAng = Math.PI * 0.75 + p * Math.PI * 2.6;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * (9.5 - p * 2.5),
+                fs.center.y + 1.8 + lift * 0.6,
+                fs.center.z + Math.cos(camAng) * (9.5 - p * 2.5)
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + lift * 0.8 + 1.0, fs.center.z);
+            } else if (choreo === 'sky_slam') {
+              // Rocket high into the sky, pause at peak, then violently slam downward together!
+              const slamPhase = p < 0.72 ? p / 0.72 : 1;
+              const dropBack = p >= 0.72 ? (p - 0.72) / 0.28 : 0;
+              const yPos = slamPhase * mergeY - dropBack * 2.2;
+              const sep = (1 - dropBack) * (3.6 - slamPhase * 1.4);
+              fs.parentARig.root.position.set(-sep, yPos, 0);
+              fs.parentBRig.root.position.set(sep, yPos, 0);
+              fs.haloMesh.position.y = Math.max(1.2, yPos);
+              fs.haloMesh.scale.setScalar(1.0 + slamPhase * 1.15 - dropBack * 0.6);
+              bMat.opacity = dropBack > 0 ? 0.55 : slamPhase * 0.25;
+              fs.orbs.forEach((orb, idx) => {
+                const a = (idx / fs.orbs.length) * Math.PI * 2 + t * 2.4;
+                const r = 4.4 * (1 - dropBack * 0.8);
+                orb.position.set(Math.cos(a) * r, yPos + Math.sin(t * 6 + idx) * 1.1, Math.sin(a) * r);
+                orb.rotation.set(t * 5, t * 2, 0);
+              });
+              const camDist = 11.4 - dropBack * 3.2;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(p * 1.6) * camDist,
+                fs.center.y + 1.6 + yPos * 0.55,
+                fs.center.z + Math.cos(p * 1.6) * camDist
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + yPos, fs.center.z);
+            } else if (choreo === 'prism_bloom') {
+              // Geometric lotus/crystal burst floating in neat radial symmetry
+              const sep = (1 - THREE.MathUtils.smoothstep(p, 0.35, 1)) * 3.2;
+              const ang = p * Math.PI * 1.5;
+              fs.parentARig.root.position.set(Math.cos(ang) * sep, lift * 0.9, Math.sin(ang) * sep);
+              fs.parentBRig.root.position.set(-Math.cos(ang) * sep, lift * 0.9, -Math.sin(ang) * sep);
+              fs.haloMesh.position.y = lift * 0.9;
+              fs.haloMesh.rotation.set(t * 2.5, t * 3.5, fs.ringTiltZ);
+              fs.haloMesh.scale.setScalar(1.1 + Math.sin(p * Math.PI) * 1.1);
+              bMat.opacity = 0.25 + Math.sin(p * Math.PI) * 0.35;
+              fs.orbs.forEach((orb, idx) => {
+                const a = (idx / fs.orbs.length) * Math.PI * 2 + Math.sin(p * Math.PI) * 2.2;
+                const r = 1.6 + Math.sin(p * Math.PI) * 3.6;
+                orb.position.set(Math.cos(a) * r, lift * 0.9 + Math.cos(a * 3) * 1.2, Math.sin(a) * r);
+                orb.rotation.set(t * 3, idx, t * 2);
+              });
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(p * Math.PI * 1.8) * 9.8,
+                fs.center.y + 4.8 + Math.sin(p * Math.PI) * 3.4,
+                fs.center.z + Math.cos(p * Math.PI * 1.8) * 9.8
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + lift * 0.9, fs.center.z);
+            } else if (choreo === 'lightning_clash') {
+              // Violent high-speed zig-zag charges slamming past each other repeatedly before final spark!
+              const bounce = Math.sin(p * Math.PI * 7);
+              const amp = (1 - p * 0.72) * 4.4;
+              const yOsc = 1.6 + p * 4.6 + Math.abs(Math.cos(p * Math.PI * 5)) * 0.8;
+              fs.parentARig.root.position.set(bounce * amp, yOsc, Math.cos(p * Math.PI * 7) * 1.1);
+              fs.parentBRig.root.position.set(-bounce * amp, yOsc, -Math.cos(p * Math.PI * 7) * 1.1);
+              fs.haloMesh.position.y = yOsc;
+              fs.haloMesh.rotation.set(t * 7.5, t * 5.2, t * 3.3);
+              fs.haloMesh.scale.setScalar(1.2 + Math.abs(bounce) * 0.7);
+              bMat.opacity = Math.abs(bounce) < 0.25 ? 0.55 : 0.08;
+              fs.orbs.forEach((orb, idx) => {
+                const a = t * 7.8 + idx * 0.9;
+                const r = 1.2 + (idx % 3) * 1.5;
+                orb.position.set(
+                  Math.cos(a) * r + (Math.random() - 0.5) * 0.18,
+                  yOsc + Math.sin(a * 2) * 1.6,
+                  Math.sin(a) * r
+                );
+                orb.rotation.set(t * 8, t * 6, 0);
+              });
+              const camShake = Math.abs(bounce) < 0.18 ? 0.35 : 0;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(p * Math.PI * 1.2) * 9.0 + (Math.random() - 0.5) * camShake,
+                fs.center.y + 3.0 + p * 2.5,
+                fs.center.z + Math.cos(p * Math.PI * 1.2) * 9.0
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + yOsc, fs.center.z);
+            } else if (choreo === 'meteor_dive') {
+              // Opposite diagonal rocket ascent into twin fiery comet arcs crashing together!
+              const arc = p < 0.58 ? p / 0.58 : 1;
+              const dive = p >= 0.58 ? (p - 0.58) / 0.42 : 0;
+              const spread = (1 - dive * dive) * 5.2;
+              const yPos = arc * (mergeY + 2.6) - dive * dive * 4.4;
+              fs.parentARig.root.position.set(-spread, yPos, spread * 0.45);
+              fs.parentBRig.root.position.set(spread, yPos, -spread * 0.45);
+              fs.haloMesh.position.y = Math.max(1.2, yPos);
+              fs.haloMesh.rotation.set(t * 4.2, t * 2.8, Math.PI * 0.25);
+              fs.haloMesh.scale.setScalar(0.85 + arc * 1.1 - dive * 0.4);
+              bMat.opacity = dive > 0.2 ? 0.6 : arc * 0.16;
+              fs.orbs.forEach((orb, idx) => {
+                const trail = (idx / fs.orbs.length) * 0.7;
+                const sign = idx % 2 === 0 ? -1 : 1;
+                orb.position.set(
+                  sign * (spread + trail * 2.6),
+                  yPos + trail * (dive > 0 ? 3.2 : -1.8),
+                  sign * -0.45 * (spread + trail * 1.8)
+                );
+                orb.rotation.set(t * 6, idx, t * 4);
+              });
+              const camAng = -0.35 + p * 1.5;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * (12.8 - dive * 3.8),
+                fs.center.y + 1.8 + yPos * 0.42,
+                fs.center.z + Math.cos(camAng) * (12.8 - dive * 3.8)
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + Math.max(2.0, yPos), fs.center.z);
+            } else if (choreo === 'seraph_ascension') {
+              // Graceful winged ascent straight upward while halos & starlight shards bloom outward!
+              const rise = THREE.MathUtils.smoothstep(p, 0, 1) * (mergeY + 1.4);
+              const sep = Math.max(0, 1 - p * 1.15) * 2.8;
+              fs.parentARig.root.position.set(-sep, rise, Math.sin(p * Math.PI) * 0.8);
+              fs.parentBRig.root.position.set(sep, rise, -Math.sin(p * Math.PI) * 0.8);
+              fs.haloMesh.position.y = rise + 1.8;
+              fs.haloMesh.rotation.set(Math.PI * 0.5, 0, t * 1.8);
+              fs.haloMesh.scale.setScalar(1.2 + Math.sin(p * Math.PI) * 0.9);
+              bMat.opacity = 0.25 + p * 0.45;
+              fs.orbs.forEach((orb, idx) => {
+                const layer = idx % 3;
+                const a = t * (1.8 + layer * 0.7) + (idx / fs.orbs.length) * Math.PI * 2;
+                const r = 1.8 + layer * 1.15 + Math.sin(p * Math.PI) * 0.8;
+                orb.position.set(Math.cos(a) * r, rise - 1.2 + layer * 1.6, Math.sin(a) * r);
+                orb.rotation.set(t * 2, t * 2, idx);
+              });
+              const camAng = p * Math.PI * 1.1;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * (10.4 - p * 1.8),
+                fs.center.y + 1.4 + rise * 0.65,
+                fs.center.z + Math.cos(camAng) * (10.4 - p * 1.8)
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + rise + 0.4, fs.center.z);
+            } else if (choreo === 'abyssal_maelstrom') {
+              // Sinking whirlpool vortex that compresses deep before rocketing upward in a geyser burst!
+              const sinkPhase = p < 0.6 ? p / 0.6 : 1;
+              const erupt = p >= 0.6 ? (p - 0.6) / 0.4 : 0;
+              const spin = p * p * 26;
+              const sep = (1 - sinkPhase * 0.68) * 3.8 * (1 - erupt * 0.9);
+              const yPos = Math.max(0.6, 3.8 - sinkPhase * 2.6 + erupt * (mergeY + 0.6));
+              fs.parentARig.root.position.set(Math.cos(spin) * sep, yPos, Math.sin(spin) * sep);
+              fs.parentBRig.root.position.set(-Math.cos(spin) * sep, yPos, -Math.sin(spin) * sep);
+              fs.haloMesh.position.y = 0.8 + erupt * (mergeY - 1.0);
+              fs.haloMesh.rotation.set(Math.PI * 0.5, 0, -t * 6.5);
+              fs.haloMesh.scale.setScalar(1.8 - sinkPhase * 0.9 + erupt * 1.1);
+              bMat.opacity = erupt > 0 ? 0.55 * erupt : 0.14;
+              fs.orbs.forEach((orb, idx) => {
+                const band = idx / fs.orbs.length;
+                const a = -t * 4.6 + band * Math.PI * 8;
+                const r = (0.8 + (1 - band) * 3.6) * (erupt > 0 ? 1 + erupt * 0.65 : 1 - sinkPhase * 0.25);
+                orb.position.set(Math.cos(a) * r, 0.5 + band * (erupt > 0 ? mergeY + 2.2 : 3.2), Math.sin(a) * r);
+                orb.rotation.set(t * 3, idx, t * 2);
+              });
+              const camAng = Math.PI * 0.5 + p * Math.PI * 1.9;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * (10.6 - erupt * 2.1),
+                fs.center.y + 4.4 - sinkPhase * 1.6 + erupt * 2.8,
+                fs.center.z + Math.cos(camAng) * (10.6 - erupt * 2.1)
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + yPos, fs.center.z);
+            } else if (choreo === 'chrono_mirror') {
+              // Crisp stop-motion clockwork rings + mirror-image phasing right through each other!
+              const phaseStep = Math.sin(p * Math.PI * 3);
+              const sep = (1 - Math.pow(p, 1.4)) * 3.4 * Math.sign(phaseStep || 1) * (0.4 + Math.abs(phaseStep) * 0.6);
+              const yPos = 1.6 + THREE.MathUtils.smoothstep(p, 0, 0.7) * (mergeY - 1.6);
+              fs.parentARig.root.position.set(sep, yPos, 0);
+              fs.parentBRig.root.position.set(-sep, yPos, 0);
+              fs.haloMesh.position.y = yPos;
+              // Crisp stepped clock-hand rotation
+              const stepped = Math.floor(t * 6) * (Math.PI / 6);
+              fs.haloMesh.rotation.set(Math.PI * 0.22, stepped, 0);
+              fs.haloMesh.scale.setScalar(1.25 + Math.cos(p * Math.PI * 2) * 0.55);
+              bMat.opacity = 0.22 + Math.abs(phaseStep) * 0.22;
+              fs.orbs.forEach((orb, idx) => {
+                const a = (idx / fs.orbs.length) * Math.PI * 2 + stepped * (idx % 2 === 0 ? 1 : -1);
+                const r = idx % 2 === 0 ? 3.2 : 4.3;
+                orb.position.set(Math.cos(a) * r, yPos + Math.sin(a) * 2.4, Math.sin(a) * r * 0.25);
+                orb.rotation.set(stepped, stepped * 0.5, 0);
+              });
+              const camAng = p * Math.PI * 0.85 - Math.PI * 0.25;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * 9.8,
+                fs.center.y + yPos + 0.6,
+                fs.center.z + Math.cos(camAng) * 9.8
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + yPos, fs.center.z);
+            } else {
+              // double_helix (classic ascending twin helix with glowing beam pillar)
+              const sep = (1 - THREE.MathUtils.smoothstep(p, 0.22, 1)) * 2.9;
+              const spin = p * p * 18;
+              fs.parentARig.root.position.set(Math.cos(spin) * sep, lift, Math.sin(spin) * sep);
+              fs.parentBRig.root.position.set(-Math.cos(spin) * sep, lift, -Math.sin(spin) * sep);
+              fs.haloMesh.position.y = 1.8 + lift * 0.92;
+              fs.haloMesh.rotation.set(t * 3.1, t * 6.2, fs.ringTiltZ);
+              fs.haloMesh.scale.setScalar(0.9 + p * 0.85);
+              bMat.opacity = p * 0.38;
+              fs.orbs.forEach((orb, idx) => {
+                const arm = idx % 2 === 0 ? 0 : Math.PI;
+                const a = orbAngleBase * 2.5 + arm + (idx / fs.orbs.length) * Math.PI * 2;
+                const r = (1 - p * 0.62) * 3.8;
+                orb.position.set(Math.cos(a) * r, lift + Math.sin(t * 5.2 + idx * 1.1) * 1.8, Math.sin(a) * r);
+                orb.rotation.set(t * 3, idx, 0);
+              });
+              const camAng = Math.PI * 0.75 + p * Math.PI * 2.4;
+              const camDist = 9.2 - p * 2.4;
+              const camHeight = p < 0.5 ? 2.8 + lift * 0.35 : 3.6 + lift * 0.78;
+              this.rig.camera.position.set(
+                fs.center.x + Math.sin(camAng) * camDist,
+                fs.center.y + camHeight,
+                fs.center.z + Math.cos(camAng) * camDist
+              );
+              this.rig.camera.lookAt(fs.center.x, fs.center.y + lift + 0.9, fs.center.z);
+            }
+
+            fs.parentARig.root.rotation.y += dt * 4.2;
+            fs.parentBRig.root.rotation.y -= dt * 4.2;
             animatePalRig(fs.parentARig, 2, true, false, t * 4.5);
             animatePalRig(fs.parentBRig, 2, true, false, t * 4.5 + 0.7);
-            fs.haloMesh.position.y = 1.8 + lift * 0.92;
-            fs.haloMesh.rotation.y = t * 6.2;
-            fs.haloMesh.rotation.x = t * 3.1;
-            fs.haloMesh.scale.setScalar(0.9 + p * 0.85);
-            fs.ringMesh.scale.setScalar(1.35 + Math.sin(t * 11) * 0.26);
-            fs.orbs.forEach((orb, idx) => {
-              const arm = idx % 2 === 0 ? 0 : Math.PI;
-              const a = orbAngleBase * 2.5 + arm + (idx / fs.orbs.length) * Math.PI * 2;
-              const r = (1 - p * 0.62) * 3.8;
-              orb.position.set(Math.cos(a) * r, lift + Math.sin(t * 5.2 + idx * 1.1) * 1.8, Math.sin(a) * r);
-            });
-            const camAng = Math.PI * 0.75 + p * Math.PI * 2.4;
-            const camDist = 9.2 - p * 2.4;
-            const camHeight = p < 0.5 ? 2.8 + lift * 0.35 : 3.6 + lift * 0.78;
-            this.rig.camera.position.set(
-              fs.center.x + Math.sin(camAng) * camDist,
-              fs.center.y + camHeight,
-              fs.center.z + Math.cos(camAng) * camDist
-            );
-            this.rig.camera.lookAt(fs.center.x, fs.center.y + lift + 0.9, fs.center.z);
+            fs.ringMesh.scale.setScalar(1.35 + Math.sin(t * 11) * 0.28);
           } else if (t < 4.7) {
-            // Phase 3: Blinding white-gold merge flash, close-up impact punch & giant shockwave ring!
+            // Phase 3: Style-colored merge flash, shockwave & beam pillar ignition!
             const p = (t - 4.0) / 0.7;
             if (!fs.mergedSoundPlayed) {
               fs.mergedSoundPlayed = true;
               soundFX.playLevelUp();
-              this.cameraShakeTimer = 0.45;
+              this.cameraShakeTimer = choreo === 'sky_slam' || choreo === 'lightning_clash' ? 0.6 : 0.45;
               fs.parentARig.root.visible = false;
               fs.parentBRig.root.visible = false;
               fs.resultRig.root.visible = true;
             }
-            fs.resultRig.root.position.set(0, 6.8, 0);
+            const burstY = choreo === 'sky_slam' ? 6.0 : choreo === 'eclipse_merge' ? 4.8 : mergeY;
+            fs.resultRig.root.position.set(0, burstY, 0);
             fs.resultRig.root.rotation.y = t * 7.5;
             const fMat = fs.flashRing.material as THREE.MeshBasicMaterial;
             fMat.opacity = Math.max(0, 1 - p);
-            fs.flashRing.scale.setScalar(1.2 + p * 12.0);
+            fs.flashRing.position.y = burstY;
+            fs.flashRing.scale.setScalar(1.2 + p * (choreo === 'sky_slam' || choreo === 'meteor_dive' ? 16.5 : 12.5));
+            const s2Mat = fs.shockRing2.material as THREE.MeshBasicMaterial;
+            s2Mat.opacity = Math.max(0, (1 - p) * 0.85);
+            fs.shockRing2.position.y = burstY;
+            fs.shockRing2.rotation.z = t * 5.5;
+            fs.shockRing2.scale.setScalar(1.0 + p * 10.5);
+            bMat.opacity = Math.max(0, (1 - p) * 0.85);
             fs.orbs.forEach((orb, idx) => {
               const a = (idx / fs.orbs.length) * Math.PI * 2;
-              const r = p * 9.0;
-              orb.position.set(Math.cos(a) * r, 6.8 + Math.sin(idx * 1.4) * p * 3.6, Math.sin(a) * r);
+              const r = p * 9.5;
+              orb.position.set(Math.cos(a) * r, burstY + Math.sin(idx * 1.4) * p * 3.8, Math.sin(a) * r);
             });
             const punchAng = Math.PI * 3.15 + p * 0.35;
             const punchR = 6.8 + p * 2.2;
             this.rig.camera.position.set(
               fs.center.x + Math.sin(punchAng) * punchR,
-              fs.center.y + 7.2 + Math.sin(p * Math.PI) * 1.1,
+              fs.center.y + burstY + 0.5 + Math.sin(p * Math.PI) * 1.1,
               fs.center.z + Math.cos(punchAng) * punchR
             );
-            this.rig.camera.lookAt(fs.center.x, fs.center.y + 6.8, fs.center.z);
+            this.rig.camera.lookAt(fs.center.x, fs.center.y + burstY, fs.center.z);
           } else if (t < fs.duration) {
-            // Phase 4: Heroic low-angle reveal orbit as the fused beast descends in radiant halo!
+            // Phase 4: Single clean heroic low-angle reveal orbit as fused beast descends!
             const p = (t - 4.7) / (fs.duration - 4.7);
             const drop = THREE.MathUtils.smoothstep(p, 0, 0.72);
-            const ry = (1 - drop) * 6.8;
+            const startY = choreo === 'sky_slam' ? 6.0 : choreo === 'eclipse_merge' ? 4.8 : mergeY;
+            const ry = (1 - drop) * startY;
             fs.resultRig.root.position.set(0, ry, 0);
             fs.resultRig.root.rotation.y = (1 - drop) * 4.8 + p * 0.85;
             animatePalRig(fs.resultRig, 0, false, false, t * 2);
             fs.haloMesh.position.y = ry + 1.3;
-            fs.haloMesh.rotation.y = t * 2.4;
+            fs.haloMesh.rotation.set(fs.ringTiltX, t * 2.4, fs.ringTiltZ);
             fs.haloMesh.scale.setScalar(1.3 - p * 0.35);
+            bMat.opacity = Math.max(0, (1 - p) * 0.28);
             fs.orbs.forEach((orb, idx) => {
               const a = t * 2.0 + (idx / fs.orbs.length) * Math.PI * 2;
               const r = 3.0 + Math.sin(t * 2.2 + idx) * 0.45;
               orb.position.set(Math.cos(a) * r, ry + 0.85 + (idx % 4) * 0.65, Math.sin(a) * r);
+              orb.rotation.set(t * 2, idx, 0);
             });
             const revAng = Math.PI * 3.5 + p * Math.PI * 0.65;
             this.rig.camera.position.set(
-              fs.center.x + Math.sin(revAng) * (8.6 + p * 1.4),
-              fs.center.y + Math.max(2.1, ry + 1.2),
-              fs.center.z + Math.cos(revAng) * (8.6 + p * 1.4)
+              fs.center.x + Math.sin(revAng) * (8.4 - p * 1.1),
+              fs.center.y + Math.max(2.1, ry + 1.25),
+              fs.center.z + Math.cos(revAng) * (8.4 - p * 1.1)
             );
             this.rig.camera.lookAt(fs.center.x, fs.center.y + ry + 1.2, fs.center.z);
-            const camAng = Math.PI * 0.15 + p * Math.PI * 0.55;
-            this.rig.camera.position.set(
-              fs.center.x + Math.sin(camAng) * (8.5 - p * 1.6),
-              fs.center.y + 2.8 + ry * 0.6,
-              fs.center.z + Math.cos(camAng) * (8.5 - p * 1.6)
-            );
-            this.rig.camera.lookAt(fs.center.x, fs.center.y + ry + 1.3, fs.center.z);
           } else {
-            // Cutscene complete: restore control & sync the newly colored fused Pal into the world!
+            // Cutscene complete: restore control & announce new powers!
             const resultName = fs.resultName;
             const resultLevel = fs.resultLevel;
             const resultStars = fs.resultStars;
             const bonus = fs.levelBonus;
-            this.rig.scene.remove(fs.group);
-            this.fusionScene = null;
-            this.player.setCutscenePose(false);
+            const styleTitle = fs.styleTitle;
+            this.clearFusionScene();
             this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
             const workers = this.state.pals.filter((p) => p.slot === 'base');
             this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
             if (this.activeSquadUids.length > 0) this.syncActiveSquadToAI();
             this.showBanner(
-              `Fusion Complete! ${resultName} · Lv.${resultLevel} (+${bonus} Lv · ${resultStars}★) with a unique color!`
+              `Fusion Complete! ${resultName} (${styleTitle}) · Lv.${resultLevel} (+${bonus} Lv · ${resultStars}★) with new skills & powers!`
             );
             this.persistState();
             this.emitHudSnapshot();
+          }
+        }
+
+        // Dynamic 3-phase cinematic camera & live power VFX for King Boss Ultimates
+        if (this.bossCinematic) {
+          this.updateBossCinematicVisuals(baseDt);
+          const bc = this.bossCinematic;
+          const ev = bc.event;
+          const boss = this.palAI.getWorldPalByUid(ev.bossUid);
+          const bossPos = boss ? boss.pos : ev.bossPos;
+          const dirX = ev.targetPos.x - bossPos.x;
+          const dirZ = ev.targetPos.z - bossPos.z;
+          const dirLen = Math.max(0.01, Math.hypot(dirX, dirZ));
+          const sideX = -dirZ / dirLen;
+          const sideZ = dirX / dirLen;
+
+          if (bc.timer < bc.chargeDuration) {
+            // Phase 1: Heroic low-to-high sweep closing in on the boss + forming power orb
+            const p = THREE.MathUtils.clamp(bc.timer / Math.max(0.05, bc.chargeDuration), 0, 1);
+            const ease = 1 - Math.pow(1 - p, 2);
+            const baseAng = Math.atan2(ev.targetPos.x - bossPos.x, ev.targetPos.z - bossPos.z);
+            const orbitAng = baseAng + (p - 0.5) * 1.15;
+            const dist = 12.2 - ease * 3.8;
+            this._bossCamGoal.set(
+              bossPos.x + Math.sin(orbitAng) * dist,
+              bossPos.y + 1.8 + ease * 3.6,
+              bossPos.z + Math.cos(orbitAng) * dist
+            );
+            this._bossCamLook.copy(bc.powerPos).lerp(bossPos, 0.32);
+            this._bossCamLook.y += 1.1;
+            const groundY = this.world.getGroundHeight(this._bossCamGoal.x, this._bossCamGoal.z);
+            if (this._bossCamGoal.y < groundY + 1.35) this._bossCamGoal.y = groundY + 1.35;
+            this.rig.camera.position.lerp(this._bossCamGoal, Math.min(1, baseDt * 7.0));
+            this.rig.camera.lookAt(this._bossCamLook);
+          } else if (bc.timer < bc.launchEnd) {
+            // Phase 2: Fast whip-pan tracking alongside & behind the traveling power straight toward target!
+            const lp = THREE.MathUtils.clamp(
+              (bc.timer - bc.chargeDuration) / Math.max(0.05, bc.launchEnd - bc.chargeDuration),
+              0,
+              1
+            );
+            this._bossCamGoal.set(
+              bc.powerPos.x - (dirX / dirLen) * (7.5 - lp * 1.5) + sideX * (4.6 - lp * 1.2),
+              bc.powerPos.y + 2.8 + Math.sin(lp * Math.PI) * 1.4,
+              bc.powerPos.z - (dirZ / dirLen) * (7.5 - lp * 1.5) + sideZ * (4.6 - lp * 1.2)
+            );
+            const groundY = this.world.getGroundHeight(this._bossCamGoal.x, this._bossCamGoal.z);
+            if (this._bossCamGoal.y < groundY + 1.6) this._bossCamGoal.y = groundY + 1.6;
+            this._bossCamLook.copy(ev.targetPos).lerp(bc.powerPos, 0.45);
+            this._bossCamLook.y += 1.2;
+            this.rig.camera.position.lerp(this._bossCamGoal, Math.min(1, baseDt * 9.5));
+            this.rig.camera.lookAt(this._bossCamLook);
+          } else {
+            // Phase 3: Dramatic impact pullback showing shockwave rings & sky flash column
+            const ip = THREE.MathUtils.clamp(
+              (bc.timer - bc.launchEnd) / Math.max(0.05, bc.totalDuration - bc.launchEnd),
+              0,
+              1
+            );
+            const pullDist = 11.5 + ip * 7.5;
+            this._bossCamGoal.set(
+              ev.targetPos.x - (dirX / dirLen) * pullDist + sideX * 5.2,
+              ev.targetPos.y + 5.2 + ip * 3.8,
+              ev.targetPos.z - (dirZ / dirLen) * pullDist + sideZ * 5.2
+            );
+            const shake = (1 - ip) * 0.45;
+            this._bossCamGoal.x += Math.sin(bc.timer * 48) * shake;
+            this._bossCamGoal.y += Math.cos(bc.timer * 42) * shake;
+            const groundY = this.world.getGroundHeight(this._bossCamGoal.x, this._bossCamGoal.z);
+            if (this._bossCamGoal.y < groundY + 2.0) this._bossCamGoal.y = groundY + 2.0;
+            this._bossCamLook.set(ev.targetPos.x, ev.targetPos.y + 2.2, ev.targetPos.z);
+            this.rig.camera.position.lerp(this._bossCamGoal, Math.min(1, baseDt * 6.5));
+            this.rig.camera.lookAt(this._bossCamLook);
           }
         }
 
@@ -5174,6 +6262,7 @@ export class AetherGameEngine {
         this.completedFirstPalboxBanner = true;
         const workers = this.state.pals.filter((p) => p.slot === 'base');
         this.palAI.syncBaseWorkers(workers, palboxPos);
+        this.palAI.evictForeignPalsFromBase(palboxPos, this.world);
         this.showMissionBanner(
           'completed',
           'Completed',
@@ -5471,9 +6560,10 @@ export class AetherGameEngine {
         this.player.cameraPitch
       );
       this.baseBuilder.updateDemolishHighlight(
-        this.demolishMode && this.phase === 'playing',
+        (this.demolishMode || this.paintMode) && this.phase === 'playing',
         this.rig.camera,
-        28
+        28,
+        this.paintMode ? (this.buildDefaultColor ?? '#38bdf8') : null
       );
 
       // Grand Grotto state is derived from position (robust against saves/respawns); keeps it
@@ -5595,7 +6685,9 @@ export class AetherGameEngine {
             p.healTimerSec = undefined;
             p.healTotalSec = undefined;
           }
-          this.palAI.syncCompanionStats(p);
+          if (this.activeSquadUids.includes(p.uid)) {
+            this.palAI.syncCompanionStats(p);
+          }
         }
         if (p.slot === 'box' && p.hp <= 0) {
           p.reviveTimerSec = Math.max(0, (p.reviveTimerSec ?? 600) - dt);
@@ -5635,11 +6727,14 @@ export class AetherGameEngine {
             this.outOfCombatTimer = 0;
             const defense = this.getPlayerDefense();
             let finalDmg = Math.max(10, Math.round(dmg * (100 / (100 + defense * 2.2))));
-            if (!attackerMeta?.isAlpha && (attackerMeta?.level ?? 1) <= 10) {
+            if (attackerMeta?.pctMaxHpDamage) {
+              const playerMax = Math.max(100, this.playerMaxHp);
+              finalDmg = Math.max(finalDmg, Math.round(playerMax * attackerMeta.pctMaxHpDamage));
+            } else if (!attackerMeta?.isAlpha && (attackerMeta?.level ?? 1) <= 10) {
               finalDmg = THREE.MathUtils.clamp(finalDmg, 45, 55);
             }
             if (this.player.isGuarding) {
-              finalDmg = Math.max(6, Math.round(finalDmg * 0.3));
+              finalDmg = Math.max(6, Math.round(finalDmg * (attackerMeta?.pctMaxHpDamage ? 0.55 : 0.3)));
               this.palAI.addDamagePopup(this.player.position, 'BLOCKED!', '#38bdf8', 0.95);
             }
             if (this.shield > 0) {
@@ -5650,7 +6745,12 @@ export class AetherGameEngine {
             this.playerIFrameTimer = 0.6;
             this.playerHp = Math.max(0, this.playerHp - finalDmg);
             if (finalDmg > 0) {
-              this.palAI.addDamagePopup(this.player.position, `-${finalDmg}`, '#fb7185', 1.08);
+              this.palAI.addDamagePopup(
+                this.player.position,
+                attackerMeta?.pctMaxHpDamage ? `-${finalDmg} ULTIMATE!` : `-${finalDmg}`,
+                attackerMeta?.pctMaxHpDamage ? '#facc15' : '#fb7185',
+                attackerMeta?.pctMaxHpDamage ? 1.32 : 1.08
+              );
             }
             soundFX.playHit(false);
             if (this.playerHp <= 0) {
@@ -5705,8 +6805,10 @@ export class AetherGameEngine {
       }
     }
 
-    this.rig.tickShadowThrottle();
-    this.rig.renderer.render(this.rig.scene, this.rig.camera);
+    if (this.phase !== 'title') {
+      this.rig.tickShadowThrottle();
+      this.rig.renderer.render(this.rig.scene, this.rig.camera);
+    }
 
     // Rotating auto-hiding gameplay hint cycle: visible 6.5s, hidden 16.5s (23s total cycle)
     if (this.phase === 'playing' && !this.introActive) {
@@ -5717,9 +6819,9 @@ export class AetherGameEngine {
       }
     }
 
-    this.hudEmitTimer += dt;
-    const hudInterval = this.fusionScene
-      ? 0.05
+    this.hudEmitTimer += baseDt;
+    const hudInterval = this.fusionScene || this.bossCinematic
+      ? 0.055
       : this.captureWobbles.length > 0
       ? 0.06
       : this.buildMode || this.demolishMode
@@ -6107,6 +7209,13 @@ export class AetherGameEngine {
     const demolishTargetName = demolishCand
       ? BUILD_PIECES.find((b) => b.id === demolishCand.pieceId)?.name ?? null
       : null;
+    const paintCand =
+      this.paintMode && this.phase === 'playing'
+        ? this.baseBuilder.getDemolishTarget()
+        : null;
+    const paintTargetName = paintCand
+      ? BUILD_PIECES.find((b) => b.id === paintCand.pieceId)?.name ?? null
+      : null;
 
     const targetPal =
       this.phase === 'playing'
@@ -6435,6 +7544,9 @@ export class AetherGameEngine {
       buildValid: this.baseBuilder.previewValid,
       buildInvalidReason: this.baseBuilder.previewInvalidReason,
       buildRotDeg: (((Math.round((this.baseBuilder.previewRotY * 180) / Math.PI)) % 360) + 360) % 360,
+      buildDefaultColor: this.buildDefaultColor,
+      paintMode: this.paintMode,
+      paintTargetName,
       demolishMode: this.demolishMode,
       demolishTargetName,
       demolishTargetScreen,
@@ -6580,11 +7692,15 @@ export class AetherGameEngine {
           level: near.level,
           workStatus: near.workStatus,
           order: near.order,
+          fusionColorHex: inst?.fusionColorHex,
+          fusionStyleId: inst?.fusionStyleId,
+          fusionSecondaryElement: inst?.fusionSecondaryElement,
         };
       })(),
       fusionCinematic: this.fusionScene
         ? (() => {
-            const t = this.fusionScene.timer;
+            const fs = this.fusionScene;
+            const t = fs.timer;
             const phase: 'ground' | 'rise_orbit' | 'flash_merge' | 'descend_reveal' =
               t < 1.5
                 ? 'ground'
@@ -6603,14 +7719,44 @@ export class AetherGameEngine {
               active: true,
               phase,
               flashOpacity,
-              parentAName: this.fusionScene.parentAName,
-              parentBName: this.fusionScene.parentBName,
-              resultName: this.fusionScene.resultName,
-              resultLevel: this.fusionScene.resultLevel,
-              resultStars: this.fusionScene.resultStars,
-              resultColor: this.fusionScene.resultColor,
+              parentAName: fs.parentAName,
+              parentBName: fs.parentBName,
+              resultName: fs.resultName,
+              resultLevel: fs.resultLevel,
+              resultStars: fs.resultStars,
+              resultColor: fs.resultColor,
+              accentColor: fs.accentColor,
+              impactColor: fs.impactColor,
+              styleTitle: fs.styleTitle,
+              choreo: fs.choreo,
+              choreoLabel: fs.choreoLabel,
+              primaryElement: fs.primaryElement,
+              secondaryElement: fs.secondaryElement,
+              newSkillNames: fs.newSkillNames,
             };
           })()
+        : null,
+      bossCinematic: this.bossCinematic
+        ? {
+            active: true,
+            bossName: this.bossCinematic.event.bossName,
+            skillName: this.bossCinematic.event.skillName,
+            element: this.bossCinematic.event.element,
+            primaryHex: this.bossCinematic.event.power.primaryHex,
+            secondaryHex: this.bossCinematic.event.power.secondaryHex,
+            coreHex: this.bossCinematic.event.power.coreHex,
+            phase:
+              this.bossCinematic.timer < this.bossCinematic.chargeDuration
+                ? 'charge'
+                : this.bossCinematic.timer < this.bossCinematic.launchEnd
+                ? 'launch'
+                : 'impact',
+            progress: THREE.MathUtils.clamp(
+              this.bossCinematic.timer / Math.max(0.1, this.bossCinematic.totalDuration),
+              0,
+              1
+            ),
+          }
         : null,
       bossCaveGateInfo: this.pendingBossCavePrompt
         ? this.getBossCaveGateInfo(this.pendingBossCavePrompt)

@@ -2,9 +2,9 @@
 
 @layer base {
   :root {
-    --font-display: 'Chakra Petch', sans-serif;
-    --font-body: 'Plus Jakarta Sans', sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-body: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   }
 
   html,
@@ -59,3 +59,25 @@
   width: 0;
   height: 0;
 }
+
+@keyframes bossLetterboxIn {
+  0% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.boss-bar-top {
+  transform-origin: top center;
+  animation: bossLetterboxIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.boss-bar-bottom {
+  transform-origin: bottom center;
+  animation: bossLetterboxIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+

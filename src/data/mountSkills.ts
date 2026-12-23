@@ -740,8 +740,27 @@ export function getMountedSkillsForSpecies(
 export function getMountedSkillsForPal(pal: PalInstance): MountSkillSpec[] {
   const base = getMountedSkillsForSpecies(pal.speciesId, pal.level);
   const fStyle = resolveFusionStyle(pal.fusionStyleId, pal.fusionColorHex, pal.speciesId);
+  if (!fStyle && (!pal.fusionUniqueSkills || pal.fusionUniqueSkills.length === 0)) return base;
+
+  // Use each fused Pal's freshly forged unique skills across mount slots [1]-[3]!
+  if (pal.fusionUniqueSkills && pal.fusionUniqueSkills.length > 0) {
+    return base.map((sk, idx) => {
+      const fsk = pal.fusionUniqueSkills?.[idx];
+      if (!fsk) return sk;
+      return {
+        id: fsk.id,
+        name: fsk.name,
+        element: fsk.element,
+        power: fsk.power,
+        cooldownSec: Math.max(0.85, fsk.ct * 0.65),
+        pattern: fsk.pattern,
+        colorHex: idx === 0 ? pal.fusionColorHex || fsk.colorHex : fsk.colorHex,
+        summary: fsk.summary,
+      };
+    });
+  }
+
   if (!fStyle) return base;
-  // Every Fusion unlocks a unique signature power, color, and upgraded element on ride!
   return base.map((sk, idx) => {
     if (idx === 0) {
       return {

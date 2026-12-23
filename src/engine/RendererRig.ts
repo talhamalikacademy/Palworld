@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { QualityLevel } from '../types/aether';
 
 export function detectSoftwareWebGL(): boolean {
@@ -44,7 +43,6 @@ export class RendererRig {
     uSunDir: { value: THREE.Vector3 };
     uCloudTint: { value: THREE.Color };
   };
-  private pmremTex: THREE.Texture;
   private fog: THREE.FogExp2;
   private quality: QualityLevel = 'high';
   private adaptiveScale = 1.0;
@@ -58,64 +56,67 @@ export class RendererRig {
   public timeOfDayLabel = 'Day';
 
   private readonly _sunDir = new THREE.Vector3();
-  private readonly _cNightSun = new THREE.Color(0x162447);
-  private readonly _cDaySun = new THREE.Color(0xfff1d4);
-  private readonly _cNightHemi = new THREE.Color(0x0c162e);
-  private readonly _cDayHemi = new THREE.Color(0xbce0ff);
-  private readonly _nightZenith = new THREE.Color(0x02040a);
-  private readonly _nightHorizon = new THREE.Color(0x050b18);
-  private readonly _duskHorizon = new THREE.Color(0xf29050);
-  private readonly _dawnHorizon = new THREE.Color(0xffb580);
+  private readonly _cNightSun = new THREE.Color(0x28437a);
+  private readonly _cDaySun = new THREE.Color(0xfff6e2);
+  private readonly _cSunsetSun = new THREE.Color(0xff8a3d);
+  private readonly _cNightHemi = new THREE.Color(0x0a1733);
+  private readonly _cDayHemi = new THREE.Color(0xdcf1ff);
+  private readonly _cSunsetHemi = new THREE.Color(0xffc99e);
+  private readonly _cNightGround = new THREE.Color(0x040812);
+  private readonly _cDayGround = new THREE.Color(0x7aa858);
+  private readonly _cSunsetGround = new THREE.Color(0x4a334d);
+  private readonly _nightZenith = new THREE.Color(0x020512);
+  private readonly _nightHorizon = new THREE.Color(0x071024);
+  private readonly _duskHorizon = new THREE.Color(0xff7f3f);
+  private readonly _dawnHorizon = new THREE.Color(0xffa768);
+  private readonly _sunsetZenith = new THREE.Color(0x3a2c6b);
   private readonly _dayZenithCol = new THREE.Color();
   private readonly _dayHorizonCol = new THREE.Color();
   private readonly _targetZCol = new THREE.Color();
   private readonly _targetHCol = new THREE.Color();
   private readonly _targetCloud = new THREE.Color();
-  private readonly _cDarkCloud = new THREE.Color(0x3a4f78);
+  private readonly _targetSunCol = new THREE.Color();
+  private readonly _targetHemiCol = new THREE.Color();
+  private readonly _targetGroundCol = new THREE.Color();
+  private readonly _cDarkCloud = new THREE.Color(0x1b2742);
+  private readonly _cSunsetCloud = new THREE.Color(0xffb38a);
   private readonly _cWhite = new THREE.Color(0xffffff);
 
   constructor(container: HTMLElement) {
     this.isSoftwareGl = detectSoftwareWebGL();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: false,
       powerPreference: 'high-performance',
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.needsUpdate = false;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-    this.applyQuality('medium');
+    this.applyQuality(this.isSoftwareGl ? 'low' : 'medium');
 
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const horizonHex = 0xc6e9ff;
-    this.fog = new THREE.FogExp2(horizonHex, 0.00024);
+    const horizonHex = 0xc2ecff;
+    this.fog = new THREE.FogExp2(horizonHex, 0.00022);
     this.scene.fog = this.fog;
-
-    // Mandatory studio environment map for crisp metallic/crystal reflections
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.pmremTex = pmrem.fromScene(roomEnv, 0.04).texture;
-    this.scene.environment = this.pmremTex;
-    roomEnv.dispose();
-    pmrem.dispose();
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.28, 2600);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.35, 1500);
 
-    // Warm golden sunlit sky + soft cool mauve-olive ground bounce (matches reference art palette)
-    this.hemiLight = new THREE.HemisphereLight(0xdaf0ff, 0x5d6150, 1.05);
+    // Bright sunlit sky bounce + vivid golden key light (zero expensive PMREM cubemap sampling!)
+    this.hemiLight = new THREE.HemisphereLight(0xeef8ff, 0x769658, 1.48);
     this.scene.add(this.hemiLight);
 
     const sunDir = new THREE.Vector3(0.55, 0.72, 0.42).normalize();
-    this.sunLight = new THREE.DirectionalLight(0xfff2d8, 2.45);
+    this.sunLight = new THREE.DirectionalLight(0xfff7e2, 2.75);
     this.sunLight.position.copy(sunDir).multiplyScalar(140);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(512, 512);
@@ -141,13 +142,13 @@ export class RendererRig {
     // Custom GLSL Atmospheric Sky Dome
     this.skyUniforms = {
       uTime: { value: 0 },
-      uZenithColor: { value: new THREE.Color(0x1f6fd4) },
+      uZenithColor: { value: new THREE.Color(0x1678f2) },
       uHorizonColor: { value: new THREE.Color(horizonHex) },
       uSunDir: { value: sunDir.clone() },
       uCloudTint: { value: new THREE.Color(0xffffff) },
     };
 
-    const skyGeo = new THREE.SphereGeometry(2000, 18, 12);
+    const skyGeo = new THREE.SphereGeometry(1350, 14, 10);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -217,17 +218,13 @@ export class RendererRig {
             sky += vec3(0.85, 0.92, 1.0) * smoothstep(0.9945, 0.999, starVal) * starFade * twinkle * 0.95;
           }
 
-          // Layered realistic cumulus cloud deck above horizon
-          if (dir.y > 0.015) {
-            vec2 uv = dir.xz / (dir.y + 0.19);
-            float cBase = fbm(uv * 0.95 + vec2(uTime * 0.006, uTime * 0.003));
-            float cDetail = fbm(uv * 2.3 - vec2(uTime * 0.011, 0.0));
-            float c = cBase * 0.72 + cDetail * 0.28;
-            float cloudMask = smoothstep(0.49, 0.76, c) * smoothstep(0.015, 0.20, dir.y);
-            vec3 cloudShadow = mix(uHorizonColor * 0.72, uCloudTint * 0.78, 0.5);
-            vec3 cloudLit = uCloudTint + vec3(0.08, 0.06, 0.02) * pow(sunDot, 3.0);
-            vec3 cloudCol = mix(cloudShadow, cloudLit, smoothstep(0.45, 0.75, c));
-            sky = mix(sky, cloudCol, cloudMask * 0.68);
+          // Fast single-octave cumulus cloud deck above horizon
+          if (dir.y > 0.02) {
+            vec2 uv = dir.xz / (dir.y + 0.22);
+            float c = noise(uv * 1.15 + vec2(uTime * 0.005, uTime * 0.002));
+            float cloudMask = smoothstep(0.56, 0.82, c) * smoothstep(0.02, 0.20, dir.y);
+            vec3 cloudCol = mix(uHorizonColor * 0.88, uCloudTint, smoothstep(0.52, 0.80, c));
+            sky = mix(sky, cloudCol, cloudMask * 0.56);
           }
 
           gl_FragColor = vec4(sky, 1.0);
@@ -243,26 +240,22 @@ export class RendererRig {
   public applyQuality(q: QualityLevel) {
     this.quality = q;
     if (this.isSoftwareGl) {
-      this.renderer.setPixelRatio(0.85);
+      this.renderer.setPixelRatio(0.75);
       this.renderer.shadowMap.enabled = false;
       return;
     }
     if (q === 'low') {
-      this.renderer.setPixelRatio(Math.min(1, this.adaptiveScale));
+      this.renderer.setPixelRatio(Math.min(0.85, this.adaptiveScale));
       this.renderer.shadowMap.enabled = false;
     } else if (q === 'medium') {
       this.renderer.setPixelRatio(Math.min(1.0, this.adaptiveScale));
+      this.renderer.shadowMap.enabled = false;
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15) * this.adaptiveScale);
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.needsUpdate = true;
       if (this.sunLight && this.sunLight.shadow.mapSize.x !== 512) {
         this.sunLight.shadow.mapSize.set(512, 512);
-        this.sunLight.shadow.map?.dispose();
-        this.sunLight.shadow.map = null;
-      }
-    } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25) * this.adaptiveScale);
-      this.renderer.shadowMap.enabled = true;
-      if (this.sunLight && this.sunLight.shadow.mapSize.x !== 1024) {
-        this.sunLight.shadow.mapSize.set(1024, 1024);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
       }
@@ -427,54 +420,96 @@ export class RendererRig {
     }
     this.skyMesh.visible = true;
 
-    // Pitch-dark atmospheric night (~90% darker than before so Torch/Campfire truly matter!)
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.03, 0.58, dayFactor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.045, 2.25, dayFactor);
-    this.sunLight.color.lerpColors(this._cNightSun, this._cDaySun, dayFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.055, 1.02, dayFactor);
-    this.hemiLight.color.lerpColors(this._cNightHemi, this._cDayHemi, dayFactor);
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.04, 0.82, dayFactor);
+    // Distinct 3-phase realistic lighting: Dark Night -> Warm Amber Sunset/Dawn -> Bright High Full Sun
+    const fullSunFactor = THREE.MathUtils.clamp((sunElev - 0.12) / 0.52, 0, 1);
+    const sunsetFactor = THREE.MathUtils.clamp(twilight * (1 - fullSunFactor * 0.55), 0, 1);
 
-    // Vivid azure-blue sky with sunlit creamy horizon matching the 4 reference images
-    let dayZenith = 0x1d6ed6;
-    let dayHorizon = 0xbbe4fc;
-    let targetFogDensity = this.isNight ? 0.0044 : 0.00038;
+    const targetSunInt =
+      THREE.MathUtils.lerp(0.10, 3.15, dayFactor) *
+      THREE.MathUtils.lerp(1.0, 0.56, sunsetFactor * (1 - fullSunFactor));
+    const targetHemiInt = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.11, 1.52, dayFactor),
+      0.72,
+      sunsetFactor
+    );
+    const targetRimInt = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.04, 0.78, dayFactor),
+      0.44,
+      sunsetFactor
+    );
+    const targetExposure = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.80, 1.26, dayFactor),
+      1.06,
+      sunsetFactor
+    );
+
+    const lerpRate = Math.min(1, Math.max(0.05, dt * 2.4));
+
+    this._targetSunCol
+      .lerpColors(this._cNightSun, this._cDaySun, dayFactor)
+      .lerp(this._cSunsetSun, sunsetFactor * 0.85);
+    this._targetHemiCol
+      .lerpColors(this._cNightHemi, this._cDayHemi, dayFactor)
+      .lerp(this._cSunsetHemi, sunsetFactor * 0.72);
+    this._targetGroundCol
+      .lerpColors(this._cNightGround, this._cDayGround, dayFactor)
+      .lerp(this._cSunsetGround, sunsetFactor * 0.78);
+
+    this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, targetSunInt, lerpRate);
+    this.sunLight.color.lerp(this._targetSunCol, lerpRate);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, targetHemiInt, lerpRate);
+    this.hemiLight.color.lerp(this._targetHemiCol, lerpRate);
+    this.hemiLight.groundColor.lerp(this._targetGroundCol, lerpRate);
+    this.rimLight.intensity = THREE.MathUtils.lerp(this.rimLight.intensity, targetRimInt, lerpRate);
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
+      this.renderer.toneMappingExposure,
+      targetExposure,
+      lerpRate
+    );
+
+    // Vivid azure-blue full-sun sky, rich golden-coral sunset, deep dark navy night
+    let dayZenith = 0x1674f2;
+    let dayHorizon = 0xbbe8ff;
+    let targetFogDensity = this.isNight ? 0.0028 : sunsetFactor > 0.35 ? 0.00052 : 0.00018;
 
     if (biomeOrId === 'cinder' || biomeOrId === 'cinderpeak') {
       dayZenith = 0x3b2c36;
       dayHorizon = 0xd1744d;
-      targetFogDensity = this.isNight ? 0.003 : 0.00065;
+      targetFogDensity = this.isNight ? 0.0026 : 0.0006;
     } else if (biomeOrId === 'frost' || biomeOrId === 'frostcrown') {
       dayZenith = 0x2f6099;
       dayHorizon = 0xbde0f7;
-      targetFogDensity = this.isNight ? 0.0026 : 0.00055;
+      targetFogDensity = this.isNight ? 0.0024 : 0.00048;
     } else if (biomeOrId === 'zephyr' || biomeOrId === 'zephyr_coast' || biomeOrId === 'sky_spires') {
-      dayZenith = 0x1d68c2;
-      dayHorizon = 0xb2ddf5;
-      targetFogDensity = this.isNight ? 0.0024 : 0.00045;
+      dayZenith = 0x1a6ed6;
+      dayHorizon = 0xb2e3ff;
+      targetFogDensity = this.isNight ? 0.0022 : 0.00038;
     } else if (biomeOrId === 'desert' || biomeOrId === 'sunspire_desert') {
       dayZenith = 0x2d6da8;
       dayHorizon = 0xebd1a4;
-      targetFogDensity = this.isNight ? 0.0025 : 0.00052;
+      targetFogDensity = this.isNight ? 0.0024 : 0.00048;
     } else if (biomeOrId === 'jade' || biomeOrId === 'jade_bamboo') {
       dayZenith = 0x195c78;
       dayHorizon = 0x9cd4cc;
-      targetFogDensity = this.isNight ? 0.0028 : 0.00062;
+      targetFogDensity = this.isNight ? 0.0026 : 0.00052;
     } else if (biomeOrId === 'twilight' || biomeOrId === 'twilight_marsh') {
       dayZenith = 0x2f2559;
       dayHorizon = 0x8d72b3;
-      targetFogDensity = this.isNight ? 0.0032 : 0.00072;
+      targetFogDensity = this.isNight ? 0.0030 : 0.00068;
     }
 
     this._dayZenithCol.setHex(dayZenith);
     this._dayHorizonCol.setHex(dayHorizon);
-    this._targetZCol.lerpColors(this._nightZenith, this._dayZenithCol, dayFactor);
+    this._targetZCol
+      .lerpColors(this._nightZenith, this._dayZenithCol, dayFactor)
+      .lerp(this._sunsetZenith, sunsetFactor * 0.58);
     this._targetHCol
       .lerpColors(this._nightHorizon, this._dayHorizonCol, dayFactor)
-      .lerp(h >= 4.5 && h < 10 ? this._dawnHorizon : this._duskHorizon, twilight * 0.42);
-    this._targetCloud.lerpColors(this._cDarkCloud, this._cWhite, dayFactor);
+      .lerp(h >= 4.5 && h < 10 ? this._dawnHorizon : this._duskHorizon, sunsetFactor * 0.78);
+    this._targetCloud
+      .lerpColors(this._cDarkCloud, this._cWhite, dayFactor)
+      .lerp(this._cSunsetCloud, sunsetFactor * 0.65);
 
-    const lerpRate = Math.min(1, Math.max(0.05, dt * 2.4));
     this.skyUniforms.uZenithColor.value.lerp(this._targetZCol, lerpRate);
     this.skyUniforms.uHorizonColor.value.lerp(this._targetHCol, lerpRate);
     this.skyUniforms.uCloudTint.value.lerp(this._targetCloud, lerpRate);
@@ -506,7 +541,6 @@ export class RendererRig {
   }
 
   public dispose() {
-    this.pmremTex.dispose();
     this.skyMesh.geometry.dispose();
     (this.skyMesh.material as THREE.Material).dispose();
     this.renderer.dispose();

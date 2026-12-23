@@ -126,7 +126,7 @@ export function getAnimeEyeTexture(
   const hit = eyeCache.get(key);
   if (hit) return hit;
 
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -488,7 +488,7 @@ export function getAnimeEyeTexture(
 
 export function getTerrainDetailTexture(anisotropy = 4): THREE.CanvasTexture {
   if (cachedTerrainTex) return cachedTerrainTex;
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -559,7 +559,7 @@ export function getTerrainDetailTexture(anisotropy = 4): THREE.CanvasTexture {
 
 export function getTerrainBumpTexture(anisotropy = 4): THREE.CanvasTexture {
   if (cachedTerrainBumpTex) return cachedTerrainBumpTex;
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -826,7 +826,7 @@ export function getStoneRuinTexture(anisotropy = 4): THREE.CanvasTexture {
  */
 export function getCarvedTempleTexture(anisotropy = 4): THREE.CanvasTexture {
   if (cachedCarvedTempleTex) return cachedCarvedTempleTex;
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;

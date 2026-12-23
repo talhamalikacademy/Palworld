@@ -6,7 +6,7 @@ import {
   getContactShadowTexture,
   PalExpression,
 } from './Textures';
-import { resolveFusionStyle } from '../data/fusionStyles';
+import { FusionStyleSpec, resolveFusionStyle } from '../data/fusionStyles';
 
 export type { PalExpression };
 
@@ -43,8 +43,12 @@ export interface PalVisualRig {
   isAlpha: boolean;
   fusionColorHex?: string;
   fusionStyleId?: string;
+  fusionStyleSpec?: FusionStyleSpec;
   fusionVisualGroup?: THREE.Group;
   fusionHalo?: THREE.Mesh;
+  fusionHalo2?: THREE.Mesh;
+  fusionGroundRune?: THREE.Mesh;
+  fusionCrest?: THREE.Group;
   fusionOrbiters?: THREE.Object3D[];
 }
 
@@ -2376,9 +2380,16 @@ function buildDaedream(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: 
     depthWrite: false,
   });
 
-  // Night-glow violet dream aura light so wild/companion Daedream radiates brightly in the dark
-  const nightGlow = new THREE.PointLight(0xe879f9, 2.8, 15, 1.4);
-  nightGlow.position.set(0, 1.0, 0.15);
+  // Zero-cost emissive dream halo mesh (replaces dynamic PointLight to avoid shader recompilations)
+  const nightGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xe879f9,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const nightGlow = new THREE.Mesh(new THREE.SphereGeometry(0.95, 10, 8), nightGlowMat);
+  nightGlow.position.set(0, 0.85, 0.05);
   bodyPivot.add(nightGlow);
 
   // Chubby hovering dark-purple torso
@@ -3461,32 +3472,47 @@ export function applyFusionTintToRig(
   };
   visit(rig.bodyPivot);
 
-  // Replace any prior fusion aura assembly with this fusion's unique 3D crest, halo & orbiters
+  // Dispose and replace any prior fusion aura assembly so repeated fusions never leak GPU memory
   if (rig.fusionVisualGroup) {
+    rig.fusionVisualGroup.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      if (m.material) {
+        if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+        else m.material.dispose();
+      }
+    });
     rig.root.remove(rig.fusionVisualGroup);
+    rig.fusionVisualGroup = undefined;
+    rig.fusionHalo = undefined;
+    rig.fusionHalo2 = undefined;
+    rig.fusionGroundRune = undefined;
+    rig.fusionCrest = undefined;
+    rig.fusionOrbiters = undefined;
   }
+
   if (fStyle) {
     const fGroup = new THREE.Group();
     const haloMat = new THREE.MeshBasicMaterial({
       color: targetCol,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.048, 8, 32), haloMat);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.048, 8, 28), haloMat);
     halo.position.y = 0.95;
     halo.rotation.set(fStyle.ringTiltX, 0, fStyle.ringTiltZ);
     fGroup.add(halo);
 
-    // Secondary accent outer arc for unmistakably distinct silhouette
+    // Secondary counter-spinning accent outer ring
     const halo2 = new THREE.Mesh(
-      new THREE.TorusGeometry(1.42, 0.026, 6, 28),
+      new THREE.TorusGeometry(1.42, 0.026, 6, 24),
       new THREE.MeshBasicMaterial({
         color: accentCol,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.52,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -3494,6 +3520,104 @@ export function applyFusionTintToRig(
     halo2.position.y = 0.95;
     halo2.rotation.set(-fStyle.ringTiltX * 0.7, 0.4, -fStyle.ringTiltZ);
     fGroup.add(halo2);
+
+    // Ground energy rune ring under the fused beast
+    const groundRune = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 1.38, 24),
+      new THREE.MeshBasicMaterial({
+        color: targetCol,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    groundRune.rotation.x = -Math.PI / 2;
+    groundRune.position.y = 0.05;
+    fGroup.add(groundRune);
+
+    // Style-specific 3D crest/accessory so every fusion archetype has a distinct silhouette in the world
+    const crest = new THREE.Group();
+    const crestMat = new THREE.MeshBasicMaterial({
+      color: accentCol,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const crestAltMat = new THREE.MeshBasicMaterial({
+      color: targetCol,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    if (fStyle.crestKind === 'crown') {
+      crest.position.y = 2.05;
+      const spikeGeo = new THREE.ConeGeometry(0.09, 0.42, 4);
+      for (let s = 0; s < 5; s++) {
+        const a = (s / 5) * Math.PI * 2;
+        const sp = new THREE.Mesh(spikeGeo, s % 2 === 0 ? crestMat : crestAltMat);
+        sp.position.set(Math.cos(a) * 0.44, 0.14, Math.sin(a) * 0.44);
+        sp.rotation.z = -Math.cos(a) * 0.32;
+        sp.rotation.x = Math.sin(a) * 0.32;
+        crest.add(sp);
+      }
+    } else if (fStyle.crestKind === 'wings') {
+      crest.position.set(0, 1.15, -0.55);
+      const wingGeo = new THREE.BoxGeometry(0.88, 0.34, 0.06);
+      const leftW = new THREE.Mesh(wingGeo, crestMat);
+      leftW.name = 'fWingL';
+      leftW.position.set(-0.78, 0.25, 0);
+      leftW.rotation.z = 0.42;
+      const rightW = new THREE.Mesh(wingGeo, crestMat);
+      rightW.name = 'fWingR';
+      rightW.position.set(0.78, 0.25, 0);
+      rightW.rotation.z = -0.42;
+      const tipGeo = new THREE.ConeGeometry(0.16, 0.55, 4);
+      const leftTip = new THREE.Mesh(tipGeo, crestAltMat);
+      leftTip.position.set(-0.46, 0.16, 0);
+      leftTip.rotation.z = Math.PI * 0.42;
+      leftW.add(leftTip);
+      const rightTip = new THREE.Mesh(tipGeo, crestAltMat);
+      rightTip.position.set(0.46, 0.16, 0);
+      rightTip.rotation.z = -Math.PI * 0.42;
+      rightW.add(rightTip);
+      crest.add(leftW, rightW);
+    } else if (fStyle.crestKind === 'plates') {
+      crest.position.y = 1.02;
+      const plateGeo = new THREE.OctahedronGeometry(0.22, 0);
+      for (let p = 0; p < 4; p++) {
+        const a = (p / 4) * Math.PI * 2;
+        const pl = new THREE.Mesh(plateGeo, p % 2 === 0 ? crestMat : crestAltMat);
+        pl.scale.set(0.5, 1.5, 1.0);
+        pl.position.set(Math.cos(a) * 1.15, 0.1, Math.sin(a) * 1.15);
+        pl.lookAt(0, 1.02, 0);
+        crest.add(pl);
+      }
+    } else if (fStyle.crestKind === 'rings') {
+      crest.position.y = 1.08;
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.032, 6, 22), crestMat);
+      innerRing.rotation.set(Math.PI * 0.35, 0.4, 0);
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.56, 0.022, 6, 22), crestAltMat);
+      outerRing.rotation.set(-Math.PI * 0.28, -0.5, 0.35);
+      crest.add(innerRing, outerRing);
+    } else {
+      crest.position.y = 1.05;
+      const boltGeo = new THREE.ConeGeometry(0.08, 0.38, 4);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const node = new THREE.Mesh(boltGeo, k % 2 === 0 ? crestMat : crestAltMat);
+        node.position.set(Math.cos(a) * 1.05, 0, Math.sin(a) * 1.05);
+        node.rotation.z = -Math.cos(a) * 0.65;
+        node.rotation.x = Math.sin(a) * 0.65;
+        crest.add(node);
+      }
+    }
+    fGroup.add(crest);
 
     const orbGeo =
       fStyle.orbShape === 'octa'
@@ -3503,7 +3627,7 @@ export function applyFusionTintToRig(
         : fStyle.orbShape === 'box'
         ? new THREE.BoxGeometry(0.24, 0.3, 0.07)
         : fStyle.orbShape === 'torus'
-        ? new THREE.TorusGeometry(0.15, 0.045, 6, 16)
+        ? new THREE.TorusGeometry(0.15, 0.045, 6, 14)
         : new THREE.SphereGeometry(0.15, 8, 6);
 
     const orbMat = new THREE.MeshBasicMaterial({
@@ -3532,11 +3656,112 @@ export function applyFusionTintToRig(
     rig.root.add(fGroup);
     rig.fusionVisualGroup = fGroup;
     rig.fusionHalo = halo;
+    rig.fusionHalo2 = halo2;
+    rig.fusionGroundRune = groundRune;
+    rig.fusionCrest = crest;
     rig.fusionOrbiters = orbiters;
     rig.fusionStyleId = fStyle.id;
+    rig.fusionStyleSpec = fStyle;
   }
 
   rig.fusionColorHex = colorHex;
+}
+
+function animateFusionVisuals(
+  rig: PalVisualRig,
+  time: number,
+  movingSpeed: number,
+  isMoving: boolean,
+  isAttacking: boolean,
+  pace: number,
+  options?: { isDead?: boolean; isSleeping?: boolean; insideSleepPod?: boolean }
+) {
+  if (!rig.fusionVisualGroup) return;
+  const fStyle =
+    rig.fusionStyleSpec ?? resolveFusionStyle(rig.fusionStyleId, rig.fusionColorHex, rig.speciesId);
+  if (!fStyle) return;
+  if (!rig.fusionStyleSpec) rig.fusionStyleSpec = fStyle;
+
+  if (rig.fusionHalo) {
+    rig.fusionHalo.rotation.z = time * fStyle.orbitSpeed * 0.65;
+    rig.fusionHalo.rotation.x = fStyle.ringTiltX + Math.sin(time * 1.8) * 0.18;
+  }
+  if (rig.fusionHalo2) {
+    rig.fusionHalo2.rotation.z = -time * fStyle.orbitSpeed * 0.52;
+    rig.fusionHalo2.rotation.y = time * 0.85;
+  }
+  if (rig.fusionGroundRune) {
+    rig.fusionGroundRune.rotation.z = -time * 0.9;
+    const runePulse = 0.94 + Math.sin(time * 2.8) * 0.08 + (isAttacking ? 0.16 : 0);
+    rig.fusionGroundRune.scale.setScalar(runePulse);
+  }
+  if (rig.fusionCrest) {
+    if (fStyle.crestKind === 'crown') {
+      rig.fusionCrest.rotation.y = time * 1.25;
+      rig.fusionCrest.position.y = 2.02 + Math.sin(time * 2.9) * 0.09;
+    } else if (fStyle.crestKind === 'wings') {
+      const flap = (isAttacking ? 0.52 : isMoving ? 0.34 : 0.16) * Math.sin(time * (isAttacking ? 9.5 : 4.2));
+      const wl = rig.fusionCrest.children[0];
+      const wr = rig.fusionCrest.children[1];
+      if (wl) wl.rotation.z = 0.42 + flap;
+      if (wr) wr.rotation.z = -0.42 - flap;
+    } else if (fStyle.crestKind === 'plates') {
+      rig.fusionCrest.rotation.y = -time * 1.45;
+      rig.fusionCrest.position.y = 1.02 + Math.sin(time * 2.2) * 0.12;
+    } else if (fStyle.crestKind === 'rings') {
+      rig.fusionCrest.rotation.y = time * 1.3;
+      rig.fusionCrest.rotation.x = Math.sin(time * 1.6) * 0.32;
+    } else {
+      rig.fusionCrest.rotation.y = time * (isAttacking ? 4.4 : 2.1);
+      rig.fusionCrest.position.y = 1.05 + Math.sin(time * 3.8) * 0.08;
+    }
+  }
+  if (rig.fusionOrbiters) {
+    for (let i = 0; i < rig.fusionOrbiters.length; i++) {
+      const orb = rig.fusionOrbiters[i];
+      const ph = (orb.userData.phase as number) ?? 0;
+      const a = time * fStyle.orbitSpeed + ph;
+      const r = 1.25 + (fStyle.animStyle === 'pulse' ? Math.sin(time * 4 + ph) * 0.18 : 0);
+      const yOff =
+        fStyle.animStyle === 'wave'
+          ? Math.sin(a * 2) * 0.36
+          : fStyle.animStyle === 'sway'
+          ? Math.cos(a) * 0.42
+          : Math.sin(time * 3 + ph) * 0.18;
+      orb.position.set(Math.cos(a) * r, 0.96 + yOff, Math.sin(a) * r);
+      orb.rotation.y = a * 1.6;
+      orb.rotation.x = fStyle.orbShape === 'cone' ? Math.PI * 0.5 : a * 0.9;
+    }
+  }
+  if (!options?.isDead && !options?.isSleeping && !options?.insideSleepPod) {
+    switch (fStyle.animStyle) {
+      case 'hover':
+        rig.bodyPivot.position.y += 0.14 + Math.sin(time * 2.8) * 0.1;
+        break;
+      case 'pulse':
+        rig.bodyPivot.scale.multiplyScalar(1 + Math.sin(time * 4.2) * 0.03);
+        break;
+      case 'jitter':
+        if (isAttacking || movingSpeed > 0.2) {
+          rig.bodyPivot.position.x = Math.sin(time * 34) * 0.035;
+        }
+        break;
+      case 'bounce':
+        rig.bodyPivot.position.y += Math.abs(Math.sin(time * 3.8)) * 0.1;
+        break;
+      case 'lunge':
+        if (isAttacking) rig.bodyPivot.rotation.x += 0.14;
+        break;
+      case 'sway':
+        rig.bodyPivot.rotation.z += Math.sin(time * 2.1) * 0.06;
+        break;
+      case 'stomp':
+        if (isMoving) rig.bodyPivot.position.y -= Math.abs(Math.sin(time * pace)) * 0.04;
+        break;
+      default:
+        break;
+    }
+  }
 }
 
 /**
@@ -4482,8 +4707,9 @@ export function animatePalRig(
   const isMoving = movingSpeed > 0.35;
   const pace = isMoving ? 9.5 : options?.isCritical ? 7.2 : 2.6;
 
-  // Reset squash-and-stretch unless slime overrides it
+  // Reset squash-and-stretch & jitter X drift every frame
   rig.bodyPivot.scale.set(1, 1, 1);
+  rig.bodyPivot.position.x = 0;
 
   if (rig.rigKind === 'slime') {
     const hopFreq = isMoving ? 10 : isAttacking ? 12 : 3.4;
@@ -4494,6 +4720,7 @@ export function animatePalRig(
     const inv = 1 / Math.sqrt(Math.max(0.65, stretch));
     rig.bodyPivot.scale.set(inv, stretch, inv);
     if (rig.auraRing) rig.auraRing.rotation.z = time * 1.1;
+    animateFusionVisuals(rig, time, movingSpeed, isMoving, isAttacking, pace, options);
     return;
   }
 
@@ -4503,6 +4730,7 @@ export function animatePalRig(
     rig.headPivot.rotation.x = isAttacking ? 0.28 : Math.sin(time * 1.7) * 0.1;
     if (rig.tailPivot) rig.tailPivot.rotation.y = Math.sin(time * 7.5) * 0.25;
     if (rig.auraRing) rig.auraRing.rotation.z = time * 1.1;
+    animateFusionVisuals(rig, time, movingSpeed, isMoving, isAttacking, pace, options);
     return;
   }
 
@@ -4511,6 +4739,7 @@ export function animatePalRig(
     rig.headPivot.rotation.z = isAttacking ? Math.sin(time * 16) * 0.85 : Math.sin(time * 2.2) * 0.14;
     rig.headPivot.rotation.x = isAttacking ? 0.65 : isMoving ? 0.28 : 0.08;
     if (rig.auraRing) rig.auraRing.rotation.z = time * 1.6;
+    animateFusionVisuals(rig, time, movingSpeed, isMoving, isAttacking, pace, options);
     return;
   }
 
@@ -4528,6 +4757,7 @@ export function animatePalRig(
       leg.rotation.x = 0.22 + Math.sin(time * 3.0 + i * Math.PI) * 0.12;
     });
     if (rig.auraRing) rig.auraRing.rotation.z = time * 1.5;
+    animateFusionVisuals(rig, time, movingSpeed, isMoving, isAttacking, pace, options);
     return;
   }
 
@@ -4779,62 +5009,8 @@ export function animatePalRig(
     rig.auraRing.rotation.z = time * 1.1;
   }
 
-  // Unique per-Fusion aura halo, orbiting shards & custom body energy animation
-  if (rig.fusionVisualGroup && rig.fusionStyleId) {
-    const fStyle = resolveFusionStyle(rig.fusionStyleId, rig.fusionColorHex, rig.speciesId);
-    if (fStyle) {
-      if (rig.fusionHalo) {
-        rig.fusionHalo.rotation.z = time * fStyle.orbitSpeed * 0.65;
-        rig.fusionHalo.rotation.x = fStyle.ringTiltX + Math.sin(time * 1.8) * 0.18;
-      }
-      if (rig.fusionOrbiters) {
-        for (let i = 0; i < rig.fusionOrbiters.length; i++) {
-          const orb = rig.fusionOrbiters[i];
-          const ph = (orb.userData.phase as number) ?? 0;
-          const a = time * fStyle.orbitSpeed + ph;
-          const r = 1.25 + (fStyle.animStyle === 'pulse' ? Math.sin(time * 4 + ph) * 0.18 : 0);
-          const yOff =
-            fStyle.animStyle === 'wave'
-              ? Math.sin(a * 2) * 0.36
-              : fStyle.animStyle === 'sway'
-              ? Math.cos(a) * 0.42
-              : Math.sin(time * 3 + ph) * 0.18;
-          orb.position.set(Math.cos(a) * r, 0.96 + yOff, Math.sin(a) * r);
-          orb.rotation.y = a * 1.6;
-          orb.rotation.x = fStyle.orbShape === 'cone' ? Math.PI * 0.5 : a * 0.9;
-        }
-      }
-      if (!options?.isDead && !options?.isSleeping && !options?.insideSleepPod) {
-        switch (fStyle.animStyle) {
-          case 'hover':
-            rig.bodyPivot.position.y += 0.14 + Math.sin(time * 2.8) * 0.1;
-            break;
-          case 'pulse':
-            rig.bodyPivot.scale.multiplyScalar(1 + Math.sin(time * 4.2) * 0.03);
-            break;
-          case 'jitter':
-            if (isAttacking || movingSpeed > 0.2) {
-              rig.bodyPivot.position.x += Math.sin(time * 34) * 0.035;
-            }
-            break;
-          case 'bounce':
-            rig.bodyPivot.position.y += Math.abs(Math.sin(time * 3.8)) * 0.1;
-            break;
-          case 'lunge':
-            if (isAttacking) rig.bodyPivot.rotation.x += 0.14;
-            break;
-          case 'sway':
-            rig.bodyPivot.rotation.z += Math.sin(time * 2.1) * 0.06;
-            break;
-          case 'stomp':
-            if (isMoving) rig.bodyPivot.position.y -= Math.abs(Math.sin(time * pace)) * 0.04;
-            break;
-          default:
-            break;
-        }
-      }
-    }
-  }
+  // Unique per-Fusion aura halo, ground rune, 3D crest, orbiting shards & custom body energy animation
+  animateFusionVisuals(rig, time, movingSpeed, isMoving, isAttacking, pace, options);
 }
 
 const _seatInv = new THREE.Matrix4();

@@ -1,4 +1,11 @@
-import { ElementType, PalSpeciesId } from '../types/aether';
+import {
+  ELEMENT_COLORS,
+  ElementType,
+  FusionChoreoId,
+  FusionUniqueSkill,
+  PAL_SPECIES,
+  PalSpeciesId,
+} from '../types/aether';
 
 export type FusionStyleId =
   | 'solar_flare'
@@ -37,6 +44,9 @@ export interface FusionStyleSpec {
   attackShape: 'plasma_dart' | 'ice_lance' | 'power_bomb' | 'aqua_burst_sphere' | 'seed_dart' | 'rock_shard' | 'orb';
   impactTag: string;
   summary: string;
+  choreo: FusionChoreoId;
+  choreoLabel: string;
+  crestKind: 'crown' | 'wings' | 'plates' | 'rings' | 'wreath';
 }
 
 export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
@@ -59,6 +69,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'power_bomb',
     impactTag: 'FLARE!',
     summary: 'Orbiting sun crystals unleash blazing meteor impacts.',
+    choreo: 'double_helix',
+    choreoLabel: 'Solar Helix Ascent',
+    crestKind: 'crown',
   },
   void_eclipse: {
     id: 'void_eclipse',
@@ -79,6 +92,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'orb',
     impactTag: 'ECLIPSE!',
     summary: 'Hovering shadow rings tear through foes with dark rifts.',
+    choreo: 'eclipse_merge',
+    choreoLabel: 'Total Eclipse Convergence',
+    crestKind: 'rings',
   },
   frost_prism: {
     id: 'frost_prism',
@@ -99,6 +115,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'ice_lance',
     impactTag: 'SHATTER!',
     summary: 'Spinning ice prisms fire razor-fast freezing lances.',
+    choreo: 'prism_bloom',
+    choreoLabel: 'Crystalline Prism Bloom',
+    crestKind: 'plates',
   },
   storm_tempest: {
     id: 'storm_tempest',
@@ -119,6 +138,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'plasma_dart',
     impactTag: 'ZAP!',
     summary: 'Crackling thunder coils stun enemies with high-voltage arcs.',
+    choreo: 'lightning_clash',
+    choreoLabel: 'Tempest Arc Collision',
+    crestKind: 'wreath',
   },
   emerald_bloom: {
     id: 'emerald_bloom',
@@ -139,6 +161,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'seed_dart',
     impactTag: 'BLOOM!',
     summary: 'Swirling petal orbs launch rapid emerald razor bursts.',
+    choreo: 'spiral_vortex',
+    choreoLabel: 'Emerald Petal Cyclone',
+    crestKind: 'wreath',
   },
   crimson_blitz: {
     id: 'crimson_blitz',
@@ -159,6 +184,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'plasma_dart',
     impactTag: 'BLITZ!',
     summary: 'Twin scarlet blade fins rocket forward in a fiery slash.',
+    choreo: 'meteor_dive',
+    choreoLabel: 'Crimson Comet Dive',
+    crestKind: 'wings',
   },
   astral_nova: {
     id: 'astral_nova',
@@ -179,6 +207,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'power_bomb',
     impactTag: 'NOVA!',
     summary: 'Starlight octahedrons rain explosive cosmic comets.',
+    choreo: 'seraph_ascension',
+    choreoLabel: 'Astral Starlight Ascension',
+    crestKind: 'plates',
   },
   gilded_titan: {
     id: 'gilded_titan',
@@ -199,6 +230,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'rock_shard',
     impactTag: 'TITAN!',
     summary: 'Orbiting gold shield plates reinforce crushing seismic hits.',
+    choreo: 'sky_slam',
+    choreoLabel: 'Titan Seismic Impact',
+    crestKind: 'plates',
   },
   toxic_nebula: {
     id: 'toxic_nebula',
@@ -219,6 +253,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'aqua_burst_sphere',
     impactTag: 'VENOM!',
     summary: 'Bubbling plasma spheres splash toxic purple-lime bursts.',
+    choreo: 'abyssal_maelstrom',
+    choreoLabel: 'Venom Nebula Maelstrom',
+    crestKind: 'rings',
   },
   glacier_volt: {
     id: 'glacier_volt',
@@ -239,6 +276,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'ice_lance',
     impactTag: 'FLASH!',
     summary: 'Alternating frost and lightning darts pierce & shock targets.',
+    choreo: 'chrono_mirror',
+    choreoLabel: 'Cryo-Volt Mirror Phase',
+    crestKind: 'wings',
   },
   chrono_vortex: {
     id: 'chrono_vortex',
@@ -259,6 +299,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'orb',
     impactTag: 'WARP!',
     summary: 'Spinning chrono rings bend space and unleash expanding warp waves.',
+    choreo: 'chrono_mirror',
+    choreoLabel: 'Chrono Mirror Singularity',
+    crestKind: 'rings',
   },
   phantom_aurora: {
     id: 'phantom_aurora',
@@ -279,6 +322,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'plasma_dart',
     impactTag: 'AURORA!',
     summary: 'Shimmering emerald-rose auroras slice foes with phantom energy beams.',
+    choreo: 'chrono_mirror',
+    choreoLabel: 'Aurora Mirror Prism',
+    crestKind: 'rings',
   },
   obsidian_supernova: {
     id: 'obsidian_supernova',
@@ -299,6 +345,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'power_bomb',
     impactTag: 'SUPERNOVA!',
     summary: 'Molten golden shards collapse into massive apocalyptic meteor blasts.',
+    choreo: 'meteor_dive',
+    choreoLabel: 'Obsidian Meteor Collapse',
+    crestKind: 'crown',
   },
   celestial_seraph: {
     id: 'celestial_seraph',
@@ -319,6 +368,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'ice_lance',
     impactTag: 'RADIANT!',
     summary: 'Radiant winged halos rain blinding sky-gold piercing lances.',
+    choreo: 'seraph_ascension',
+    choreoLabel: 'Seraph Halo Ascension',
+    crestKind: 'crown',
   },
   abyssal_kraken: {
     id: 'abyssal_kraken',
@@ -339,6 +391,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'aqua_burst_sphere',
     impactTag: 'ABYSS!',
     summary: 'Deep-sea indigo orbs crash down with crushing tidal shockwaves.',
+    choreo: 'abyssal_maelstrom',
+    choreoLabel: 'Abyssal Whirlpool Eruption',
+    crestKind: 'rings',
   },
   cyber_plasma: {
     id: 'cyber_plasma',
@@ -359,6 +414,9 @@ export const FUSION_STYLES: Record<FusionStyleId, FusionStyleSpec> = {
     attackShape: 'plasma_dart',
     impactTag: 'OVERDRIVE!',
     summary: 'Neon magenta-cyan plasma cores accelerate into supersonic dashes.',
+    choreo: 'chrono_mirror',
+    choreoLabel: 'Cyber Mirror Overdrive',
+    crestKind: 'wings',
   },
 };
 
@@ -377,10 +435,11 @@ function hashString(input: string): number {
 export function pickUniqueFusionStyle(
   speciesA: PalSpeciesId,
   speciesB: PalSpeciesId,
-  usedStyleIds: Iterable<string>
+  usedStyleIds: Iterable<string>,
+  salt = 0
 ): FusionStyleSpec {
   const used = new Set(usedStyleIds);
-  const seed = hashString(`${speciesA}_${speciesB}_${Date.now() % 97}`);
+  const seed = hashString(`${speciesA}_${speciesB}_${salt}_${Date.now() % 997}`);
   for (let i = 0; i < FUSION_STYLE_IDS.length; i++) {
     const id = FUSION_STYLE_IDS[(seed + i) % FUSION_STYLE_IDS.length];
     if (!used.has(id)) return FUSION_STYLES[id];
@@ -400,4 +459,135 @@ export function resolveFusionStyle(
   if (!fusionColorHex) return null;
   const idx = hashString(`${fusionColorHex}_${speciesId ?? 'pal'}`) % FUSION_STYLE_IDS.length;
   return FUSION_STYLES[FUSION_STYLE_IDS[idx]];
+}
+
+const ELEMENT_SKILL_PREFIXES: Record<ElementType, string[]> = {
+  Fire: ['Pyro', 'Inferno', 'Cinder', 'Ember', 'Blaze'],
+  Water: ['Tidal', 'Abyss', 'Surge', 'Hydro', 'Torrent'],
+  Grass: ['Verdant', 'Thorn', 'Petal', 'Sylvan', 'Briar'],
+  Electric: ['Volt', 'Arc', 'Storm', 'Surge', 'Ion'],
+  Ice: ['Glacier', 'Rime', 'Frost', 'Cryo', 'Boreal'],
+  Ground: ['Terra', 'Quake', 'Basalt', 'Crag', 'Dune'],
+  Dark: ['Umbral', 'Abyssal', 'Void', 'Nether', 'Dusk'],
+  Dragon: ['Draco', 'Astral', 'Wyrm', 'Nova', 'Aether'],
+  Neutral: ['Apex', 'Aura', 'Kinetic', 'Zenith', 'Primal'],
+};
+
+const PATTERN_SKILL_CORES: Record<FusionUniqueSkill['pattern'], string[]> = {
+  beam_volley: ['Ray Volley', 'Prism Beam', 'Rift Lance', 'Twin Laser'],
+  meteor_rain: ['Starfall', 'Meteor Barrage', 'Sky Collapse', 'Comet Rain'],
+  dash_charge: ['Blitz Fang', 'Cross Slash', 'Vortex Dash', 'Rail Strike'],
+  nova_ring: ['Pulse Nova', 'Halo Burst', 'Shock Ring', 'Cataclysm'],
+  rapid_burst: ['Shard Storm', 'Blade Flurry', 'Bolt Salvo', 'Fang Rush'],
+  slam_wave: ['Breaker Slam', 'Fault Wave', 'Crater Impact', 'Titan Drop'],
+};
+
+const ALL_PATTERNS: FusionUniqueSkill['pattern'][] = [
+  'beam_volley',
+  'meteor_rain',
+  'dash_charge',
+  'nova_ring',
+  'rapid_burst',
+  'slam_wave',
+];
+
+/**
+ * Forge a brand-new dual element + 3 unique elemental fusion skills by blending both parent species,
+ * the chosen FusionStyle, and a unique fusion salt so every single fusion feels genuinely distinct.
+ */
+export function forgeFusionPowers(
+  targetSpeciesId: PalSpeciesId,
+  fodderSpeciesId: PalSpeciesId,
+  style: FusionStyleSpec,
+  newLevel: number,
+  stars: number,
+  salt: number
+): { secondaryElement: ElementType; skills: FusionUniqueSkill[] } {
+  const spA = PAL_SPECIES[targetSpeciesId];
+  const spB = PAL_SPECIES[fodderSpeciesId];
+  const elA: ElementType = spA?.element ?? 'Neutral';
+  const elB: ElementType = spB?.element ?? style.element;
+  const secondaryElement: ElementType =
+    style.element !== elA
+      ? style.element
+      : elB !== elA
+      ? elB
+      : spB?.secondaryElement && spB.secondaryElement !== elA
+      ? spB.secondaryElement
+      : 'Dragon';
+
+  const seed = hashString(`${targetSpeciesId}_${fodderSpeciesId}_${style.id}_${stars}_${salt}`);
+  const powerScale = style.powerBonusMult * (1 + Math.min(0.65, newLevel * 0.012) + (stars - 1) * 0.1);
+  const pick = <T,>(arr: T[], offset: number): T => arr[(seed + offset) % arr.length];
+
+  const skill1El: ElementType = secondaryElement;
+  const skill2El: ElementType = elB !== skill1El ? elB : elA;
+  const skill3El: ElementType = seed % 2 === 0 ? style.element : elA;
+
+  const pat1 = style.mountPattern;
+  const pat2 = pick(ALL_PATTERNS.filter((p) => p !== pat1), 3);
+  const pat3 = pick(ALL_PATTERNS.filter((p) => p !== pat1 && p !== pat2), 7);
+
+  const mkSkill = (
+    idx: number,
+    name: string,
+    element: ElementType,
+    pattern: FusionUniqueSkill['pattern'],
+    basePower: number,
+    ct: number,
+    colorHex: string,
+    summary: string
+  ): FusionUniqueSkill => ({
+    id: `fusion_${style.id}_${seed.toString(36)}_${idx}`,
+    name,
+    element,
+    pattern,
+    power: Math.round(basePower * powerScale),
+    ct: Number(Math.max(1.2, ct).toFixed(1)),
+    rangeMin: pattern === 'dash_charge' || pattern === 'slam_wave' ? 1 : 3,
+    rangeMax: pattern === 'meteor_rain' || pattern === 'beam_volley' ? 28 : 20,
+    colorHex,
+    summary,
+  });
+
+  const name1 = style.mountSkillName;
+  const name2 = `${pick(ELEMENT_SKILL_PREFIXES[skill2El], 5)} ${pick(PATTERN_SKILL_CORES[pat2], 11)}`;
+  const rawName3 = `${pick(ELEMENT_SKILL_PREFIXES[skill3El], 13)} ${pick(PATTERN_SKILL_CORES[pat3], 17)}`;
+  const name3 = rawName3 === name2 ? `${style.title.split(' ')[0]} ${pick(PATTERN_SKILL_CORES[pat3], 19)}` : rawName3;
+
+  return {
+    secondaryElement,
+    skills: [
+      mkSkill(
+        0,
+        name1,
+        skill1El,
+        pat1,
+        92,
+        2.6,
+        style.primaryHex,
+        `${style.title} signature forged from ${spA?.name ?? 'Parent A'} × ${spB?.name ?? 'Parent B'}.`
+      ),
+      mkSkill(
+        1,
+        name2,
+        skill2El,
+        pat2,
+        74,
+        3.4,
+        style.accentHex || ELEMENT_COLORS[skill2El],
+        `Inherited ${skill2El} power fused through ${style.choreoLabel}.`
+      ),
+      mkSkill(
+        2,
+        name3,
+        skill3El,
+        pat3,
+        116,
+        5.8,
+        ELEMENT_COLORS[skill3El] || style.impactHex,
+        `High-impact ${skill3El} finisher unlocked at ${stars}★ fusion resonance.`
+      ),
+    ],
+  };
 }

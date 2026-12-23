@@ -59,6 +59,7 @@ import {
 } from '../types/aether';
 import { CreaturePortrait } from './CreatureArtwork';
 import { ItemIcon } from './ItemArtwork';
+import { resolveFusionStyle } from '../data/fusionStyles';
 
 interface BuildCraftModalsProps {
   initialTab: 'workbench' | 'palbox' | 'tech' | 'stats' | 'bag' | 'incubator';
@@ -826,7 +827,13 @@ export function BuildCraftModals({
                                   : 'bg-slate-950 border-white/10 text-slate-200 hover:border-white/30'
                               }`}
                             >
-                              <CreaturePortrait speciesId={pal.speciesId} size={18} />
+                              <CreaturePortrait
+                                speciesId={pal.speciesId}
+                                size={18}
+                                fusionColorHex={pal.fusionColorHex}
+                                fusionStyleId={pal.fusionStyleId}
+                                fusionElement={pal.fusionSecondaryElement}
+                              />
                               <span>{pal.nickname}</span>
                               <span className="text-[10px] font-mono-num text-amber-300">Lv{hw}</span>
                             </button>
@@ -1132,7 +1139,14 @@ export function BuildCraftModals({
                             <div className="h-full bg-orange-400" style={{ width: `${hungerPct}%` }} />
                           </div>
                         </div>
-                        <CreaturePortrait speciesId={p.speciesId} size={42} className="shrink-0" />
+                        <CreaturePortrait
+                          speciesId={p.speciesId}
+                          size={42}
+                          className="shrink-0"
+                          fusionColorHex={p.fusionColorHex}
+                          fusionStyleId={p.fusionStyleId}
+                          fusionElement={p.fusionSecondaryElement}
+                        />
                       </button>
                     );
                   })}
@@ -1238,7 +1252,13 @@ export function BuildCraftModals({
                                 : 'bg-slate-900 border-white/15 hover:border-white/40'
                             }`}
                           >
-                            <CreaturePortrait speciesId={p.speciesId} size={40} />
+                            <CreaturePortrait
+                              speciesId={p.speciesId}
+                              size={40}
+                              fusionColorHex={p.fusionColorHex}
+                              fusionStyleId={p.fusionStyleId}
+                              fusionElement={p.fusionSecondaryElement}
+                            />
                             <span
                               className={`absolute -bottom-0.5 right-0 px-1 rounded text-[9px] font-mono-num border border-white/15 ${
                                 isKo
@@ -1283,7 +1303,13 @@ export function BuildCraftModals({
                                 : 'bg-slate-900 border-white/15 hover:border-white/35'
                             }`}
                           >
-                            <CreaturePortrait speciesId={p.speciesId} size={42} />
+                            <CreaturePortrait
+                              speciesId={p.speciesId}
+                              size={42}
+                              fusionColorHex={p.fusionColorHex}
+                              fusionStyleId={p.fusionStyleId}
+                              fusionElement={p.fusionSecondaryElement}
+                            />
                             <span className="absolute -bottom-0.5 right-0 px-1 rounded bg-slate-950/90 text-[9px] font-mono-num text-emerald-300 border border-white/10">
                               <Hammer className="w-2.5 h-2.5 inline" />
                             </span>
@@ -1335,7 +1361,13 @@ export function BuildCraftModals({
                               <span className="absolute top-1 left-1.5 text-[10px] font-mono-num font-bold text-slate-300">
                                 {dexCode}
                               </span>
-                              <CreaturePortrait speciesId={selectedPal.speciesId} size={68} />
+                              <CreaturePortrait
+                                speciesId={selectedPal.speciesId}
+                                size={68}
+                                fusionColorHex={selectedPal.fusionColorHex}
+                                fusionStyleId={selectedPal.fusionStyleId}
+                                fusionElement={selectedPal.fusionSecondaryElement}
+                              />
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex items-center justify-between gap-2">
@@ -1359,14 +1391,38 @@ export function BuildCraftModals({
                                 >
                                   ◎ {sp.element}
                                 </span>
-                                {sp.secondaryElement && (
+                                {(selectedPal.fusionSecondaryElement || sp.secondaryElement) && (
                                   <span
                                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border border-white/15 text-[11px] font-semibold"
-                                    style={{ color: ELEMENT_COLORS[sp.secondaryElement] }}
+                                    style={{
+                                      color:
+                                        ELEMENT_COLORS[
+                                          selectedPal.fusionSecondaryElement || sp.secondaryElement!
+                                        ],
+                                    }}
                                   >
-                                    ◎ {sp.secondaryElement}
+                                    ◎ {selectedPal.fusionSecondaryElement || sp.secondaryElement}
                                   </span>
                                 )}
+                                {(selectedPal.fusionStyleId || selectedPal.fusionColorHex) && (() => {
+                                  const fs = resolveFusionStyle(
+                                    selectedPal.fusionStyleId,
+                                    selectedPal.fusionColorHex,
+                                    selectedPal.speciesId
+                                  );
+                                  if (!fs) return null;
+                                  return (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900 border text-[10px] font-bold"
+                                      style={{
+                                        borderColor: selectedPal.fusionColorHex || fs.primaryHex,
+                                        color: fs.accentHex || selectedPal.fusionColorHex || fs.primaryHex,
+                                      }}
+                                    >
+                                      ✦ {selectedPal.fusionTitle || fs.title}
+                                    </span>
+                                  );
+                                })()}
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-900 border border-white/15 text-[11px] font-semibold text-slate-200">
                                   {sp.rarity}
                                 </span>
@@ -1967,6 +2023,54 @@ export function BuildCraftModals({
                           {/* SUB-TAB 3: ACTIVE SKILLS */}
                           {inspectorTab === 'skills' && (
                             <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                              {selectedPal.fusionUniqueSkills && selectedPal.fusionUniqueSkills.length > 0 && (
+                                <div className="space-y-1.5 pb-1 border-b border-white/10">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                                    ✦ Forged Fusion Powers ({selectedPal.fusionTitle || 'Unique'})
+                                  </div>
+                                  {selectedPal.fusionUniqueSkills.map((fsk) => (
+                                    <div
+                                      key={fsk.id}
+                                      className="rounded-lg border p-2.5 space-y-1 bg-slate-900/95"
+                                      style={{ borderColor: fsk.colorHex || '#facc15' }}
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span
+                                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                                            style={{ backgroundColor: fsk.colorHex }}
+                                          />
+                                          <span className="text-xs font-bold text-white truncate">{fsk.name}</span>
+                                          <span
+                                            className="px-1.5 py-0.5 rounded bg-slate-950 border border-white/15 text-[10px] font-semibold shrink-0"
+                                            style={{ color: ELEMENT_COLORS[fsk.element] }}
+                                          >
+                                            {fsk.element}
+                                          </span>
+                                        </div>
+                                        <span className="text-[10px] font-mono-num font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 whitespace-nowrap shrink-0">
+                                          Fused · Ready
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-num text-slate-300">
+                                        <span>
+                                          Power: <strong className="text-amber-300">{fsk.power}</strong>
+                                        </span>
+                                        <span>
+                                          CT: <strong className="text-sky-300">{fsk.ct}s</strong>
+                                        </span>
+                                        <span>
+                                          Range:{' '}
+                                          <strong className="text-white">
+                                            {fsk.rangeMin}-{fsk.rangeMax}
+                                          </strong>
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-slate-300/90 leading-snug">{fsk.summary}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                               {sp.activeSkills && sp.activeSkills.length > 0 ? (
                                 sp.activeSkills.map((sk) => {
                                   const unlocked = selectedPal.level >= sk.level;
@@ -2614,18 +2718,27 @@ export function BuildCraftModals({
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5">
                   <div className="text-xs font-semibold text-amber-300">Survival Gear &amp; Materials</div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {(['sticks', 'flint', 'firstAid', 'wood', 'stone', 'fiber', 'coal', 'sulfur', 'gunpowder', 'aetherShard', 'ingot', 'leather', 'wool', 'aquaticFluids', 'venomGland', 'smallPalSoul', 'ancientCivParts', 'preciousPelt', 'preciousClaw'] as const).map((matKey) => (
-                      <div
-                        key={matKey}
-                        className="flex items-center gap-2.5 p-2.5 rounded-lg bg-slate-900 border border-white/10"
-                      >
-                        <ItemIcon kind={`mat:${matKey}`} size={28} className="shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-[11px] text-slate-300 truncate">{MAT_LABELS[matKey]}</div>
-                          <div className="text-sm font-bold font-mono-num text-white">{hud.inventory[matKey] || 0}</div>
+                    {(['sticks', 'flint', 'firstAid', 'wood', 'stone', 'fiber', 'coal', 'sulfur', 'gunpowder', 'aetherShard', 'ingot', 'leather', 'wool', 'aquaticFluids', 'flameOrgan', 'venomGland', 'smallPalSoul', 'ancientCivParts', 'preciousPelt', 'preciousClaw'] as const).map((matKey) => {
+                      const cnt = hud.inventory[matKey] || 0;
+                      return (
+                        <div
+                          key={matKey}
+                          className={`flex items-center gap-2.5 p-2.5 rounded-lg border ${
+                            cnt > 0
+                              ? 'bg-slate-900 border-amber-400/45 shadow-sm'
+                              : 'bg-slate-900/55 border-white/5 opacity-60'
+                          }`}
+                        >
+                          <ItemIcon kind={`mat:${matKey}`} size={28} className="shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-[11px] text-slate-200 truncate">{MAT_LABELS[matKey]}</div>
+                            <div className={`text-sm font-bold font-mono-num ${cnt > 0 ? 'text-amber-200' : 'text-slate-500'}`}>
+                              {cnt}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 

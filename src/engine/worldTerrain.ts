@@ -1813,13 +1813,13 @@ function sampleTerrainPixelRgb(wx: number, wz: number, shadeStep = 28): [number,
       b = Math.round(176 * hillShade);
     } else {
       const w = getBiomeWeights(wx, wz);
-      const eR = 72, eG = 114, eB = 56;
-      const zR = 78, zG = 122, zB = 64;
-      const cR = 46, cG = 42, cB = 64;
-      const fR = h > 8.2 ? 228 : 84, fG = h > 8.2 ? 238 : 118, fB = h > 8.2 ? 248 : 88;
-      const dR = 208, dG = 188, dB = 166;
-      const jR = 64, jG = 110, jB = 58;
-      const tR = 96, tG = 66, tB = 138;
+      const eR = 120, eG = 194, eB = 78;
+      const zR = 108, zG = 186, zB = 96;
+      const cR = 44, cG = 36, cB = 48;
+      const fR = h > 8.2 ? 236 : 96, fG = h > 8.2 ? 245 : 154, fB = h > 8.2 ? 252 : 98;
+      const dR = 224, dG = 196, dB = 148;
+      const jR = 76, jG = 162, jB = 84;
+      const tR = 76, tG = 48, tB = 118;
 
       r = Math.round(
         (eR * w.emerald + zR * w.zephyr + cR * w.cinder + fR * w.frost + dR * w.desert + jR * w.jade + tR * w.twilight) *

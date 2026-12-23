@@ -1,13 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { GameHud } from './components/GameHud';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { TitleScreen } from './components/TitleScreen';
-import { WorldMapModal } from './components/WorldMapModal';
-import { BuildCraftModals } from './components/BuildCraftModals';
-import { StorageChestModal } from './components/StorageChestModal';
-import { SettingsModal } from './components/PaldeckSettingsModals';
-import { CompendiumModal } from './components/CompendiumModal';
-import { CharacterCreatorModal } from './components/CharacterCreatorModal';
-import { VoiceChatPanel } from './components/VoiceChatPanel';
 import { OfflineIndicator } from './hooks/usePWA';
 import {
   Backpack,
@@ -25,7 +17,16 @@ import {
   Wrench,
 } from 'lucide-react';
 import { VoiceChat, useVoiceChat } from './services/VoiceChatService';
-import { AetherGameEngine } from './engine/AetherGameEngine';
+import type { AetherGameEngine } from './engine/AetherGameEngine';
+
+const GameHud = lazy(() => import('./components/GameHud').then((m) => ({ default: m.GameHud })));
+const WorldMapModal = lazy(() => import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })));
+const BuildCraftModals = lazy(() => import('./components/BuildCraftModals').then((m) => ({ default: m.BuildCraftModals })));
+const StorageChestModal = lazy(() => import('./components/StorageChestModal').then((m) => ({ default: m.StorageChestModal })));
+const SettingsModal = lazy(() => import('./components/PaldeckSettingsModals').then((m) => ({ default: m.SettingsModal })));
+const CompendiumModal = lazy(() => import('./components/CompendiumModal').then((m) => ({ default: m.CompendiumModal })));
+const CharacterCreatorModal = lazy(() => import('./components/CharacterCreatorModal').then((m) => ({ default: m.CharacterCreatorModal })));
+const VoiceChatPanel = lazy(() => import('./components/VoiceChatPanel').then((m) => ({ default: m.VoiceChatPanel })));
 import { AdManager } from './services/AdManager';
 import {
   DEFAULT_PLAYER_APPEARANCE,
@@ -255,33 +256,96 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [ambientEnabled, setAmbientEnabled] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const [bootingEngine, setBootingEngine] = useState(false);
+  const [bootProgress, setBootProgress] = useState(0);
+  const [bootLabel, setBootLabel] = useState('Preparing...');
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(() => SaveSystem.getLastSavedAt());
+  const bootingPromiseRef = useRef<Promise<AetherGameEngine | null> | null>(null);
+  const engineModuleRef = useRef<typeof import('./engine/AetherGameEngine') | null>(null);
+  const contextCleanupRef = useRef<(() => void) | null>(null);
   const voice = useVoiceChat();
 
+  // Silently preload JS chunks while the user views the static landing page (zero WebGL / zero lag)
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      import('./engine/AetherGameEngine')
+        .then((mod) => {
+          engineModuleRef.current = mod;
+        })
+        .catch(() => {});
+      import('./components/GameHud').catch(() => {});
+      import('./components/BuildCraftModals').catch(() => {});
+      import('./components/WorldMapModal').catch(() => {});
+      import('./components/CompendiumModal').catch(() => {});
+      import('./components/PaldeckSettingsModals').catch(() => {});
+      import('./components/StorageChestModal').catch(() => {});
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const ensureEngine = useCallback(async (): Promise<AetherGameEngine | null> => {
+    if (engineRef.current) return engineRef.current;
+    if (bootingPromiseRef.current) return bootingPromiseRef.current;
     const container = mountRef.current;
-    if (!container) return;
+    if (!container) return null;
 
-    const engine = new AetherGameEngine(container, (snapshot) => {
-      setHud(snapshot);
-    });
-    engineRef.current = engine;
+    setBootingEngine(true);
+    setBootProgress(engineModuleRef.current ? 15 : 5);
+    setBootLabel(engineModuleRef.current ? 'Starting 3D renderer...' : 'Loading game engine...');
 
-    const canvas = container.querySelector('canvas');
-    const onLost = (e: Event) => {
-      e.preventDefault();
-      setContextLost(true);
-    };
-    const onRestored = () => {
-      setContextLost(false);
-    };
-    canvas?.addEventListener('webglcontextlost', onLost);
-    canvas?.addEventListener('webglcontextrestored', onRestored);
+    const promise = (async () => {
+      try {
+        const mod =
+          engineModuleRef.current ?? (await import('./engine/AetherGameEngine'));
+        engineModuleRef.current = mod;
+        const currentContainer = mountRef.current;
+        if (!currentContainer) return null;
 
+        const engine = await mod.AetherGameEngine.createAsync(
+          currentContainer,
+          (snapshot) => {
+            setHud(snapshot);
+          },
+          (pct, label) => {
+            setBootProgress(pct);
+            setBootLabel(label);
+          }
+        );
+        engineRef.current = engine;
+
+        const canvas = currentContainer.querySelector('canvas');
+        const onLost = (e: Event) => {
+          e.preventDefault();
+          setContextLost(true);
+        };
+        const onRestored = () => {
+          setContextLost(false);
+        };
+        canvas?.addEventListener('webglcontextlost', onLost);
+        canvas?.addEventListener('webglcontextrestored', onRestored);
+        contextCleanupRef.current = () => {
+          canvas?.removeEventListener('webglcontextlost', onLost);
+          canvas?.removeEventListener('webglcontextrestored', onRestored);
+        };
+        return engine;
+      } catch (err) {
+        console.error('Failed to boot game engine:', err);
+        return null;
+      } finally {
+        setBootingEngine(false);
+        bootingPromiseRef.current = null;
+      }
+    })();
+
+    bootingPromiseRef.current = promise;
+    return promise;
+  }, []);
+
+  useEffect(() => {
     return () => {
-      canvas?.removeEventListener('webglcontextlost', onLost);
-      canvas?.removeEventListener('webglcontextrestored', onRestored);
-      engine.dispose();
+      contextCleanupRef.current?.();
+      contextCleanupRef.current = null;
+      engineRef.current?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -373,7 +437,11 @@ export default function App() {
         } else {
           engineRef.current?.notifyMapLocked();
         }
-      } else if (SettingsManager.isActionCode('openBag', e.code)) {
+      } else if (
+        SettingsManager.isActionCode('openBag', e.code) ||
+        e.code === 'KeyI' ||
+        (e.key && e.key.toLowerCase() === 'i')
+      ) {
         e.preventDefault();
         openModal(activeModal === 'bag' ? null : 'bag');
       } else if (SettingsManager.isActionCode('openStats', e.code)) {
@@ -413,6 +481,8 @@ export default function App() {
           setCommandWheelOpen(false);
         } else if (activeModal) {
           closeModal();
+        } else if (hud.paintMode) {
+          engineRef.current?.exitPaintMode();
         } else if (hud.demolishMode) {
           engineRef.current?.exitDemolishMode();
         } else if (hud.phase === 'playing') {
@@ -435,7 +505,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [hud.phase, hud.buildMode, hud.demolishMode, hud.activeGuide, hud.pendingBossCavePrompt, activeModal, commandWheelOpen, openModal, closeModal]);
+  }, [hud.phase, hud.buildMode, hud.paintMode, hud.demolishMode, hud.activeGuide, hud.pendingBossCavePrompt, activeModal, commandWheelOpen, openModal, closeModal]);
 
   const handleSaveNow = useCallback(() => {
     const savedAt = engineRef.current?.saveNow() ?? null;
@@ -462,16 +532,21 @@ export default function App() {
     setShowCharacterCreator(true);
   }, []);
 
-  const handleConfirmCharacter = useCallback((appearance: PlayerAppearance) => {
-    setShowCharacterCreator(false);
-    AdManager.notifyGameplayStart();
-    engineRef.current?.startNewGameWithAppearance(appearance);
-  }, []);
+  const handleConfirmCharacter = useCallback(
+    async (appearance: PlayerAppearance) => {
+      setShowCharacterCreator(false);
+      AdManager.notifyGameplayStart();
+      const engine = await ensureEngine();
+      engine?.startNewGameWithAppearance(appearance);
+    },
+    [ensureEngine]
+  );
 
-  const handleContinueGame = useCallback(() => {
+  const handleContinueGame = useCallback(async () => {
     AdManager.notifyGameplayStart();
-    engineRef.current?.continueGame();
-  }, []);
+    const engine = await ensureEngine();
+    engine?.continueGame();
+  }, [ensureEngine]);
 
   const handleFastTravel = useCallback(
     (shrineId: string) => {
@@ -496,11 +571,12 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {/* Title Screen */}
+      {/* Title Screen — zero WebGL running until player starts */}
       {hud.phase === 'title' && !showCharacterCreator && (
         <TitleScreen
           hasSavedGame={hud.hasSavedGame}
           muted={muted}
+          loading={bootingEngine}
           voiceConnected={voice.status === 'connected'}
           voicePeerCount={voice.peers.length}
           onNewGame={handleNewGame}
@@ -510,17 +586,48 @@ export default function App() {
         />
       )}
 
+      {/* Smart Numerical Loader (real 0% -> 100% progress while loading 5-mile area) */}
+      {bootingEngine && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#082436]/92 p-5">
+          <div className="w-full max-w-sm rounded-2xl bg-[#fffdf8] text-[#0c2633] px-6 py-6 shadow-[0_24px_60px_rgba(4,22,34,0.45)] border border-[#dce6ec]">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="font-display font-extrabold text-xl tracking-tight">
+                Beasts<span className="text-[#0284c7]">World</span>
+              </p>
+              <span className="font-mono-num text-2xl font-bold text-[#0284c7]">
+                {Math.min(100, Math.max(0, Math.round(bootProgress)))}%
+              </span>
+            </div>
+
+            <div className="mt-3.5 h-2.5 w-full rounded-full bg-[#e2e8f0] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#0284c7] transition-[width] duration-200 ease-out"
+                style={{ width: `${Math.min(100, Math.max(3, Math.round(bootProgress)))}%` }}
+              />
+            </div>
+
+            <div className="mt-2.5 flex items-center justify-between text-xs text-[#486575] font-medium">
+              <span>{bootLabel}</span>
+              <span className="font-mono-num text-[#64748b]">5 mi zone</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Character Creator Modal */}
       {hud.phase === 'title' && showCharacterCreator && (
-        <CharacterCreatorModal
-          onConfirm={handleConfirmCharacter}
-          onCancel={() => setShowCharacterCreator(false)}
-        />
+        <Suspense fallback={null}>
+          <CharacterCreatorModal
+            onConfirm={handleConfirmCharacter}
+            onCancel={() => setShowCharacterCreator(false)}
+          />
+        </Suspense>
       )}
 
       {/* Active Gameplay HUD */}
       {hud.phase === 'playing' && (
-        <GameHud
+        <Suspense fallback={null}>
+          <GameHud
           hud={hud}
           anyModalOpen={activeModal !== null}
           commandWheelOpen={commandWheelOpen}
@@ -551,6 +658,8 @@ export default function App() {
           onPause={() => engineRef.current?.pauseGame()}
           onToggleBuildMode={() => engineRef.current?.toggleBuildMode()}
           onToggleDemolishMode={() => engineRef.current?.toggleDemolishMode()}
+          onSetBuildColor={(hex) => engineRef.current?.setBuildColor(hex)}
+          onTogglePaintMode={() => engineRef.current?.togglePaintMode()}
           onSelectBuildPiece={(id) => engineRef.current?.selectBuildPiece(id)}
           onRotateBuild={() => engineRef.current?.rotateBuildPiece()}
           onFlipBuild={() => engineRef.current?.flipBuildPiece()}
@@ -581,6 +690,7 @@ export default function App() {
             else engineRef.current?.triggerInteract();
           }}
         />
+        </Suspense>
       )}
 
       {/* Pause Visual Game Hub */}
@@ -787,17 +897,25 @@ export default function App() {
 
       {/* World Map Modal [M] */}
       {activeModal === 'map' && (
-        <WorldMapModal
-          hud={hud}
-          canFastTravel={mapCanFastTravel}
-          initialSpeciesId={mapInitialSpeciesId}
-          onFastTravel={handleFastTravel}
-          onSetGpsTarget={(target) => {
-            engineRef.current?.setGpsTarget(target);
-            if (target) closeModal();
-          }}
-          onClose={closeModal}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 text-white text-sm font-medium">
+              Opening Map...
+            </div>
+          }
+        >
+          <WorldMapModal
+            hud={hud}
+            canFastTravel={mapCanFastTravel}
+            initialSpeciesId={mapInitialSpeciesId}
+            onFastTravel={handleFastTravel}
+            onSetGpsTarget={(target) => {
+              engineRef.current?.setGpsTarget(target);
+              if (target) closeModal();
+            }}
+            onClose={closeModal}
+          />
+        </Suspense>
       )}
 
       {/* Crafting Bench / Pet Box / Egg Incubator / Tech / Stats / Bag */}
@@ -807,107 +925,123 @@ export default function App() {
         activeModal === 'stats' ||
         activeModal === 'bag' ||
         activeModal === 'incubator') && (
-        <BuildCraftModals
-          initialTab={activeModal}
-          initialIncubatorId={selectedIncubatorId}
-          hud={hud}
-          onCraftWeapon={(id) => engineRef.current?.craftWeapon(id)}
-          onCraftSphere={(t, c) => engineRef.current?.craftSphere(t, c)}
-          onCraftGear={(id) => engineRef.current?.craftGear(id)}
-          onCraftMaterial={(k) => engineRef.current?.craftMaterial(k)}
-          onSelectWeapon={(id) => engineRef.current?.selectWeapon(id)}
-          onSelectSphere={(t) => engineRef.current?.selectSphere(t)}
-          onEatFoodItem={(kind) => engineRef.current?.eatFoodItem(kind)}
-          onStartIncubation={(id, k) => engineRef.current?.startIncubation(id, k)}
-          onRemoveIncubatedEgg={(id) => engineRef.current?.removeIncubatingEgg(id)}
-          onHatchIncubatorEgg={(id) => engineRef.current?.hatchIncubatorEgg(id)}
-          onUnlockTech={(id) => engineRef.current?.unlockTech(id)}
-          onAllocateStat={(s) => engineRef.current?.allocateStat(s)}
-          onAssignPalSlot={(uid, slot) => engineRef.current?.assignPalSlot(uid, slot)}
-          onCondensePal={(t, f) => engineRef.current?.condensePal(t, f)}
-          onHealAll={() => engineRef.current?.reviveAllAndHeal()}
-          onRevivePal={(uid) => engineRef.current?.feedOrHealPal(uid)}
-          onOpenFastTravelMap={() => {
-            setMapCanFastTravel(true);
-            openModal('map');
-          }}
-          onOpenCompendium={() => openModal('compendium')}
-          onAssignCraftWorker={(uid) => engineRef.current?.assignCraftBenchWorker(uid)}
-          onCancelCraftJob={() => engineRef.current?.cancelCraftJob()}
-          onStartBuildPiece={(pieceId) => {
-            closeModal();
-            if (!hud.buildMode) engineRef.current?.toggleBuildMode();
-            engineRef.current?.selectBuildPiece(pieceId);
-          }}
-          onClose={closeModal}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 text-white text-sm font-medium">
+              Opening {activeModal === 'bag' ? 'Bag' : 'Menu'}...
+            </div>
+          }
+        >
+          <BuildCraftModals
+            initialTab={activeModal}
+            initialIncubatorId={selectedIncubatorId}
+            hud={hud}
+            onCraftWeapon={(id) => engineRef.current?.craftWeapon(id)}
+            onCraftSphere={(t, c) => engineRef.current?.craftSphere(t, c)}
+            onCraftGear={(id) => engineRef.current?.craftGear(id)}
+            onCraftMaterial={(k) => engineRef.current?.craftMaterial(k)}
+            onSelectWeapon={(id) => engineRef.current?.selectWeapon(id)}
+            onSelectSphere={(t) => engineRef.current?.selectSphere(t)}
+            onEatFoodItem={(kind) => engineRef.current?.eatFoodItem(kind)}
+            onStartIncubation={(id, k) => engineRef.current?.startIncubation(id, k)}
+            onRemoveIncubatedEgg={(id) => engineRef.current?.removeIncubatingEgg(id)}
+            onHatchIncubatorEgg={(id) => engineRef.current?.hatchIncubatorEgg(id)}
+            onUnlockTech={(id) => engineRef.current?.unlockTech(id)}
+            onAllocateStat={(s) => engineRef.current?.allocateStat(s)}
+            onAssignPalSlot={(uid, slot) => engineRef.current?.assignPalSlot(uid, slot)}
+            onCondensePal={(t, f) => engineRef.current?.condensePal(t, f)}
+            onHealAll={() => engineRef.current?.reviveAllAndHeal()}
+            onRevivePal={(uid) => engineRef.current?.feedOrHealPal(uid)}
+            onOpenFastTravelMap={() => {
+              setMapCanFastTravel(true);
+              openModal('map');
+            }}
+            onOpenCompendium={() => openModal('compendium')}
+            onAssignCraftWorker={(uid) => engineRef.current?.assignCraftBenchWorker(uid)}
+            onCancelCraftJob={() => engineRef.current?.cancelCraftJob()}
+            onStartBuildPiece={(pieceId) => {
+              closeModal();
+              if (!hud.buildMode) engineRef.current?.toggleBuildMode();
+              engineRef.current?.selectBuildPiece(pieceId);
+            }}
+            onClose={closeModal}
+          />
+        </Suspense>
       )}
 
       {/* Storage Chest Modal ([F] near Storage Chest / Furniture) */}
       {activeModal === 'storage' && selectedChestId && (
-        <StorageChestModal
-          chestId={selectedChestId}
-          hud={hud}
-          chestInventory={engineRef.current?.getChestInventory(selectedChestId) ?? {}}
-          onDeposit={(item, amount) => engineRef.current?.depositToChest(selectedChestId, item, amount)}
-          onWithdraw={(item, amount) => engineRef.current?.withdrawFromChest(selectedChestId, item, amount)}
-          onDepositAll={() => engineRef.current?.depositAllToChest(selectedChestId)}
-          onWithdrawAll={() => engineRef.current?.withdrawAllFromChest(selectedChestId)}
-          onClose={closeModal}
-        />
+        <Suspense fallback={null}>
+          <StorageChestModal
+            chestId={selectedChestId}
+            hud={hud}
+            chestInventory={engineRef.current?.getChestInventory(selectedChestId) ?? {}}
+            onDeposit={(item, amount) => engineRef.current?.depositToChest(selectedChestId, item, amount)}
+            onWithdraw={(item, amount) => engineRef.current?.withdrawFromChest(selectedChestId, item, amount)}
+            onDepositAll={() => engineRef.current?.depositAllToChest(selectedChestId)}
+            onWithdrawAll={() => engineRef.current?.withdrawAllFromChest(selectedChestId)}
+            onClose={closeModal}
+          />
+        </Suspense>
       )}
 
       {/* Compendium [P] */}
       {activeModal === 'compendium' && (
-        <CompendiumModal
-          hud={hud}
-          onOpenWorldMap={(speciesId) => {
-            if (!engineRef.current?.canOpenWorldMap()) {
-              engineRef.current?.notifyMapLocked();
-              return;
-            }
-            setMapCanFastTravel(false);
-            setMapInitialSpeciesId(speciesId);
-            openModal('map');
-          }}
-          onClose={closeModal}
-        />
+        <Suspense fallback={null}>
+          <CompendiumModal
+            hud={hud}
+            onOpenWorldMap={(speciesId) => {
+              if (!engineRef.current?.canOpenWorldMap()) {
+                engineRef.current?.notifyMapLocked();
+                return;
+              }
+              setMapCanFastTravel(false);
+              setMapInitialSpeciesId(speciesId);
+              openModal('map');
+            }}
+            onClose={closeModal}
+          />
+        </Suspense>
       )}
 
       {/* Settings, Keybinds & Portal Bonus Drawer [ESC / O] */}
       {activeModal === 'settings' && (
-        <SettingsModal
-          hud={hud}
-          muted={muted}
-          ambientEnabled={ambientEnabled}
-          onToggleMute={handleToggleMute}
-          onToggleAmbient={handleToggleAmbient}
-          onSetQuality={(q) => engineRef.current?.setQuality(q)}
-          onToggleTouch={() => engineRef.current?.setTouchControls(!hud.touchControlsEnabled)}
-          onClaimSpheresBonus={() =>
-            AdManager.showRewardedAd(() => {
-              engineRef.current?.grantRewardedSpheres();
-            })
-          }
-          onReviveParty={() => engineRef.current?.reviveAllAndHeal()}
-          onSaveNow={handleSaveNow}
-          lastSavedAt={lastSavedAt}
-          onResetSave={() => {
-            engineRef.current?.resetSave();
-            setLastSavedAt(null);
-            closeModal();
-          }}
-          onExitTitle={() => {
-            closeModal();
-            engineRef.current?.returnToTitle();
-          }}
-          onClose={closeModal}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            hud={hud}
+            muted={muted}
+            ambientEnabled={ambientEnabled}
+            onToggleMute={handleToggleMute}
+            onToggleAmbient={handleToggleAmbient}
+            onSetQuality={(q) => engineRef.current?.setQuality(q)}
+            onToggleTouch={() => engineRef.current?.setTouchControls(!hud.touchControlsEnabled)}
+            onClaimSpheresBonus={() =>
+              AdManager.showRewardedAd(() => {
+                engineRef.current?.grantRewardedSpheres();
+              })
+            }
+            onReviveParty={() => engineRef.current?.reviveAllAndHeal()}
+            onSaveNow={handleSaveNow}
+            lastSavedAt={lastSavedAt}
+            onResetSave={() => {
+              engineRef.current?.resetSave();
+              setLastSavedAt(null);
+              closeModal();
+            }}
+            onExitTitle={() => {
+              closeModal();
+              engineRef.current?.returnToTitle();
+            }}
+            onClose={closeModal}
+          />
+        </Suspense>
       )}
 
       {/* Real-time Human-to-Human Live Voice Room Modal */}
       {activeModal === 'voice' && (
-        <VoiceChatPanel defaultName={hud.playerName} onClose={closeModal} />
+        <Suspense fallback={null}>
+          <VoiceChatPanel defaultName={hud.playerName} onClose={closeModal} />
+        </Suspense>
       )}
     </div>
   );
