@@ -301,16 +301,23 @@ export class AetherGameEngine {
     buildupCore: THREE.Mesh;
     buildupShell: THREE.Mesh;
     orbitParts: THREE.Object3D[];
+    groundChargeRing: THREE.Mesh;
+    launchTailCone: THREE.Mesh;
+    launchTrailRings: THREE.Mesh[];
     impactRing1: THREE.Mesh;
     impactRing2: THREE.Mesh;
+    impactRing3: THREE.Mesh;
+    impactDome: THREE.Mesh;
     impactPillar: THREE.Mesh;
     impactTriggered: boolean;
     launchStart: THREE.Vector3;
     powerPos: THREE.Vector3;
+    prevPowerPos: THREE.Vector3;
     prevFov: number;
   } | null = null;
   private readonly _bossCamGoal = new THREE.Vector3();
   private readonly _bossCamLook = new THREE.Vector3();
+  private readonly _bossCamLookCur = new THREE.Vector3();
   private readonly _bossTmpVec = new THREE.Vector3();
   private initialWorldFresh = true;
   private nearbyRidePalName: string | null = null;
@@ -456,6 +463,7 @@ export class AetherGameEngine {
 
   private wirePalAICallbacks() {
     this.palAI.onExplosion = (pos, radius) => {
+      if (this.bossCinematic) return;
       const dist = this.player.position.distanceTo(pos);
       if (dist < Math.max(24, radius * 5.2)) {
         const falloff = 1 - Math.min(1, dist / Math.max(24, radius * 5.2));
@@ -648,27 +656,116 @@ export class AetherGameEngine {
     );
     impactPillar.visible = false;
 
-    this.rig.scene.add(vfxGroup, impactRing1, impactRing2, impactPillar);
+    const groundChargeRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 4.6, 56),
+      new THREE.MeshBasicMaterial({
+        color: primaryCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    groundChargeRing.rotation.x = -Math.PI * 0.5;
+    groundChargeRing.position.set(ev.bossPos.x, ev.bossPos.y + 0.25, ev.bossPos.z);
+
+    // Massive elongated plasma energy tail cone + trailing shockwave rings attached during launch
+    const launchTailCone = new THREE.Mesh(
+      new THREE.ConeGeometry(1.75, 11.5, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: secondaryCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    launchTailCone.visible = false;
+
+    const launchTrailRings: THREE.Mesh[] = [];
+    for (let ti = 0; ti < 3; ti++) {
+      const tr = new THREE.Mesh(
+        new THREE.TorusGeometry(1.6 + ti * 0.55, 0.14 - ti * 0.025, 8, 36),
+        new THREE.MeshBasicMaterial({
+          color: ti % 2 === 0 ? coreCol : primaryCol,
+          transparent: true,
+          opacity: 0.8 - ti * 0.18,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      tr.visible = false;
+      this.rig.scene.add(tr);
+      launchTrailRings.push(tr);
+    }
+
+    const impactRing3 = new THREE.Mesh(
+      new THREE.RingGeometry(0.8, 1.0, 56),
+      new THREE.MeshBasicMaterial({
+        color: coreCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    impactRing3.rotation.x = -Math.PI * 0.5;
+    impactRing3.visible = false;
+
+    const impactDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.0, 26, 18, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({
+        color: primaryCol,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    impactDome.visible = false;
+
+    this.rig.scene.add(
+      vfxGroup,
+      groundChargeRing,
+      launchTailCone,
+      impactRing1,
+      impactRing2,
+      impactRing3,
+      impactDome,
+      impactPillar
+    );
 
     const launchStart = ev.bossPos.clone();
     launchStart.y += power.chargeOrigin === 'sky' ? 10.5 : power.chargeOrigin === 'head' ? 5.6 : 4.2;
 
+    this._bossCamLookCur.copy(launchStart);
+
     this.bossCinematic = {
       timer: 0,
-      chargeDuration: 1.55,
-      launchEnd: 2.45,
-      totalDuration: 3.25,
+      chargeDuration: 1.75,
+      launchEnd: 2.75,
+      totalDuration: 3.65,
       event: ev,
       vfxGroup,
       buildupCore,
       buildupShell,
       orbitParts,
+      groundChargeRing,
+      launchTailCone,
+      launchTrailRings,
       impactRing1,
       impactRing2,
+      impactRing3,
+      impactDome,
       impactPillar,
       impactTriggered: false,
       launchStart,
       powerPos: launchStart.clone(),
+      prevPowerPos: launchStart.clone(),
       prevFov: this.rig.camera.fov,
     };
     this.keys.clear();
@@ -707,8 +804,13 @@ export class AetherGameEngine {
       this.rig.scene.remove(obj);
     };
     disposeObj(bc.vfxGroup);
+    disposeObj(bc.groundChargeRing);
+    disposeObj(bc.launchTailCone);
+    bc.launchTrailRings.forEach((tr) => disposeObj(tr));
     disposeObj(bc.impactRing1);
     disposeObj(bc.impactRing2);
+    disposeObj(bc.impactRing3);
+    disposeObj(bc.impactDome);
     disposeObj(bc.impactPillar);
     this.rig.camera.fov = bc.prevFov;
     this.rig.camera.updateProjectionMatrix();
@@ -861,37 +963,71 @@ export class AetherGameEngine {
         if (r.leftWing) r.leftWing.rotation.set(0.4 * thrust, 0, -0.35 * thrust);
         if (r.rightWing) r.rightWing.rotation.set(0.4 * thrust, 0, 0.35 * thrust);
       }
-      const goalFov = bc.prevFov + 4 * lp;
-      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, goalFov, Math.min(1, baseDt * 6));
+      // Show blazing energy tail cone + 3 trailing shock rings streaming behind the launched shot
+      const velDir = this._bossTmpVec.copy(bc.powerPos).sub(bc.prevPowerPos);
+      if (velDir.lengthSq() > 0.0001) {
+        velDir.normalize();
+        bc.launchTailCone.visible = true;
+        bc.launchTailCone.position.copy(bc.powerPos).addScaledVector(velDir, -5.2);
+        bc.launchTailCone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), velDir);
+        bc.launchTailCone.scale.set(0.95 + lp * 0.55, 0.9 + lp * 0.65, 0.95 + lp * 0.55);
+        bc.launchTrailRings.forEach((tr, ti) => {
+          tr.visible = true;
+          tr.position.copy(bc.powerPos).addScaledVector(velDir, -(1.8 + ti * 2.4));
+          tr.lookAt(bc.powerPos);
+          tr.scale.setScalar(0.85 + Math.sin(bc.timer * 10 + ti) * 0.14 + lp * 0.45);
+          (tr.material as THREE.MeshBasicMaterial).opacity = (0.82 - ti * 0.2) * (1 - lp * 0.25);
+        });
+      }
+      bc.prevPowerPos.copy(bc.powerPos);
+      bc.groundChargeRing.scale.setScalar(Math.max(0.2, 2.2 - lp * 1.4));
+      (bc.groundChargeRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.55 * (1 - lp * 1.3));
+
+      const goalFov = bc.prevFov + 3.5 * lp;
+      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, goalFov, 1 - Math.exp(-5.0 * baseDt));
       this.rig.camera.updateProjectionMatrix();
     } else {
       const ip = THREE.MathUtils.clamp((bc.timer - launchEnd) / Math.max(0.05, totalDuration - launchEnd), 0, 1);
+      const easeOut = 1 - Math.pow(1 - ip, 2.4);
       if (!bc.impactTriggered) {
         bc.impactTriggered = true;
-        this.cameraShakeTimer = Math.max(this.cameraShakeTimer, 0.55);
+        // Zero jarring camera shake — pure smooth power expansion!
         bc.vfxGroup.visible = false;
+        bc.groundChargeRing.visible = false;
+        bc.launchTailCone.visible = false;
+        bc.launchTrailRings.forEach((tr) => {
+          tr.visible = false;
+        });
         bc.impactRing1.visible = true;
         bc.impactRing2.visible = true;
+        bc.impactRing3.visible = true;
+        bc.impactDome.visible = true;
         bc.impactPillar.visible = true;
         bc.impactRing1.position.set(ev.targetPos.x, ev.targetPos.y + 0.35, ev.targetPos.z);
         bc.impactRing2.position.set(ev.targetPos.x, ev.targetPos.y + 0.55, ev.targetPos.z);
+        bc.impactRing3.position.set(ev.targetPos.x, ev.targetPos.y + 0.78, ev.targetPos.z);
+        bc.impactDome.position.set(ev.targetPos.x, ev.targetPos.y + 0.1, ev.targetPos.z);
         bc.impactPillar.position.set(ev.targetPos.x, ev.targetPos.y + 13.5, ev.targetPos.z);
       }
-      const maxR = Math.max(6, ev.aoeRadius);
-      bc.impactRing1.scale.setScalar(1 + ip * maxR * 1.15);
-      bc.impactRing2.scale.setScalar(0.8 + ip * maxR * 1.45);
-      (bc.impactRing1.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.92;
+      const maxR = Math.max(7, ev.aoeRadius);
+      bc.impactRing1.scale.setScalar(1 + easeOut * maxR * 1.15);
+      bc.impactRing2.scale.setScalar(0.8 + easeOut * maxR * 1.48);
+      bc.impactRing3.scale.setScalar(0.5 + easeOut * maxR * 0.92);
+      bc.impactDome.scale.setScalar(1.2 + easeOut * maxR * 0.85);
+      (bc.impactRing1.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.9;
       (bc.impactRing2.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.72;
-      bc.impactPillar.scale.set(1 + ip * 2.2, 1, 1 + ip * 2.2);
-      (bc.impactPillar.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.85;
+      (bc.impactRing3.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.85;
+      (bc.impactDome.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.34;
+      bc.impactPillar.scale.set(1 + easeOut * 2.4, 1, 1 + easeOut * 2.4);
+      (bc.impactPillar.material as THREE.MeshBasicMaterial).opacity = (1 - ip) * 0.82;
 
       // Return boss posture smoothly
       if (boss) {
-        const settle = 1 - ip;
+        const settle = 1 - easeOut;
         boss.rig.bodyPivot.rotation.set(0.32 * settle, 0, 0);
         boss.rig.headPivot.rotation.set(0.1 * settle, 0, 0);
       }
-      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, bc.prevFov, Math.min(1, baseDt * 4.5));
+      this.rig.camera.fov = THREE.MathUtils.lerp(this.rig.camera.fov, bc.prevFov, 1 - Math.exp(-4.0 * baseDt));
       this.rig.camera.updateProjectionMatrix();
     }
   }
@@ -1916,15 +2052,18 @@ export class AetherGameEngine {
     this.rig.inFinalCitadel = cfg.id === 'cave_final_citadel';
     const spawnZ =
       cfg.id === 'cave_final_citadel'
-        ? cfg.arenaZ + 128
+        ? cfg.arenaZ + 148
         : cfg.id === 'cave_cathedral'
-        ? cfg.arenaZ + 78
+        ? cfg.arenaZ + 142
         : cfg.arenaZ + 22;
-    this.player.position.set(cfg.arenaX, cfg.arenaY + 0.5, spawnZ);
+    this.player.position.set(cfg.arenaX, cfg.arenaY + 0.05, spawnZ);
     this.player.velocity.set(0, 0, 0);
+    this.player.onGround = true;
+    this.player.isSwimming = false;
     this.player.isGliding = false;
     this.player.cameraYaw = 0;
     this.player.yaw = Math.PI;
+    this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
     this.palAI.spawnBossCaveEncounter(cfg);
     if (this.activeSquadUids.length > 0) {
       this.palAI.syncCompanions([], this.player.position);
@@ -3853,10 +3992,15 @@ export class AetherGameEngine {
     const nx = this.player.position.x + 2.8;
     const nz = this.player.position.z + 2.8;
     const groundY = this.activeBossCave
-      ? this.activeBossCave.arenaY + 0.6
+      ? this.activeBossCave.arenaY + 0.05
       : Math.max(this.world.getGroundHeight(nx, nz) + 0.8, this.player.position.y + 1.2);
     this.player.position.set(nx, groundY, nz);
     this.player.velocity.set(0, 0, 0);
+    if (this.activeBossCave) {
+      this.player.isSwimming = false;
+      this.player.isGliding = false;
+      this.player.onGround = true;
+    }
     this.showBanner('Unstuck! Moved safely clear of nearby obstacles.');
     this.emitHudSnapshot();
   }
@@ -5290,26 +5434,50 @@ export class AetherGameEngine {
     const { slot, replacedName } = this.assignNewPalSlot(pal.level);
     const passives = rollPalPassives(pal.speciesId, 2);
 
+    const isCapturedBoss = Boolean(pal.isBossCaveGuardian || pal.isAlpha || pal.level >= 40);
+    const bossTier: PalInstance['bossTier'] =
+      pal.finalBossPhase === 3
+        ? 'god'
+        : pal.isBossCaveGuardian
+        ? 'guardian'
+        : pal.isAlpha
+        ? 'alpha'
+        : undefined;
+    const baseMaxEnergy = Math.round(100 + pal.level * 4 + pal.attack * 0.5);
+    const bossEnergyMult = bossTier === 'god' ? 3.0 : bossTier === 'guardian' ? 2.6 : pal.isAlpha ? 2.2 : 1.0;
+    const maxEnergy = Math.round(baseMaxEnergy * bossEnergyMult);
+
     const newPal: PalInstance = {
       uid: `pal_${Date.now()}_${Math.floor(Math.random() * 999)}`,
       speciesId: pal.speciesId,
-      nickname: pal.isAlpha ? `Alpha ${spec.name}` : spec.name,
+      nickname: pal.isAlpha || pal.isBossCaveGuardian ? `Alpha ${spec.name}` : spec.name,
       level: pal.level,
       xp: 0,
-      stars: 1,
+      stars: bossTier === 'god' ? 4 : bossTier === 'guardian' ? 3 : pal.isAlpha ? 2 : 1,
       hp: pal.maxHp,
       maxHp: pal.maxHp,
-      attack: Math.max(1, Math.round(pal.attack * getPalAttackMultiplier(passives))),
+      attack: Math.max(
+        1,
+        Math.round(
+          pal.attack *
+            getPalAttackMultiplier(passives) *
+            (bossTier === 'god' ? 1.25 : bossTier === 'guardian' ? 1.15 : 1.0)
+        )
+      ),
       defense: pal.defense ?? Math.round((spec.statProfile?.defense ?? 84) * (1 + (pal.level - 1) * 0.08)),
       ivHp: pal.ivHp ?? Math.floor(Math.random() * 101),
       ivAtk: pal.ivAtk ?? Math.floor(Math.random() * 101),
       ivDef: pal.ivDef ?? Math.floor(Math.random() * 101),
       statueLevel: 0,
       trustLevel: 0,
-      isAlpha: pal.isAlpha,
+      isAlpha: pal.isAlpha || Boolean(pal.isBossCaveGuardian),
+      isCapturedBoss,
+      bossTier,
       slot,
       sanity: 100,
       hunger: 90,
+      energy: maxEnergy,
+      maxEnergy,
       passives,
     };
 
@@ -5362,6 +5530,8 @@ export class AetherGameEngine {
     const dt = baseDt * timeScale;
     this.rig.recordFrameTime(rawDt);
     this.elapsed += dt;
+
+    try {
 
     if (this.phase === 'title') {
       // Full-bleed HD image slideshow owns the title screen — skip heavy 3D world ticks for max smoothness
@@ -6123,7 +6293,7 @@ export class AetherGameEngine {
           }
         }
 
-        // Dynamic 3-phase cinematic camera & live power VFX for King Boss Ultimates
+        // Silky-smooth shake-free 3-phase crane/glide camera for King Boss Ultimates
         if (this.bossCinematic) {
           this.updateBossCinematicVisuals(baseDt);
           const bc = this.bossCinematic;
@@ -6135,64 +6305,84 @@ export class AetherGameEngine {
           const dirLen = Math.max(0.01, Math.hypot(dirX, dirZ));
           const sideX = -dirZ / dirLen;
           const sideZ = dirX / dirLen;
+          const smoothDamp = (k: number) => 1 - Math.exp(-k * baseDt);
 
           if (bc.timer < bc.chargeDuration) {
-            // Phase 1: Heroic low-to-high sweep closing in on the boss + forming power orb
+            // Phase 1: Silky low-to-high crane arc while boss collects power (zero shake)
             const p = THREE.MathUtils.clamp(bc.timer / Math.max(0.05, bc.chargeDuration), 0, 1);
-            const ease = 1 - Math.pow(1 - p, 2);
+            const ease = p * p * (3 - 2 * p); // smoothstep
+            bc.groundChargeRing.position.set(bossPos.x, bossPos.y + 0.25, bossPos.z);
+            bc.groundChargeRing.scale.setScalar(0.6 + ease * 1.65);
+            bc.groundChargeRing.rotation.z += baseDt * 2.2;
+            (bc.groundChargeRing.material as THREE.MeshBasicMaterial).opacity = 0.25 + ease * 0.55;
+            bc.prevPowerPos.copy(bc.powerPos);
+
             const baseAng = Math.atan2(ev.targetPos.x - bossPos.x, ev.targetPos.z - bossPos.z);
-            const orbitAng = baseAng + (p - 0.5) * 1.15;
-            const dist = 12.2 - ease * 3.8;
+            const orbitAng = baseAng + (ease - 0.5) * 1.05;
+            const dist = 13.5 - ease * 3.6;
             this._bossCamGoal.set(
               bossPos.x + Math.sin(orbitAng) * dist,
-              bossPos.y + 1.8 + ease * 3.6,
+              bossPos.y + 2.2 + ease * 3.4,
               bossPos.z + Math.cos(orbitAng) * dist
             );
-            this._bossCamLook.copy(bc.powerPos).lerp(bossPos, 0.32);
-            this._bossCamLook.y += 1.1;
+            this._bossCamLook.copy(bc.powerPos).lerp(bossPos, 0.36);
+            this._bossCamLook.y += 1.0;
             const groundY = this.world.getGroundHeight(this._bossCamGoal.x, this._bossCamGoal.z);
-            if (this._bossCamGoal.y < groundY + 1.35) this._bossCamGoal.y = groundY + 1.35;
-            this.rig.camera.position.lerp(this._bossCamGoal, Math.min(1, baseDt * 7.0));
-            this.rig.camera.lookAt(this._bossCamLook);
+            if (this._bossCamGoal.y < groundY + 1.6) this._bossCamGoal.y = groundY + 1.6;
+            this.rig.camera.position.lerp(this._bossCamGoal, smoothDamp(4.2));
+            this._bossCamLookCur.lerp(this._bossCamLook, smoothDamp(5.5));
+            this.rig.camera.lookAt(this._bossCamLookCur);
           } else if (bc.timer < bc.launchEnd) {
-            // Phase 2: Fast whip-pan tracking alongside & behind the traveling power straight toward target!
+            // Phase 2: Fluid gliding follow shot alongside the blazing multi-layer power shot
             const lp = THREE.MathUtils.clamp(
               (bc.timer - bc.chargeDuration) / Math.max(0.05, bc.launchEnd - bc.chargeDuration),
               0,
               1
             );
+            const easeL = lp * lp * (3 - 2 * lp);
             this._bossCamGoal.set(
-              bc.powerPos.x - (dirX / dirLen) * (7.5 - lp * 1.5) + sideX * (4.6 - lp * 1.2),
-              bc.powerPos.y + 2.8 + Math.sin(lp * Math.PI) * 1.4,
-              bc.powerPos.z - (dirZ / dirLen) * (7.5 - lp * 1.5) + sideZ * (4.6 - lp * 1.2)
+              bc.powerPos.x - (dirX / dirLen) * (8.5 - easeL * 1.2) + sideX * (5.2 - easeL * 0.9),
+              bc.powerPos.y + 3.0 + Math.sin(easeL * Math.PI) * 1.2,
+              bc.powerPos.z - (dirZ / dirLen) * (8.5 - easeL * 1.2) + sideZ * (5.2 - easeL * 0.9)
             );
             const groundY = this.world.getGroundHeight(this._bossCamGoal.x, this._bossCamGoal.z);
-            if (this._bossCamGoal.y < groundY + 1.6) this._bossCamGoal.y = groundY + 1.6;
-            this._bossCamLook.copy(ev.targetPos).lerp(bc.powerPos, 0.45);
+            if (this._bossCamGoal.y < groundY + 1.8) this._bossCamGoal.y = groundY + 1.8;
+            this._bossCamLook.copy(ev.targetPos).lerp(bc.powerPos, 0.5);
             this._bossCamLook.y += 1.2;
-            this.rig.camera.position.lerp(this._bossCamGoal, Math.min(1, baseDt * 9.5));
-            this.rig.camera.lookAt(this._bossCamLook);
+            this.rig.camera.position.lerp(this._bossCamGoal, smoothDamp(5.8));
+            this._bossCamLookCur.lerp(this._bossCamLook, smoothDamp(6.8));
+            this.rig.camera.lookAt(this._bossCamLookCur);
           } else {
-            // Phase 3: Dramatic impact pullback showing shockwave rings & sky flash column
+            // Phase 3: Smooth wide pullback revealing concentric shockwave rings & dome (zero shake!)
             const ip = THREE.MathUtils.clamp(
               (bc.timer - bc.launchEnd) / Math.max(0.05, bc.totalDuration - bc.launchEnd),
               0,
               1
             );
-            const pullDist = 11.5 + ip * 7.5;
+            const easeI = 1 - Math.pow(1 - ip, 2.2);
+            const pullDist = 12.2 + easeI * 8.0;
             this._bossCamGoal.set(
-              ev.targetPos.x - (dirX / dirLen) * pullDist + sideX * 5.2,
-              ev.targetPos.y + 5.2 + ip * 3.8,
-              ev.targetPos.z - (dirZ / dirLen) * pullDist + sideZ * 5.2
+              ev.targetPos.x - (dirX / dirLen) * pullDist + sideX * 5.8,
+              ev.targetPos.y + 5.6 + easeI * 4.2,
+              ev.targetPos.z - (dirZ / dirLen) * pullDist + sideZ * 5.8
             );
-            const shake = (1 - ip) * 0.45;
-            this._bossCamGoal.x += Math.sin(bc.timer * 48) * shake;
-            this._bossCamGoal.y += Math.cos(bc.timer * 42) * shake;
             const groundY = this.world.getGroundHeight(this._bossCamGoal.x, this._bossCamGoal.z);
-            if (this._bossCamGoal.y < groundY + 2.0) this._bossCamGoal.y = groundY + 2.0;
-            this._bossCamLook.set(ev.targetPos.x, ev.targetPos.y + 2.2, ev.targetPos.z);
-            this.rig.camera.position.lerp(this._bossCamGoal, Math.min(1, baseDt * 6.5));
-            this.rig.camera.lookAt(this._bossCamLook);
+            if (this._bossCamGoal.y < groundY + 2.2) this._bossCamGoal.y = groundY + 2.2;
+            this._bossCamLook.set(ev.targetPos.x, ev.targetPos.y + 2.0, ev.targetPos.z);
+            this.rig.camera.position.lerp(this._bossCamGoal, smoothDamp(3.8));
+            this._bossCamLookCur.lerp(this._bossCamLook, smoothDamp(4.8));
+            this.rig.camera.lookAt(this._bossCamLookCur);
+          }
+          if (
+            !Number.isFinite(this.rig.camera.position.x) ||
+            !Number.isFinite(this.rig.camera.position.y) ||
+            !Number.isFinite(this.rig.camera.position.z) ||
+            !Number.isFinite(this._bossCamLookCur.x) ||
+            !Number.isFinite(this._bossCamLookCur.y) ||
+            !Number.isFinite(this._bossCamLookCur.z)
+          ) {
+            this.clearBossCinematic();
+            this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
           }
         }
 
@@ -6573,7 +6763,7 @@ export class AetherGameEngine {
         const pp = this.player.position;
         const insideHall =
           !this.activeBossCave &&
-          Math.abs(pp.z - 48000) < 350 &&
+          Math.abs(pp.z - 48000) < 520 &&
           pp.x >= G.minX - 60 &&
           pp.x <= G.maxX + 60;
         if (insideHall) {
@@ -6729,13 +6919,33 @@ export class AetherGameEngine {
             let finalDmg = Math.max(10, Math.round(dmg * (100 / (100 + defense * 2.2))));
             if (attackerMeta?.pctMaxHpDamage) {
               const playerMax = Math.max(100, this.playerMaxHp);
-              finalDmg = Math.max(finalDmg, Math.round(playerMax * attackerMeta.pctMaxHpDamage));
-            } else if (!attackerMeta?.isAlpha && (attackerMeta?.level ?? 1) <= 10) {
-              finalDmg = THREE.MathUtils.clamp(finalDmg, 45, 55);
-            }
-            if (this.player.isGuarding) {
-              finalDmg = Math.max(6, Math.round(finalDmg * (attackerMeta?.pctMaxHpDamage ? 0.55 : 0.3)));
-              this.palAI.addDamagePopup(this.player.position, 'BLOCKED!', '#38bdf8', 0.95);
+              const bossLv = attackerMeta.level ?? 1;
+              const playerLv = this.state.playerLevel;
+              if (bossLv > playerLv) {
+                // Boss is higher level than player — lethal ultimate power!
+                finalDmg = Math.max(finalDmg, Math.round(playerMax * 1.05));
+              } else if (bossLv === playerLv) {
+                // Equal level — 80% max HP damage (non-lethal if above 1 HP)
+                finalDmg = Math.round(playerMax * 0.8);
+              } else {
+                // Lower-level boss (e.g. Lv.18 vs Lv.32) — capped at 70% max HP, never one-shots!
+                finalDmg = Math.round(playerMax * 0.7);
+              }
+              if (this.player.isGuarding) {
+                finalDmg = Math.max(6, Math.round(finalDmg * 0.55));
+                this.palAI.addDamagePopup(this.player.position, 'BLOCKED!', '#38bdf8', 0.95);
+              }
+              if (bossLv <= playerLv && this.playerHp > 1 && this.playerHp - finalDmg < 1) {
+                finalDmg = this.playerHp - 1;
+              }
+            } else {
+              if (!attackerMeta?.isAlpha && (attackerMeta?.level ?? 1) <= 10) {
+                finalDmg = THREE.MathUtils.clamp(finalDmg, 45, 55);
+              }
+              if (this.player.isGuarding) {
+                finalDmg = Math.max(6, Math.round(finalDmg * 0.3));
+                this.palAI.addDamagePopup(this.player.position, 'BLOCKED!', '#38bdf8', 0.95);
+              }
             }
             if (this.shield > 0) {
               const absorbed = Math.min(this.shield, finalDmg);
@@ -6745,10 +6955,15 @@ export class AetherGameEngine {
             this.playerIFrameTimer = 0.6;
             this.playerHp = Math.max(0, this.playerHp - finalDmg);
             if (finalDmg > 0) {
+              const isBossHigher = (attackerMeta?.level ?? 1) > this.state.playerLevel;
               this.palAI.addDamagePopup(
                 this.player.position,
-                attackerMeta?.pctMaxHpDamage ? `-${finalDmg} ULTIMATE!` : `-${finalDmg}`,
-                attackerMeta?.pctMaxHpDamage ? '#facc15' : '#fb7185',
+                attackerMeta?.pctMaxHpDamage
+                  ? isBossHigher
+                    ? `-${finalDmg} LETHAL!`
+                    : `-${finalDmg} ULTIMATE!`
+                  : `-${finalDmg}`,
+                attackerMeta?.pctMaxHpDamage ? (isBossHigher ? '#fb7185' : '#facc15') : '#fb7185',
                 attackerMeta?.pctMaxHpDamage ? 1.32 : 1.08
               );
             }
@@ -6804,10 +7019,27 @@ export class AetherGameEngine {
         this.scheduleAsyncSave();
       }
     }
+    } catch (err) {
+      console.warn('[Loop] Recovered from simulation tick error:', err);
+      if (this.bossCinematic) this.clearBossCinematic();
+    }
 
-    if (this.phase !== 'title') {
-      this.rig.tickShadowThrottle();
-      this.rig.renderer.render(this.rig.scene, this.rig.camera);
+    if (this.phase !== 'title' && !this.rig.isContextLost) {
+      if (
+        !Number.isFinite(this.rig.camera.position.x) ||
+        !Number.isFinite(this.rig.camera.position.y) ||
+        !Number.isFinite(this.rig.camera.position.z)
+      ) {
+        if (this.bossCinematic) this.clearBossCinematic();
+        this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
+      }
+      try {
+        this.rig.tickShadowThrottle();
+        this.rig.renderer.render(this.rig.scene, this.rig.camera);
+      } catch (err) {
+        console.warn('[Render] Recovered from frame render error:', err);
+        if (this.bossCinematic) this.clearBossCinematic();
+      }
     }
 
     // Rotating auto-hiding gameplay hint cycle: visible 6.5s, hidden 16.5s (23s total cycle)

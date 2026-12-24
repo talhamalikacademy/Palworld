@@ -3873,16 +3873,28 @@ function buildPyrohex(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: b
     innerEar.rotation.z = -s * 0.28;
     headPivot.add(innerEar);
   });
-  // Luminous magenta eyes
-  [-0.105, 0.105].forEach((ex) => {
-    const eye = new THREE.Mesh(new THREE.PlaneGeometry(0.125, 0.125), eyeMat);
-    eye.position.set(ex, 0.0, 0.242);
+  // Luminous magenta eyes with sharp dark eyeliner & glowing outer iris halo
+  const matEyeGlow = new THREE.MeshBasicMaterial({ color: 0xff4bd8, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  [-0.105, 0.105].forEach((ex, ei) => {
+    const s = ei === 0 ? -1 : 1;
+    const eyeHalo = new THREE.Mesh(new THREE.PlaneGeometry(0.155, 0.145), matEyeGlow);
+    eyeHalo.position.set(ex, 0.0, 0.238);
+    headPivot.add(eyeHalo);
+    const eye = new THREE.Mesh(new THREE.PlaneGeometry(0.132, 0.13), eyeMat);
+    eye.position.set(ex, 0.0, 0.246);
     headPivot.add(eye);
+    const lash = addWithOutline(headPivot, new THREE.BoxGeometry(0.125, 0.02, 0.025), matDarkPurple);
+    lash.position.set(ex, 0.068, 0.244);
+    lash.rotation.z = -s * 0.24;
   });
+  // Floating royal hex rune halo framing the sorceress boss shoulders
+  const backHalo = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.028, 8, 28), matPinkFlame);
+  backHalo.position.set(0, 1.32, -0.34);
+  bodyPivot.add(backHalo);
   // Blazing magenta-pink spectral flame crown crest
   for (let f = -1; f <= 1; f++) {
     const crest = new THREE.Mesh(
-      new THREE.ConeGeometry(0.095 - Math.abs(f) * 0.02, 0.38 - Math.abs(f) * 0.07, 7),
+      new THREE.ConeGeometry(0.095 - Math.abs(f) * 0.02, 0.42 - Math.abs(f) * 0.07, 7),
       f === 0 ? matPinkCore : matPinkFlame
     );
     crest.position.set(f * 0.075, 0.29 - Math.abs(f) * 0.04, 0.08);
@@ -4025,38 +4037,99 @@ function buildAetherjet(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha:
     return leg;
   });
 
-  // Neck + Dragon Head with dark navy visor helmet & swept orange-banded horns
-  headPivot.position.set(0, 1.48, 0.92);
-  const neck = addWithOutline(headPivot, new THREE.CylinderGeometry(0.19, 0.28, 0.72, 12), matTeal);
-  neck.position.set(0, -0.18, -0.18);
-  neck.rotation.x = 0.58;
-  const snout = addWithOutline(headPivot, new THREE.ConeGeometry(0.22, 0.58, 10), matTeal);
-  snout.scale.set(1.0, 0.78, 1.15);
-  snout.rotation.x = Math.PI * 0.52;
-  snout.position.set(0, 0.04, 0.28);
-  const helmet = addWithOutline(headPivot, new THREE.SphereGeometry(0.27, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), matNavy);
-  helmet.scale.set(1.02, 0.88, 1.38);
-  helmet.position.set(0, 0.08, 0.06);
+  // Glowing chest prism reactor core for unmistakable titan silhouette
+  const chestCoreMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const chestCoreRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 8, 20), matOrange);
+  chestCoreRing.position.set(0, 1.02, 0.82);
+  const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), chestCoreMat);
+  chestCore.position.set(0, 1.02, 0.82);
+  bodyPivot.add(chestCoreRing, chestCore);
+
+  // Sculpted Dragon Head: armored cranium, sharp hinged jaw with glowing energy maw, visor brow ridges & fierce layered prism eyes!
+  headPivot.position.set(0, 1.56, 0.96);
+  const neck = addWithOutline(headPivot, new THREE.CylinderGeometry(0.2, 0.3, 0.78, 12), matTeal);
+  neck.position.set(0, -0.2, -0.2);
+  neck.rotation.x = 0.56;
+  const neckPlate = addWithOutline(headPivot, new THREE.BoxGeometry(0.22, 0.44, 0.1), matNavy);
+  neckPlate.position.set(0, -0.18, 0.04);
+  neckPlate.rotation.x = 0.56;
+
+  // Armored upper skull & sharp angular snout
+  const skull = addWithOutline(headPivot, new THREE.SphereGeometry(0.28, 16, 14), matTeal);
+  skull.scale.set(1.06, 0.86, 1.24);
+  skull.position.set(0, 0.06, 0.02);
+
+  const upperJaw = addWithOutline(headPivot, new THREE.ConeGeometry(0.21, 0.68, 8), matTeal);
+  upperJaw.scale.set(1.05, 0.62, 1.18);
+  upperJaw.rotation.x = Math.PI * 0.5;
+  upperJaw.position.set(0, 0.04, 0.42);
+
+  const lowerJaw = addWithOutline(headPivot, new THREE.BoxGeometry(0.22, 0.09, 0.46), matBelly);
+  lowerJaw.position.set(0, -0.09, 0.32);
+  lowerJaw.rotation.x = 0.16;
+
+  const mawGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.045, 0.36),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  mawGlow.position.set(0, -0.035, 0.34);
+  headPivot.add(mawGlow);
+
+  // Dark-navy visor helmet + sharp forehead crest blade
+  const helmet = addWithOutline(headPivot, new THREE.SphereGeometry(0.295, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), matNavy);
+  helmet.scale.set(1.04, 0.9, 1.36);
+  helmet.position.set(0, 0.11, 0.02);
+  const crestFin = addWithOutline(headPivot, new THREE.ConeGeometry(0.065, 0.42, 6), matOrange);
+  crestFin.position.set(0, 0.3, 0.16);
+  crestFin.rotation.x = -0.78;
+  const matEyeCrimson = new THREE.MeshBasicMaterial({ color: 0xff2b55 });
+  const matEyeCyanRim = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+
   [-1, 1].forEach((s) => {
-    // Fierce glowing red eyes
-    const eye = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.11), eyeMat);
-    eye.position.set(s * 0.155, 0.04, 0.24);
-    eye.rotation.y = s * 0.58;
+    // Fierce angled armored brow visor ridge
+    const brow = addWithOutline(headPivot, new THREE.BoxGeometry(0.18, 0.048, 0.2), matNavy);
+    brow.position.set(s * 0.17, 0.135, 0.24);
+    brow.rotation.set(0.18, s * 0.48, -s * 0.28);
+
+    // Layered luminous dragon eye (cyan outer glow + crisp anime eye + blazing crimson core!)
+    const eyeGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.135), matEyeCyanRim);
+    eyeGlow.position.set(s * 0.168, 0.055, 0.275);
+    eyeGlow.rotation.y = s * 0.52;
+    headPivot.add(eyeGlow);
+
+    const eye = new THREE.Mesh(new THREE.PlaneGeometry(0.145, 0.115), eyeMat);
+    eye.position.set(s * 0.174, 0.055, 0.283);
+    eye.rotation.y = s * 0.52;
     headPivot.add(eye);
-    // Swept navy horns with fiery orange tips
-    const horn = addWithOutline(headPivot, new THREE.ConeGeometry(0.068, 0.76, 8), matNavy);
-    horn.position.set(s * 0.18, 0.34, -0.26);
-    horn.rotation.x = -0.88;
-    horn.rotation.z = -s * 0.22;
-    const hBand = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.052, 0.16, 8), matOrange);
-    hBand.position.set(s * 0.23, 0.5, -0.48);
-    hBand.rotation.x = -0.88;
-    hBand.rotation.z = -s * 0.22;
-    headPivot.add(hBand);
-    // Hanging chin whisker
-    const whisker = addWithOutline(headPivot, new THREE.ConeGeometry(0.03, 0.34, 6), matTeal);
-    whisker.position.set(s * 0.12, -0.14, 0.18);
-    whisker.rotation.x = Math.PI + 0.2;
+
+    const pupilDot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.065, 0.015), matEyeCrimson);
+    pupilDot.position.set(s * 0.182, 0.055, 0.288);
+    pupilDot.rotation.y = s * 0.52;
+    headPivot.add(pupilDot);
+
+    // Crisp side fangs framing the glowing jaw
+    const fang = addWithOutline(headPivot, new THREE.ConeGeometry(0.028, 0.14, 5), matWhite);
+    fang.position.set(s * 0.09, -0.04, 0.48);
+    fang.rotation.x = Math.PI + 0.12;
+
+    // Swept multi-segment navy horns with glowing plasma collar rings
+    const horn = addWithOutline(headPivot, new THREE.ConeGeometry(0.075, 0.88, 8), matNavy);
+    horn.position.set(s * 0.2, 0.36, -0.28);
+    horn.rotation.x = -0.84;
+    horn.rotation.z = -s * 0.25;
+    const hBand = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.06, 0.18, 8), matOrange);
+    hBand.position.set(s * 0.25, 0.54, -0.52);
+    hBand.rotation.x = -0.84;
+    hBand.rotation.z = -s * 0.25;
+    const hRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.016, 6, 14), chestCoreMat);
+    hRing.position.set(s * 0.21, 0.39, -0.32);
+    hRing.rotation.x = 0.72;
+    headPivot.add(hBand, hRing);
+
+    // Sleek glowing chin whiskers
+    const whisker = addWithOutline(headPivot, new THREE.ConeGeometry(0.032, 0.38, 6), matTeal);
+    whisker.position.set(s * 0.135, -0.15, 0.2);
+    whisker.rotation.x = Math.PI + 0.22;
   });
 
   // 4 HUGE floating diamond crystal energy wings (glowing hot magenta core + warm peach rim!)

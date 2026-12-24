@@ -53,7 +53,10 @@ export class RendererRig {
   public inBossCave = false;
   public inCathedralColosseum = false;
   public inFinalCitadel = false;
+  public isContextLost = false;
   public timeOfDayLabel = 'Day';
+  private onContextLostBound?: (e: Event) => void;
+  private onContextRestoredBound?: () => void;
 
   private readonly _sunDir = new THREE.Vector3();
   private readonly _cNightSun = new THREE.Color(0x28437a);
@@ -86,7 +89,7 @@ export class RendererRig {
     this.isSoftwareGl = detectSoftwareWebGL();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: false,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
       stencil: false,
     });
@@ -101,6 +104,19 @@ export class RendererRig {
     this.applyQuality(this.isSoftwareGl ? 'low' : 'medium');
 
     container.appendChild(this.renderer.domElement);
+
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.isContextLost = true;
+    };
+    this.onContextRestoredBound = () => {
+      this.isContextLost = false;
+      this.applyQuality(this.quality);
+      this.prewarmShaders();
+      this.renderer.shadowMap.needsUpdate = true;
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
 
     this.scene = new THREE.Scene();
     const horizonHex = 0xc2ecff;
@@ -245,13 +261,13 @@ export class RendererRig {
       return;
     }
     if (q === 'low') {
-      this.renderer.setPixelRatio(Math.min(0.85, this.adaptiveScale));
+      this.renderer.setPixelRatio(Math.max(0.85, Math.min(1.0, this.adaptiveScale)));
       this.renderer.shadowMap.enabled = false;
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(Math.min(1.0, this.adaptiveScale));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25) * this.adaptiveScale);
       this.renderer.shadowMap.enabled = false;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15) * this.adaptiveScale);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * this.adaptiveScale);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.needsUpdate = true;
       if (this.sunLight && this.sunLight.shadow.mapSize.x !== 512) {
@@ -290,17 +306,22 @@ export class RendererRig {
     }
 
     let nextScale = this.adaptiveScale;
-    if (avgFps < 38) {
-      nextScale = Math.max(0.62, this.adaptiveScale - 0.14);
-    } else if (avgFps < 52) {
-      nextScale = Math.max(0.68, this.adaptiveScale - 0.08);
-    } else if (avgFps > 57 && this.adaptiveScale < 1.0) {
-      nextScale = Math.min(1.0, this.adaptiveScale + 0.04);
+    if (avgFps < 34) {
+      nextScale = Math.max(0.82, this.adaptiveScale - 0.1);
+    } else if (avgFps < 46) {
+      nextScale = Math.max(0.88, this.adaptiveScale - 0.05);
+    } else if (avgFps > 55 && this.adaptiveScale < 1.0) {
+      nextScale = Math.min(1.0, this.adaptiveScale + 0.05);
     }
-    if (Math.abs(nextScale - this.adaptiveScale) >= 0.06) {
+    if (Math.abs(nextScale - this.adaptiveScale) >= 0.05) {
       this.adaptiveScale = nextScale;
-      const baseDpr = this.quality === 'high' ? Math.min(window.devicePixelRatio || 1, 1.2) : 1.0;
-      this.renderer.setPixelRatio(Math.max(0.65, baseDpr * this.adaptiveScale));
+      const baseDpr =
+        this.quality === 'high'
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : this.quality === 'medium'
+          ? Math.min(window.devicePixelRatio || 1, 1.25)
+          : 1.0;
+      this.renderer.setPixelRatio(Math.max(0.82, baseDpr * this.adaptiveScale));
     }
   }
 
@@ -393,18 +414,18 @@ export class RendererRig {
         return;
       }
       if (this.inCathedralColosseum) {
-        // Bright, dramatic fire-lit circular rocky colosseum sky & lighting (never pitch-black!)
+        // Crisp, dramatic fire-lit circular rocky colosseum sky & lighting (zero dark muddiness, fast rendering)
         this.skyMesh.visible = true;
-        this.sunLight.intensity = 0.95;
-        this.sunLight.color.setHex(0xffc98b);
-        this.hemiLight.intensity = 1.05;
-        this.hemiLight.color.setHex(0xffb878);
-        this.rimLight.intensity = 0.85;
-        this.scene.environmentIntensity = 0.72;
-        this.skyUniforms.uZenithColor.value.setHex(0x1e0e33);
-        this.skyUniforms.uHorizonColor.value.setHex(0x7c2d12);
-        this.fog.color.setHex(0x2d1424);
-        this.fog.density = 0.00085;
+        this.sunLight.intensity = 1.85;
+        this.sunLight.color.setHex(0xffe1bc);
+        this.hemiLight.intensity = 1.55;
+        this.hemiLight.color.setHex(0xffd2a4);
+        this.rimLight.intensity = 1.25;
+        this.scene.environmentIntensity = 1.0;
+        this.skyUniforms.uZenithColor.value.setHex(0x1f1147);
+        this.skyUniforms.uHorizonColor.value.setHex(0xb84a22);
+        this.fog.color.setHex(0x3a1c30);
+        this.fog.density = 0.00032;
         return;
       }
       this.skyMesh.visible = false;
@@ -518,7 +539,7 @@ export class RendererRig {
   }
 
   public resize(width: number, height: number) {
-    if (width <= 0 || height <= 0) return;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
@@ -541,6 +562,12 @@ export class RendererRig {
   }
 
   public dispose() {
+    if (this.onContextLostBound) {
+      this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound, false);
+    }
+    if (this.onContextRestoredBound) {
+      this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+    }
     this.skyMesh.geometry.dispose();
     (this.skyMesh.material as THREE.Material).dispose();
     this.renderer.dispose();

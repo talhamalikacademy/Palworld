@@ -237,10 +237,7 @@ export function GameHud({
   const healCount =
     (hud.inventory.cookedFood || 0) + (hud.inventory.berries || 0) + (hud.inventory.apples || 0);
 
-  // Dark Jungle Rescue Quest / Mission Card
-  const friendsSaved = hud.kidnappedFriends.filter((f) => f.rescued).length;
-  const totalFriends = Math.max(3, hud.kidnappedFriends.length);
-  const nextFriend = hud.kidnappedFriends.find((f) => !f.rescued);
+  // Top-Right Quest / Location Card (friend rescue status hidden)
   const woodCnt = hud.inventory.wood || 0;
   const flintCnt = hud.inventory.flint || 0;
 
@@ -251,9 +248,7 @@ export function GameHud({
       ? 'Find Rolled Map'
       : !hud.campFireLit
       ? 'Light Exterior Campfire'
-      : nextFriend
-      ? `Stage ${nextFriend.stage}/4 · Save ${nextFriend.name}`
-      : 'All Friends Rescued';
+      : hud.currentIsland.name;
 
   const questStep =
     hud.posture === 'sleep'
@@ -262,9 +257,7 @@ export function GameHud({
       ? `Pick up the Rolled Map [${kLabel('interact')}] near the riverbank.`
       : !hud.campFireLit
       ? `Wood (${woodCnt}/2) · Flint (${flintCnt}/1) · Spark Campfire [${kLabel('sparkFire')}]`
-      : nextFriend
-      ? `${nextFriend.locationLabel} · Clear guards & open cage [${kLabel('interact')}] (${friendsSaved}/${totalFriends})`
-      : `All ${totalFriends} friends rescued · ${hud.currentIsland.name}`;
+      : `${hud.currentArea?.name || hud.currentIsland.name} · Explore & battle wild beasts`;
   const xpPct = Math.max(0, Math.min(100, (hud.playerXp / Math.max(1, hud.playerXpNext)) * 100));
 
   const mountedPal = hud.mountedPalUid ? hud.pals.find((p) => p.uid === hud.mountedPalUid) ?? null : null;
@@ -275,40 +268,18 @@ export function GameHud({
     ? getMountedSkillsForSpecies(hud.mountedSpeciesId)
     : [];
 
-  // Hide all HUD controls & show sleek text-free widescreen framing during Boss Ultimate cutscene
+  // Full-bleed unobstructed view during Boss Ultimate cutscene (zero top/bottom strips!)
   if (hud.bossCinematic?.active) {
     const bc = hud.bossCinematic;
     const accentHex = bc.primaryHex || '#38bdf8';
-    const secHex = bc.secondaryHex || accentHex;
-    const barHeightClass =
-      bc.phase === 'launch' ? 'h-10 sm:h-12' : bc.phase === 'impact' ? 'h-6 sm:h-8' : 'h-12 sm:h-14';
     return (
-      <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between overflow-hidden select-none">
+      <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden select-none">
         <div
-          className="fixed inset-0 transition-opacity duration-200"
+          className="fixed inset-0 transition-opacity duration-300"
           style={{
-            background: `radial-gradient(ellipse at center, transparent 48%, ${accentHex}2e 100%)`,
+            background: `radial-gradient(ellipse at center, transparent 58%, ${accentHex}26 100%)`,
           }}
         />
-        <div
-          className={`relative z-10 w-full ${barHeightClass} bg-slate-950/90 transition-[height] duration-300`}
-          style={{ borderBottom: `1px solid ${accentHex}55` }}
-        />
-        <div
-          className={`relative z-10 w-full ${barHeightClass} bg-slate-950/90 flex items-end transition-[height] duration-300`}
-          style={{ borderTop: `1px solid ${accentHex}55` }}
-        >
-          <div className="w-full h-[3px] bg-white/10 overflow-hidden">
-            <div
-              className="h-full transition-[width] duration-75"
-              style={{
-                width: `${Math.max(4, Math.min(100, Math.round(bc.progress * 100)))}%`,
-                background: `linear-gradient(90deg, ${accentHex}, ${secHex})`,
-                boxShadow: `0 0 12px ${accentHex}`,
-              }}
-            />
-          </div>
-        </div>
       </div>
     );
   }
@@ -516,32 +487,65 @@ export function GameHud({
         </div>
       )}
 
-      {/* Alpha Boss Health Banner */}
-      {hud.bossBanner && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 w-[min(400px,82vw)] bg-slate-950/92 border border-rose-500/50 rounded-lg px-3 py-1.5 shadow-xl">
-          <div className="flex items-center justify-between text-xs mb-1">
-            <div className="flex items-center gap-1.5">
-              <Skull className="w-3.5 h-3.5 text-rose-400" />
-              <span className="font-display font-bold text-white">{hud.bossBanner.name}</span>
-              <span className="text-[11px] text-slate-400">· {hud.bossBanner.title}</span>
+      {/* Alpha / Raid Boss Health Banner */}
+      {hud.bossBanner && (() => {
+        const bossPct = Math.max(0, Math.min(100, (hud.bossBanner.hp / Math.max(1, hud.bossBanner.maxHp)) * 100));
+        const elCol = ELEMENT_COLORS[hud.bossBanner.element] ?? '#f43f5e';
+        return (
+          <div
+            className="absolute top-[76px] left-1/2 -translate-x-1/2 w-[min(520px,88vw)] bg-slate-950/90 backdrop-blur-md rounded-xl px-4 py-2 shadow-[0_8px_32px_rgba(0,0,0,0.65)] pointer-events-none"
+            style={{
+              border: `1px solid ${elCol}66`,
+              boxShadow: `0 8px 30px rgba(0,0,0,0.65), 0 0 22px ${elCol}28`,
+            }}
+          >
+            <div className="flex items-center justify-between gap-3 mb-1.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: `${elCol}24`, border: `1px solid ${elCol}70` }}
+                >
+                  <Skull className="w-3.5 h-3.5" style={{ color: elCol }} />
+                </span>
+                <div className="min-w-0 flex items-baseline gap-2">
+                  <span className="font-display font-bold text-sm text-white tracking-wide whitespace-nowrap truncate">
+                    {hud.bossBanner.name}
+                  </span>
+                  <span className="hidden sm:inline text-[11px] text-slate-300/80 truncate">
+                    {hud.bossBanner.title}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-extrabold text-slate-950"
+                  style={{ backgroundColor: elCol }}
+                >
+                  LV.{hud.bossBanner.level}
+                </span>
+                <span className="font-mono-num text-[11px] font-bold text-white/95 tabular-nums">
+                  {hud.bossBanner.hp.toLocaleString()} / {hud.bossBanner.maxHp.toLocaleString()}
+                </span>
+                <span className="font-mono-num text-[10px] text-slate-300/80 tabular-nums w-8 text-right">
+                  {Math.ceil(bossPct)}%
+                </span>
+              </div>
             </div>
-            <span
-              className="font-mono-num font-bold text-[11px]"
-              style={{ color: ELEMENT_COLORS[hud.bossBanner.element] }}
-            >
-              Lv.{hud.bossBanner.level} · {hud.bossBanner.hp}/{hud.bossBanner.maxHp}
-            </span>
+            <div className="w-full h-2.5 bg-slate-900/95 rounded-full overflow-hidden border border-white/10 relative">
+              <div
+                className="h-full rounded-full transition-all duration-150 relative"
+                style={{
+                  width: `${bossPct}%`,
+                  background: `linear-gradient(90deg, ${elCol}cc 0%, #fb7185 55%, #f43f5e 100%)`,
+                  boxShadow: `0 0 12px ${elCol}88`,
+                }}
+              >
+                <div className="absolute inset-x-0 top-0 h-[40%] bg-white/25 rounded-full" />
+              </div>
+            </div>
           </div>
-          <div className="w-full h-2 bg-slate-800 rounded-sm overflow-hidden">
-            <div
-              className="h-full bg-rose-500 transition-all"
-              style={{
-                width: `${Math.max(0, Math.min(100, (hud.bossBanner.hp / Math.max(1, hud.bossBanner.maxHp)) * 100))}%`,
-              }}
-            />
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Top-Left Corner: LV XX + XP Bar + Menu Button + 4–6 Party Pal Status Strip */}
       <div className="absolute top-3 left-3 flex flex-col items-start gap-2 pointer-events-auto">

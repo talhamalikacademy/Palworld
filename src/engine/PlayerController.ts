@@ -98,8 +98,8 @@ export class PlayerController {
   public velocity = new THREE.Vector3();
   public yaw = 0.25;
   public cameraYaw = 0.25;
-  public cameraPitch = 0.24;
-  public cameraDistance = 5.8;
+  public cameraPitch = 0.22;
+  public cameraDistance = 9.2;
   public cameraMode: CameraAngleMode = 'follow';
   public posture: PlayerPosture = 'stand';
   public isTired = false;
@@ -1147,11 +1147,12 @@ export class PlayerController {
       return;
     }
 
-    let dist = anyAim ? 3.4 : this.cameraDistance;
-    let rightShoulder = anyAim ? 0.96 : 0.58;
-    let targetH = (this.posture === 'sleep' ? 0.58 : this.posture === 'sit' ? 1.02 : 1.52) + rideLift;
+    const inWideBossArena = Math.abs(this.position.z - 48000) < 520;
+    let dist = anyAim ? 4.4 : this.cameraDistance + (inWideBossArena ? 2.6 : 0);
+    let rightShoulder = anyAim ? 0.98 : 0.72;
+    let targetH = (this.posture === 'sleep' ? 0.54 : this.posture === 'sit' ? 0.94 : 1.18) + rideLift;
     // Big mounts: pull the camera back so both the rider on top and the full mount stay clearly framed
-    if (rideLift > 0.15) dist += Math.min(6.8, rideLift * 1.85);
+    if (rideLift > 0.15) dist += Math.min(7.2, rideLift * 1.9);
     let orbitYaw = this.cameraYaw;
     let orbitPitch = this.cameraPitch;
 
@@ -1513,7 +1514,9 @@ export class PlayerController {
         baseBuilder,
         isRiding ? 0.48 : 0.38
       );
-      const nearWaterExit = this.isSwimming || (preGroundY < 0.75 && this.position.y < 0.85);
+      const inBossCaveBandPre = Math.abs(this.position.z - 48000) < 520;
+      const nearWaterExit =
+        !inBossCaveBandPre && (this.isSwimming || (preGroundY < 0.75 && this.position.y < 0.85));
 
       const prevX = this.position.x;
       const prevZ = this.position.z;
@@ -1624,50 +1627,86 @@ export class PlayerController {
       }
       if (!Number.isFinite(groundY)) groundY = 1.5;
 
-      // Hard abyss anti-fall-through recovery (outside underground Boss Caves)
-      if (Math.abs(this.position.z - 48000) >= 350 && this.position.y < groundY - 0.1) {
-        this.position.y = Math.max(groundY, -0.35);
-        this.velocity.y = Math.max(0, this.velocity.y);
-      }
-
-      const waterSurface = -0.32;
-      const downhillStick =
-        wasGroundedBeforeMove &&
-        this.mountedMode !== 'flying' &&
-        this.velocity.y <= 0.1 &&
-        this.position.y > groundY &&
-        this.position.y - groundY <= 0.92 &&
-        groundY >= -0.45;
-
-      if (
-        (this.position.y <= groundY + 0.06 &&
-          groundY - this.position.y <= 1.25 &&
-          this.velocity.y <= 1.2 &&
-          groundY >= -0.45) ||
-        downhillStick
-      ) {
-        this.position.y = groundY;
-        this.velocity.y = 0;
-        this.onGround = true;
-        this.isSwimming = false;
-      } else if (groundY < -0.45 && this.position.y <= waterSurface + 0.28) {
-        // Smooth buoyant swimming; walking onto rising shore seamlessly lifts onto beach
-        if (this.position.y < groundY) {
+      const inBossCaveBand = Math.abs(this.position.z - 48000) < 520;
+      if (inBossCaveBand) {
+        // Boss Cave / Cathedral Colosseum / Grand Grotto / Final Citadel arenas are DRY solid land at y = -240!
+        // Never trigger ocean swimming or float up to waterSurface (-0.32).
+        if ((this.isSwimming && this.position.y - groundY > 20) || (this.mountedMode !== 'flying' && this.position.y - groundY > 35)) {
+          // Instant recovery if entering or loading from a state trapped high above the arena floor
           this.position.y = groundY;
-        } else {
-          this.position.y = THREE.MathUtils.damp(this.position.y, Math.max(groundY, waterSurface), 14, dt);
+          this.velocity.y = 0;
+          this.onGround = true;
         }
-        this.velocity.y = Math.max(0, this.velocity.y);
-        this.onGround = false;
-        this.isSwimming = true;
-      } else if (this.position.y <= groundY) {
-        this.position.y = groundY;
-        this.velocity.y = 0;
-        this.onGround = true;
-        this.isSwimming = groundY < -0.5;
-      } else {
-        this.onGround = false;
         this.isSwimming = false;
+        if (this.position.y < groundY - 0.1) {
+          this.position.y = groundY;
+          this.velocity.y = Math.max(0, this.velocity.y);
+        }
+        const caveDownhillStick =
+          wasGroundedBeforeMove &&
+          this.mountedMode !== 'flying' &&
+          this.velocity.y <= 0.1 &&
+          this.position.y > groundY &&
+          this.position.y - groundY <= 0.92;
+        if (
+          (this.position.y <= groundY + 0.06 &&
+            groundY - this.position.y <= 1.25 &&
+            this.velocity.y <= 1.2) ||
+          caveDownhillStick ||
+          this.position.y <= groundY
+        ) {
+          this.position.y = groundY;
+          this.velocity.y = 0;
+          this.onGround = true;
+        } else {
+          this.onGround = false;
+        }
+      } else {
+        // Hard abyss anti-fall-through recovery (outside underground Boss Caves)
+        if (this.position.y < groundY - 0.1) {
+          this.position.y = Math.max(groundY, -0.35);
+          this.velocity.y = Math.max(0, this.velocity.y);
+        }
+
+        const waterSurface = -0.32;
+        const downhillStick =
+          wasGroundedBeforeMove &&
+          this.mountedMode !== 'flying' &&
+          this.velocity.y <= 0.1 &&
+          this.position.y > groundY &&
+          this.position.y - groundY <= 0.92 &&
+          groundY >= -0.45;
+
+        if (
+          (this.position.y <= groundY + 0.06 &&
+            groundY - this.position.y <= 1.25 &&
+            this.velocity.y <= 1.2 &&
+            groundY >= -0.45) ||
+          downhillStick
+        ) {
+          this.position.y = groundY;
+          this.velocity.y = 0;
+          this.onGround = true;
+          this.isSwimming = false;
+        } else if (groundY < -0.45 && this.position.y <= waterSurface + 0.28) {
+          // Smooth buoyant swimming; walking onto rising shore seamlessly lifts onto beach
+          if (this.position.y < groundY) {
+            this.position.y = groundY;
+          } else {
+            this.position.y = THREE.MathUtils.damp(this.position.y, Math.max(groundY, waterSurface), 14, dt);
+          }
+          this.velocity.y = Math.max(0, this.velocity.y);
+          this.onGround = false;
+          this.isSwimming = true;
+        } else if (this.position.y <= groundY) {
+          this.position.y = groundY;
+          this.velocity.y = 0;
+          this.onGround = true;
+          this.isSwimming = groundY < -0.5;
+        } else {
+          this.onGround = false;
+          this.isSwimming = false;
+        }
       }
     }
 

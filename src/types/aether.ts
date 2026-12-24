@@ -2413,6 +2413,8 @@ export interface PalInstance {
   statueLevel?: number;
   trustLevel?: number;
   isAlpha: boolean;
+  isCapturedBoss?: boolean;
+  bossTier?: 'alpha' | 'guardian' | 'god';
   slot: 'party' | 'base' | 'box';
   workStatus?: string;
   sanity?: number;

@@ -66,6 +66,9 @@ export interface ActiveWorldPal {
   attack: number;
   stars?: number;
   isAlpha: boolean;
+  isCapturedBoss?: boolean;
+  bossTier?: 'alpha' | 'guardian' | 'god';
+  bossSpecialCooldown?: number;
   isRaider?: boolean;
   isStranger?: boolean;
   isIntroPal?: boolean;
@@ -155,6 +158,9 @@ export interface ActiveWorldPal {
   activeSkillVfxTimer?: number;
   ultimatesUsed?: number;
   ultimateCooldown?: number;
+  aggroTargetUid?: string;
+  aggroLockTimer?: number;
+  shockCooldown?: number;
   skillCooldowns?: Record<string, number>;
   pendingSkill?: {
     skillName: string;
@@ -237,6 +243,9 @@ type ProjectileShape =
   | 'smoke_jet'
   | 'spirit_flame'
   | 'hydro_slicer'
+  | 'crescent_wave'
+  | 'vortex_lance'
+  | 'gale_disc'
   | 'orb';
 
 interface Projectile {
@@ -782,6 +791,104 @@ function createProjectileVisual(
     return g;
   }
 
+  if (shape === 'crescent_wave') {
+    const g = new THREE.Group();
+    const outerArc = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.9, radius * 2.5, 22, 1, -Math.PI * 0.44, Math.PI * 0.88),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    outerArc.rotation.x = -Math.PI / 2;
+    const spine = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.85, Math.max(0.08, radius * 0.24), 6, 22, Math.PI * 0.86),
+      getCachedProjectileMat('#ffffff')
+    );
+    spine.rotation.x = Math.PI / 2;
+    spine.rotation.z = -Math.PI * 0.43;
+    const backFlare = new THREE.Mesh(
+      new THREE.ConeGeometry(radius * 0.9, radius * 3.4, 8),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    backFlare.rotation.x = -Math.PI / 2;
+    backFlare.position.z = -radius * 1.4;
+    g.add(outerArc, spine, backFlare);
+    return g;
+  }
+
+  if (shape === 'vortex_lance') {
+    const g = new THREE.Group();
+    const spear = new THREE.Mesh(
+      new THREE.ConeGeometry(radius * 0.46, radius * 4.6, 6),
+      getCachedProjectileMat('#ffffff')
+    );
+    spear.rotation.x = Math.PI / 2;
+    spear.position.z = radius * 1.2;
+    const sheath = new THREE.Mesh(
+      new THREE.ConeGeometry(radius * 0.78, radius * 4.0, 8, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    sheath.rotation.x = Math.PI / 2;
+    sheath.position.z = radius * 0.6;
+    const ring1 = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.95, Math.max(0.04, radius * 0.14), 6, 18),
+      mainMat
+    );
+    ring1.position.z = -radius * 0.25;
+    const ring2 = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.22, Math.max(0.035, radius * 0.11), 6, 18),
+      getCachedProjectileMat('#ffffff')
+    );
+    ring2.position.z = -radius * 1.1;
+    g.add(spear, sheath, ring1, ring2);
+    return g;
+  }
+
+  if (shape === 'gale_disc') {
+    const g = new THREE.Group();
+    const disc = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.52, radius * 2.1, 20),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.85, Math.max(0.06, radius * 0.18), 6, 24),
+      getCachedProjectileMat('#ffffff')
+    );
+    rim.rotation.x = Math.PI / 2;
+    const hub = new THREE.Mesh(
+      new THREE.OctahedronGeometry(radius * 0.62, 0),
+      getCachedProjectileMat('#ffffff')
+    );
+    g.add(disc, rim, hub);
+    return g;
+  }
+
   // High-impact multi-layer Elemental Energy Core + Dual Crossed Orbital Rings + Outer Aura Halo + Flare Tail
   const orbGroup = new THREE.Group();
   const coreMesh = new THREE.Mesh(
@@ -1233,14 +1340,14 @@ export class PalAIManager {
       return;
     }
     if (cfg.secondarySpeciesId && cfg.secondaryLevel) {
-      // Twin Colosseum Guardians (Lv.40 Pyrohex Sovereign left + Lv.60 Aetherjet Titan right!)
-      const offsetX = cfg.id === 'cave_cathedral' ? 32 : 16;
-      const offsetZ = cfg.id === 'cave_cathedral' ? -48 : -42;
+      // Twin Colosseum Guardians (Lv.40 Pyrohex Sovereign left + Lv.60 Aetherjet Titan right — widely spaced!)
+      const offsetX = cfg.id === 'cave_cathedral' ? 68 : 22;
+      const offsetZ = cfg.id === 'cave_cathedral' ? -82 : -48;
       const leftBoss = this.spawnWildPal(
         cfg.secondarySpeciesId,
         cfg.secondaryLevel,
         cfg.arenaX - offsetX,
-        cfg.arenaY + 1.15,
+        cfg.arenaY + 1.05,
         cfg.arenaZ + offsetZ,
         true
       );
@@ -1253,7 +1360,7 @@ export class PalAIManager {
         cfg.speciesId,
         cfg.level,
         cfg.arenaX + offsetX,
-        cfg.arenaY + 1.15,
+        cfg.arenaY + 1.05,
         cfg.arenaZ + offsetZ,
         true
       );
@@ -1307,7 +1414,7 @@ export class PalAIManager {
     basePalboxPos: { x: number; z: number } | null = null,
     baseBuilder: BaseBuilder | null = null
   ) {
-    if (Math.abs(playerPos.z - 48000) < 350) return;
+    if (Math.abs(playerPos.z - 48000) < 520) return;
 
     const isInsidePlayerBase = (x: number, z: number) =>
       Boolean(
@@ -1527,7 +1634,7 @@ export class PalAIManager {
     const skills = spec.activeSkills && spec.activeSkills.length > 0 ? spec.activeSkills : [];
     const sk = skills[0];
     if (!sk) {
-      return { desiredDist: 10.5, minDist: 6.2, maxCastDist: 20 };
+      return { desiredDist: 20, minDist: 13.5, maxCastDist: 38 };
     }
     const lower = sk.name.toLowerCase();
     const isDash =
@@ -1540,14 +1647,14 @@ export class PalAIManager {
       lower.includes('slide') ||
       lower.includes('tempest');
     if (isDash) {
-      return { desiredDist: 6.5, minDist: 3.4, maxCastDist: 15 };
+      return { desiredDist: 14, minDist: 8.5, maxCastDist: 30 };
     }
     if (caster.speciesId === 'pyrohex' || caster.speciesId === 'aetherjet') {
-      return { desiredDist: 20, minDist: 13.5, maxCastDist: 44 };
+      return { desiredDist: 48, minDist: 32, maxCastDist: 92 };
     }
-    const rawMax = Math.max(900, sk.rangeMax || 1500) / 100;
-    const maxCastDist = THREE.MathUtils.clamp(rawMax, 16, 28);
-    const desiredDist = THREE.MathUtils.clamp(maxCastDist * 0.72, 11.5, 19.5);
+    const rawMax = Math.max(1400, sk.rangeMax || 2200) / 80;
+    const maxCastDist = THREE.MathUtils.clamp(rawMax, 30, 58);
+    const desiredDist = THREE.MathUtils.clamp(maxCastDist * 0.72, 20, 38);
     return {
       desiredDist,
       minDist: desiredDist * 0.68,
@@ -2076,7 +2183,7 @@ export class PalAIManager {
     force = false,
     deferWork = false
   ): boolean {
-    if (Math.abs(pz - 48000) < 350 && !force) return false;
+    if (Math.abs(pz - 48000) < 520 && !force) return false;
 
     const frostC = getCoreIslandCoords('frostcrown', 600, -7800);
     const cinderC = getCoreIslandCoords('cinderpeak', -7600, 6200);
@@ -2088,7 +2195,7 @@ export class PalAIManager {
     const dDesert = Math.hypot(px - desertC.x, pz - desertC.z);
 
     // 1. Unload distant outer Pal regions (> 5 km) behind the player to keep memory/FPS optimal
-    if (Math.abs(pz - 48000) >= 350) {
+    if (Math.abs(pz - 48000) >= 520) {
       if (dEmerald > 5000) this.unloadPalRegion('emerald_outer');
       if (dFrost > 5000) this.unloadPalRegion('frostcrown');
       if (dCinder > 5000) this.unloadPalRegion('cinderpeak');
@@ -2471,6 +2578,19 @@ export class PalAIManager {
 
     const updated: ActiveWorldPal[] = [];
     pals.forEach((pal, idx) => {
+      const derivedBossTier: PalInstance['bossTier'] =
+        pal.bossTier ??
+        (pal.isAlpha || pal.speciesId === 'pyrohex' || pal.speciesId === 'aetherjet'
+          ? pal.speciesId === 'pyrohex' || pal.speciesId === 'aetherjet' || pal.level >= 50
+            ? 'guardian'
+            : 'alpha'
+          : undefined);
+      const isBossComp = Boolean(pal.isCapturedBoss || pal.isAlpha || derivedBossTier || pal.level >= 40);
+      const bossEnergyMult =
+        derivedBossTier === 'god' ? 3.0 : derivedBossTier === 'guardian' ? 2.6 : isBossComp ? 2.2 : 1.0;
+      const baseMaxEnergy = pal.maxEnergy ?? Math.round(100 + pal.level * 4 + pal.attack * 0.5);
+      const scaledMaxEnergy = Math.max(baseMaxEnergy, Math.round((100 + pal.level * 4 + pal.attack * 0.5) * bossEnergyMult));
+
       const kept = existingMap.get(pal.uid);
       if (kept) {
         kept.level = pal.level;
@@ -2482,6 +2602,10 @@ export class PalAIManager {
         kept.stars = pal.stars;
         kept.hunger = pal.hunger ?? kept.hunger;
         kept.isDead = pal.hp <= 0;
+        kept.isCapturedBoss = isBossComp;
+        kept.bossTier = derivedBossTier;
+        kept.maxEnergy = Math.max(kept.maxEnergy, scaledMaxEnergy);
+        kept.energy = Math.min(kept.maxEnergy, Math.max(kept.energy, 0));
         kept.fusionUniqueSkills = pal.fusionUniqueSkills;
         updated.push(kept);
         return;
@@ -2489,17 +2613,18 @@ export class PalAIManager {
 
       const rig = createPalVisualRig(
         pal.speciesId,
-        pal.isAlpha,
+        pal.isAlpha || isBossComp,
         pal.stars,
         pal.level,
         pal.fusionColorHex,
         pal.fusionStyleId
       );
       const ang = (idx - (pals.length - 1) * 0.5) * 0.95 + 0.35;
+      const spreadR = pals.length > 1 ? 6.2 + Math.floor(idx / 2) * 3.0 : 3.8;
       const spawnPos = new THREE.Vector3(
-        playerPos.x + Math.cos(ang) * 2.4,
+        playerPos.x + Math.cos(ang) * spreadR,
         playerPos.y,
-        playerPos.z + Math.sin(ang) * 2.4
+        playerPos.z + Math.sin(ang) * spreadR
       );
       rig.root.position.copy(spawnPos);
       this.group.add(rig.root);
@@ -2513,7 +2638,10 @@ export class PalAIManager {
         attack: pal.attack,
         defense: pal.defense ?? PAL_SPECIES[pal.speciesId].statProfile?.defense ?? 84,
         stars: pal.stars,
-        isAlpha: pal.isAlpha,
+        isAlpha: pal.isAlpha || isBossComp,
+        isCapturedBoss: isBossComp,
+        bossTier: derivedBossTier,
+        bossSpecialCooldown: 1.4,
         fusionUniqueSkills: pal.fusionUniqueSkills,
         role: 'companion',
         aiState: 'follow',
@@ -2535,8 +2663,8 @@ export class PalAIManager {
         hunger: pal.hunger ?? 100,
         stamina: pal.stamina ?? PAL_SPECIES[pal.speciesId].statProfile?.stamina ?? 100,
         maxStamina: pal.maxStamina ?? PAL_SPECIES[pal.speciesId].statProfile?.stamina ?? 100,
-        energy: pal.energy ?? Math.round(100 + pal.level * 4 + pal.attack * 0.5),
-        maxEnergy: pal.maxEnergy ?? Math.round(100 + pal.level * 4 + pal.attack * 0.5),
+        energy: scaledMaxEnergy,
+        maxEnergy: scaledMaxEnergy,
       });
     });
 
@@ -2751,12 +2879,13 @@ export class PalAIManager {
     for (const c of this.companions) {
       if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
       if (c.isDead) continue;
+      const cTier = getPalSizeTier(c.speciesId, c.isAlpha, c.level);
       list.push({
         id: c.uid,
         x: c.pos.x,
         y: c.pos.y,
         z: c.pos.z,
-        radius: 0.62,
+        radius: c.isAlpha || cTier >= 3 ? 2.4 : 1.05,
       });
     }
     for (const w of this.workers) {
@@ -2765,10 +2894,11 @@ export class PalAIManager {
         x: w.pos.x,
         y: w.pos.y,
         z: w.pos.z,
-        radius: 0.62,
+        radius: 0.68,
       });
     }
-    const maxDistSq = 60 * 60;
+    const maxDist = Math.abs(playerPos.z - 48000) < 520 ? 160 : 60;
+    const maxDistSq = maxDist * maxDist;
     for (const p of this.worldPals) {
       if (p.isDead || p.hiddenForCapture || !p.rig.root.visible) continue;
       const dx = p.pos.x - playerPos.x;
@@ -2779,7 +2909,7 @@ export class PalAIManager {
         x: p.pos.x,
         y: p.pos.y,
         z: p.pos.z,
-        radius: p.isAlpha ? 1.85 : 0.92,
+        radius: p.isBossCaveGuardian ? 5.2 : p.isAlpha ? 2.4 : 1.0,
       });
     }
     return list;
@@ -2827,6 +2957,8 @@ export class PalAIManager {
         kept.attack = p.attack;
         kept.stars = p.stars;
         kept.hunger = p.hunger ?? kept.hunger;
+        kept.isCapturedBoss = Boolean(p.isCapturedBoss || p.isAlpha);
+        kept.bossTier = p.bossTier;
         kept.fusionUniqueSkills = p.fusionUniqueSkills;
         kept.homePos.set(palboxPos.x, palboxPos.y, palboxPos.z);
         updated.push(kept);
@@ -2856,6 +2988,8 @@ export class PalAIManager {
         attack: p.attack,
         stars: p.stars,
         isAlpha: p.isAlpha,
+        isCapturedBoss: Boolean(p.isCapturedBoss || p.isAlpha),
+        bossTier: p.bossTier,
         fusionUniqueSkills: p.fusionUniqueSkills,
         role: 'worker',
         aiState: 'work',
@@ -2973,7 +3107,7 @@ export class PalAIManager {
   }
 
   public spawnBurst(pos: THREE.Vector3, colorHex: string, count = 12) {
-    const remaining = Math.max(0, 160 - this.particles.length);
+    const remaining = Math.max(0, 128 - this.particles.length);
     if (remaining <= 0) return;
     const spawnCount = Math.min(count, remaining);
     const mat = getCachedBurstMat(colorHex);
@@ -3029,7 +3163,32 @@ export class PalAIManager {
     this.lootDrops.push({ pos: dropPos, kind, amount, life: 45, mesh: m });
   }
 
+  private trimBeamVfxs(maxCount = 26) {
+    while (this.beamVfxs.length > maxCount) {
+      const oldest = this.beamVfxs.shift();
+      if (oldest) {
+        this.group.remove(oldest.mesh);
+        disposeNonSharedObject(oldest.mesh);
+      }
+    }
+  }
+
+  private trimPillarTelegraphs(maxCount = 12) {
+    while (this.pillarTelegraphs.length > maxCount) {
+      const oldest = this.pillarTelegraphs.shift();
+      if (oldest) {
+        this.group.remove(oldest.mesh);
+        disposeNonSharedObject(oldest.mesh);
+        if (oldest.cloudGroup) {
+          this.group.remove(oldest.cloudGroup);
+          disposeNonSharedObject(oldest.cloudGroup);
+        }
+      }
+    }
+  }
+
   private spawnShockwaveRing(pos: THREE.Vector3, colorHex: string | number, startRadius = 0.7, duration = 0.42, growSpeed = 11) {
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(startRadius * 0.65, startRadius, 24),
       new THREE.MeshBasicMaterial({
@@ -3044,6 +3203,7 @@ export class PalAIManager {
     ring.position.set(pos.x, pos.y + 0.16, pos.z);
     this.group.add(ring);
     this.beamVfxs.push({ mesh: ring, life: duration, maxLife: duration, growSpeed });
+    this.trimBeamVfxs(28);
   }
 
   public spawnBlastExplosion(
@@ -3152,7 +3312,7 @@ export class PalAIManager {
     }
 
     // Hard cap active beam/ring VFX meshes so rapid battles never stall GPU frame times
-    while (this.beamVfxs.length > 38) {
+    while (this.beamVfxs.length > 26) {
       const oldest = this.beamVfxs.shift();
       if (oldest) {
         this.group.remove(oldest.mesh);
@@ -3411,7 +3571,7 @@ export class PalAIManager {
 
     boss.ultimatesUsed = used + 1;
     boss.ultimateCooldown = 22.0;
-    boss.attackCooldown = 5.4;
+    boss.attackCooldown = 3.5;
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(power.aoeRadius * 0.62, power.aoeRadius, 40),
@@ -3440,12 +3600,12 @@ export class PalAIManager {
       this.spawnBlackHoleVfx(targetPos, 2.6, power.aoeRadius);
     }
 
-    // Impact timer synchronized with the 3-phase cinematic:
-    // charge (1.55s * 0.25 = 0.388s) + launch (0.90s * 0.55 = 0.495s) ≈ 0.883s scaled
+    // Impact timer synchronized with smooth 3-phase cinematic:
+    // charge (1.75s * 0.25 = 0.438s) + launch (1.00s * 0.55 = 0.550s) ≈ 0.988s scaled
     this.pillarTelegraphs.push({
       mesh: ring,
       pos: targetPos.clone(),
-      timer: 0.94,
+      timer: 1.04,
       damage: Math.max(95, Math.round(boss.attack * 2.2)),
       element: power.element,
       colorHex: powerColorNum,
@@ -3476,6 +3636,113 @@ export class PalAIManager {
     return true;
   }
 
+  private triggerCompanionBossSpecial(comp: ActiveWorldPal, targetPos: THREE.Vector3): boolean {
+    if ((comp.bossSpecialCooldown ?? 0) > 0) return false;
+    const isBossEligible = Boolean(
+      comp.isCapturedBoss ||
+        comp.isAlpha ||
+        comp.bossTier ||
+        comp.speciesId === 'pyrohex' ||
+        comp.speciesId === 'aetherjet' ||
+        comp.level >= 40
+    );
+    if (!isBossEligible) return false;
+
+    const spec = PAL_SPECIES[comp.speciesId];
+    const used = comp.ultimatesUsed ?? 0;
+    const power = pickKingBossPower(comp.uid, comp.speciesId, spec.element, used);
+    const powerColorNum = parseInt(power.primaryHex.replace('#', ''), 16) || this.getElementVfxHex(power.element);
+    const mappedStyle: PillarStyle =
+      power.buildupKind === 'storm_clouds' || power.buildupKind === 'frost_crown'
+        ? 'thunderstorm_call'
+        : power.buildupKind === 'wind_sphere' || power.buildupKind === 'blossom_vortex'
+        ? 'cyclone_tornado'
+        : power.buildupKind === 'void_orb'
+        ? 'black_hole'
+        : power.buildupKind === 'solar_core' || power.buildupKind === 'dragon_helix'
+        ? 'meteor_inferno'
+        : power.buildupKind === 'tidal_spiral'
+        ? 'geyser_pillar'
+        : 'rock_lance';
+
+    const tierMult = comp.bossTier === 'god' ? 3.3 : comp.bossTier === 'guardian' ? 2.75 : 2.3;
+    comp.ultimatesUsed = used + 1;
+    comp.bossSpecialCooldown = comp.bossTier === 'god' ? 8.5 : comp.bossTier === 'guardian' ? 9.5 : 11.5;
+    comp.attackCooldown = 0.9;
+    comp.activeSkillVfxName = `BOSS · ${power.name}`;
+    comp.activeSkillVfxTimer = 1.65;
+
+    this.addDamagePopup(comp.pos, `${power.name}!`, power.primaryHex, 1.32, 'BOSS POWER');
+
+    const aoeRad = Math.max(9.5, Math.min(18, power.aoeRadius));
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(aoeRad * 0.58, aoeRad, 32),
+      new THREE.MeshBasicMaterial({
+        color: powerColorNum,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(targetPos.x, targetPos.y + 0.2, targetPos.z);
+    this.group.add(ring);
+
+    const cloudGroup =
+      power.buildupKind === 'storm_clouds' ||
+      power.buildupKind === 'frost_crown' ||
+      power.buildupKind === 'solar_core'
+        ? this.createStormClouds(targetPos, powerColorNum)
+        : undefined;
+    if (cloudGroup) this.group.add(cloudGroup);
+    if (power.buildupKind === 'wind_sphere' || power.buildupKind === 'blossom_vortex') {
+      this.spawnCycloneTornadoVfx(targetPos, powerColorNum, 1.8, aoeRad);
+    } else if (power.buildupKind === 'void_orb') {
+      this.spawnBlackHoleVfx(targetPos, 1.9, aoeRad);
+    }
+    this.trimBeamVfxs(28);
+
+    this.pillarTelegraphs.push({
+      mesh: ring,
+      pos: targetPos.clone(),
+      timer: 0.65,
+      damage: Math.max(115, Math.round(comp.attack * tierMult)),
+      element: power.element,
+      colorHex: powerColorNum,
+      aoeRadius: aoeRad,
+      fromPlayerTeam: true,
+      attackerLevel: comp.level,
+      attackerTier: getPalSizeTier(comp.speciesId, true, comp.level),
+      attackerIsAlpha: true,
+      style: mappedStyle,
+      cloudGroup,
+    });
+    this.trimPillarTelegraphs(12);
+
+    // Also fire a rapid converging boss volley straight into the target!
+    const origin = comp.pos.clone().add(new THREE.Vector3(0, 2.2, 0));
+    const baseYaw = Math.atan2(targetPos.x - comp.pos.x, targetPos.z - comp.pos.z);
+    const volleyCount = comp.bossTier === 'god' ? 6 : 4;
+    for (let vi = 0; vi < volleyCount; vi++) {
+      const ang = baseYaw + (vi - (volleyCount - 1) * 0.5) * 0.16;
+      const v = new THREE.Vector3(Math.sin(ang), 0.06, Math.cos(ang)).normalize();
+      this.spawnProjectile(origin.clone().addScaledVector(v, 1.8), v, 48, Math.max(36, Math.round(comp.attack * 1.1)), power.element, true, 16, false, comp.level, getPalSizeTier(comp.speciesId, true, comp.level), {
+        shape: vi % 2 === 0 ? 'vortex_lance' : 'crescent_wave',
+        radius: 0.66,
+        homingDegPerSec: 72,
+        aoeRadius: 4.5,
+        aoeColorHex: power.primaryHex,
+        life: 3.4,
+        isAlpha: true,
+      });
+    }
+    this.spawnShockwaveRing(comp.pos, power.primaryHex, 1.8, 0.5, 22);
+    this.spawnBurst(origin, power.primaryHex, 20);
+    soundFX.playAttack(true);
+    return true;
+  }
+
   public spawnProjectile(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
@@ -3501,19 +3768,46 @@ export class PalAIManager {
       nonLethal?: boolean;
     }
   ) {
-    const colHex = element === 'Physical' ? '#fde68a' : ELEMENT_COLORS[element];
+    if (
+      !Number.isFinite(origin.x) ||
+      !Number.isFinite(origin.y) ||
+      !Number.isFinite(origin.z) ||
+      !Number.isFinite(dir.x) ||
+      !Number.isFinite(dir.y) ||
+      !Number.isFinite(dir.z) ||
+      !Number.isFinite(speed)
+    ) {
+      return;
+    }
+    const normDir = dir.clone();
+    if (normDir.lengthSq() < 1e-6) {
+      normDir.set(0, 0, 1);
+    } else {
+      normDir.normalize();
+    }
+
+    // Hard cap active projectiles so intense twin-boss + squad battles never overload WebGL
+    while (this.projectiles.length >= 72) {
+      const oldest = this.projectiles.shift();
+      if (oldest) {
+        this.group.remove(oldest.mesh);
+        disposeNonSharedObject(oldest.mesh);
+      }
+    }
+
+    const colHex = element === 'Physical' ? '#fde68a' : ELEMENT_COLORS[element] ?? '#f8fafc';
     const orbRad = extra?.radius ?? (fromPlayerTeam ? 0.26 : 0.34);
     const shape: ProjectileShape = extra?.shape ?? (isBowArrow ? 'arrow' : 'orb');
     const visual = createProjectileVisual(shape, colHex, orbRad);
     visual.position.copy(origin);
-    _tmpVec.copy(origin).add(dir);
+    _tmpVec.copy(origin).add(normDir);
     visual.lookAt(_tmpVec);
     this.group.add(visual);
 
     this.projectiles.push({
       pos: origin.clone(),
-      vel: dir.clone().normalize().multiplyScalar(speed),
-      damage,
+      vel: normDir.multiplyScalar(speed),
+      damage: Number.isFinite(damage) ? damage : 1,
       stunPower,
       element,
       fromPlayerTeam,
@@ -3523,7 +3817,7 @@ export class PalAIManager {
       attackerLevel,
       attackerTier,
       attackerIsAlpha: extra?.isAlpha,
-      life: extra?.life ?? 2.4,
+      life: extra?.life ?? 3.8,
       mesh: visual,
       gravity: extra?.gravity,
       aoeRadius: extra?.aoeRadius,
@@ -3566,13 +3860,29 @@ export class PalAIManager {
     }));
     const skills = fusedSkills.length > 0 ? [...fusedSkills, ...baseSkills] : baseSkills;
     caster.skillCooldowns = caster.skillCooldowns ?? {};
-    const unlocked = skills.filter(
-      (sk) =>
-        caster.level >= sk.level &&
-        (caster.skillCooldowns![sk.name] ?? 0) <= 0 &&
-        caster.energy >= Math.min(caster.maxEnergy * 0.7, Math.max(8, Math.round(sk.power * 0.14)))
+    const isBossCaster = Boolean(
+      caster.isAlpha || caster.isBossCaveGuardian || caster.isCapturedBoss || caster.bossTier || caster.level >= 40
     );
-    if (unlocked.length === 0) return skills[0];
+    const levelUnlocked = skills.filter((sk) => caster.level >= sk.level);
+    const poolBase = levelUnlocked.length > 0 ? levelUnlocked : skills;
+    const unlocked = poolBase.filter(
+      (sk) =>
+        (caster.skillCooldowns![sk.name] ?? 0) <= 0 &&
+        (isBossCaster ||
+          caster.energy >= Math.min(caster.maxEnergy * 0.7, Math.max(8, Math.round(sk.power * 0.14))))
+    );
+    if (unlocked.length === 0) {
+      // Fall back to the strongest skill unlocked by level instead of weak starter skills[0]!
+      const sortedStrong = [...poolBase].sort((a, b) => b.power - a.power);
+      if (isBossCaster && sortedStrong.length > 1) {
+        const cursorKey = '__bossFallbackIdx';
+        const prev = Number(caster.skillCooldowns[cursorKey] ?? -1);
+        const next = (prev + 1) % Math.min(6, sortedStrong.length);
+        caster.skillCooldowns[cursorKey] = next;
+        return sortedStrong[next];
+      }
+      return sortedStrong[0];
+    }
     if (unlocked.length === 1) return unlocked[0];
     // Strongly favor casting newly forged fusion skills when off cooldown!
     if (fusedSkills.length > 0 && Math.random() < 0.72) {
@@ -3581,7 +3891,16 @@ export class PalAIManager {
         return readyFused[Math.floor(Math.random() * readyFused.length)];
       }
     }
-    const pickIdx = Math.random() < 0.6 ? unlocked.length - 1 : Math.floor(Math.random() * unlocked.length);
+    if (isBossCaster) {
+      // Big/Boss & Captured Boss beasts cycle evenly through ALL their unique unlocked skills!
+      const cursorKey = '__bossSkillIdx';
+      const cdMap = (caster.skillCooldowns = caster.skillCooldowns ?? {});
+      const prevIdx = Number(cdMap[cursorKey] ?? -1);
+      const nextIdx = (prevIdx + 1) % unlocked.length;
+      cdMap[cursorKey] = nextIdx;
+      return unlocked[nextIdx];
+    }
+    const pickIdx = Math.random() < 0.35 ? unlocked.length - 1 : Math.floor(Math.random() * unlocked.length);
     return unlocked[pickIdx];
   }
 
@@ -3591,18 +3910,29 @@ export class PalAIManager {
 
   private startPalSkill(caster: ActiveWorldPal, targetPos: THREE.Vector3, isCasterComp: boolean) {
     const sk = this.pickPalSkill(caster);
+    const isBossCaster = Boolean(
+      caster.isAlpha || caster.isBossCaveGuardian || caster.isCapturedBoss || caster.bossTier || caster.level >= 40
+    );
     caster.skillCooldowns = caster.skillCooldowns ?? {};
-    caster.skillCooldowns[sk.name] = sk.ct;
-    const energyCost = Math.max(8, Math.min(48, Math.round(sk.power * 0.14)));
+    caster.skillCooldowns[sk.name] = isBossCaster && isCasterComp ? Math.max(0.8, sk.ct * 0.65) : sk.ct;
+    const energyCost = isBossCaster && isCasterComp ? 4 : Math.max(8, Math.min(48, Math.round(sk.power * 0.14)));
     caster.energy = Math.max(0, caster.energy - energyCost);
 
     const dx = targetPos.x - caster.pos.x;
     const dz = targetPos.z - caster.pos.z;
     const dist = Math.hypot(dx, dz) || 1;
     const dir = new THREE.Vector3(dx / dist, 0.06, dz / dist).normalize();
-    const atkTier = getPalSizeTier(caster.speciesId, caster.isAlpha, caster.level);
-    const origin = caster.pos.clone().add(new THREE.Vector3(0, caster.isAlpha ? 1.35 : 0.95, 0));
-    const powerDmg = Math.max(4, Math.round(caster.attack * (sk.power / 50)));
+    const atkTier = getPalSizeTier(caster.speciesId, caster.isAlpha || isBossCaster, caster.level);
+    const origin = caster.pos.clone().add(new THREE.Vector3(0, isBossCaster ? 1.55 : 0.95, 0));
+    const capturedBossMult =
+      isCasterComp && isBossCaster
+        ? caster.bossTier === 'god'
+          ? 2.15
+          : caster.bossTier === 'guardian'
+          ? 1.85
+          : 1.55
+        : 1.0;
+    const powerDmg = Math.max(4, Math.round(caster.attack * (sk.power / 50) * capturedBossMult));
     const lowerName = sk.name.toLowerCase();
 
     const fStyle = resolveFusionStyle(
@@ -3619,7 +3949,7 @@ export class PalAIManager {
       caster.pos,
       fStyle ? `${fStyle.impactTag} ${sk.name}!` : `${sk.name}!`,
       badgeCol,
-      fStyle ? 1.08 : 0.96
+      fStyle || isBossCaster ? 1.12 : 0.96
     );
     // Unique Fusion bonus signature strike so every fused Pal fights with its own style, color & impact!
     if (fStyle && isCasterComp) {
@@ -3646,8 +3976,9 @@ export class PalAIManager {
     }
 
     // 0. Bespoke multi-pattern boss signature movesets for Obsidian Cathedral Guardians (12 unique skills each!)
-    // Bigger, more dramatic energy orbs/projectiles during boss fights!
-    const bossOrbScale = caster.isAlpha || caster.isBossCaveGuardian ? 1.45 : 1.0;
+    // Bigger, more dramatic energy orbs/projectiles during boss fights & for captured bosses!
+    const bossOrbScale =
+      caster.bossTier === 'god' || caster.bossTier === 'guardian' ? 1.65 : isBossCaster ? 1.45 : 1.0;
     if (caster.speciesId === 'pyrohex' || caster.speciesId === 'aetherjet') {
       const isPyro = caster.speciesId === 'pyrohex';
       const fxCol = isPyro ? '#ff3bbd' : sk.element === 'Electric' ? '#38bdf8' : '#ff4da6';
@@ -3655,13 +3986,31 @@ export class PalAIManager {
       const baseOrigin = caster.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
       const baseYaw = Math.atan2(dx, dz);
 
-      // Proximity-based rivalry damage multiplier: brutal up close (quarter/half/full HP), smaller far away
       const isUltimate =
         lowerName.includes('bloom') ||
         lowerName.includes('supernova') ||
         lowerName.includes('cataclysm') ||
         lowerName.includes('zero');
-      const proximityMult = dist < 11 ? (isUltimate ? 3.2 : 2.15) : dist < 20 ? (isUltimate ? 1.7 : 1.25) : 0.45;
+      // Never nerf captured bosses to 0.45x at combat standoff range!
+      const proximityMult = isCasterComp
+        ? dist < 14
+          ? isUltimate
+            ? 2.8
+            : 2.05
+          : isUltimate
+          ? 2.2
+          : 1.65
+        : dist < 11
+        ? isUltimate
+          ? 3.2
+          : 2.15
+        : dist < 20
+        ? isUltimate
+          ? 1.7
+          : 1.25
+        : isUltimate
+        ? 1.35
+        : 0.95;
       const tunedDmg = Math.max(12, Math.round(powerDmg * proximityMult));
 
       // 1. Double-Helix Spiral Galaxy Barrage!
@@ -3892,16 +4241,81 @@ export class PalAIManager {
         return;
       }
 
-      // Default signature bolt / spear
-      this.spawnProjectile(baseOrigin.clone().addScaledVector(dir, 1.8), dir.clone(), 35, tunedDmg, sk.element, isCasterComp, 13, false, caster.level, atkTier, {
-        shape: isPyro ? 'power_bomb' : 'ice_lance',
-        radius: 0.55,
-        aoeRadius: 4.0,
+      // Additional signature patterns so ALL 22 Pyrohex & Aetherjet skills feel truly distinct!
+      if (lowerName.includes('lotus') || lowerName.includes('prism zero') || lowerName.includes('supernova') || lowerName.includes('phoenix')) {
+        // Double-tier expanding crescent + vortex lance nova!
+        for (let i = 0; i < 10; i++) {
+          const a = baseYaw + (i / 10) * Math.PI * 2;
+          const v = new THREE.Vector3(Math.sin(a), 0.05, Math.cos(a)).normalize();
+          this.spawnProjectile(baseOrigin.clone(), v, 42, Math.round(tunedDmg * 0.56), sk.element, isCasterComp, 15, false, caster.level, atkTier, {
+            shape: i % 2 === 0 ? 'crescent_wave' : 'vortex_lance',
+            radius: 0.62 * bossOrbScale,
+            homingDegPerSec: 44,
+            aoeRadius: 4.4,
+            aoeColorHex: i % 2 === 0 ? fxCol : accentCol,
+            life: 3.4,
+            isAlpha: true,
+          });
+        }
+        this.spawnShockwaveRing(baseOrigin, fxCol, 1.5, 0.45, 22);
+        this.spawnBurst(baseOrigin, accentCol, 24);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      if (lowerName.includes('razor') || lowerName.includes('blade') || lowerName.includes('wing') || lowerName.includes('disc') || lowerName.includes('tail')) {
+        // Triple razor-spinning gale discs carving horizontally toward target
+        [-0.22, 0, 0.22].forEach((off, idx) => {
+          const a = baseYaw + off;
+          const v = new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)).normalize();
+          this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 2.0), v, 48, Math.round(tunedDmg * 0.62), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
+            shape: 'gale_disc',
+            radius: 0.64 * bossOrbScale,
+            spinRate: 18,
+            homingDegPerSec: 42,
+            aoeRadius: 3.8,
+            aoeColorHex: idx === 1 ? accentCol : fxCol,
+            life: 3.2,
+            isAlpha: true,
+          });
+        });
+        this.spawnShockwaveRing(baseOrigin, accentCol, 1.15, 0.36, 16);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      if (lowerName.includes('rail') || lowerName.includes('spear') || lowerName.includes('lance') || lowerName.includes('bolt') || lowerName.includes('plasma')) {
+        // Supersonic converging 3-spear vortex lance salvo
+        [-0.14, 0, 0.14].forEach((off, idx) => {
+          const a = baseYaw + off;
+          const v = new THREE.Vector3(Math.sin(a), 0.05, Math.cos(a)).normalize();
+          this.spawnProjectile(baseOrigin.clone().addScaledVector(v, 1.8), v, 58, Math.round(tunedDmg * 0.64), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
+            shape: 'vortex_lance',
+            radius: 0.56 * bossOrbScale,
+            homingDegPerSec: 68,
+            aoeRadius: 3.6,
+            aoeColorHex: idx === 1 ? accentCol : fxCol,
+            life: 3.0,
+            isAlpha: true,
+          });
+        });
+        this.spawnShockwaveRing(baseOrigin, fxCol, 1.1, 0.32, 16);
+        this.spawnBurst(baseOrigin, fxCol, 16);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      // Default signature curved crescent wave
+      this.spawnProjectile(baseOrigin.clone().addScaledVector(dir, 1.8), dir.clone(), 44, tunedDmg, sk.element, isCasterComp, 13, false, caster.level, atkTier, {
+        shape: isPyro ? 'crescent_wave' : 'vortex_lance',
+        radius: 0.62 * bossOrbScale,
+        homingDegPerSec: 52,
+        aoeRadius: 4.2,
         aoeColorHex: fxCol,
-        life: 2.4,
+        life: 3.4,
         isAlpha: true,
       });
-      this.spawnBurst(baseOrigin, fxCol, 18);
+      this.spawnBurst(baseOrigin, fxCol, 16);
       soundFX.playAttack(true);
       return;
     }
@@ -4041,19 +4455,19 @@ export class PalAIManager {
       for (let i = 0; i < count; i++) {
         const ang = count === 1 ? 0 : (i - (count - 1) * 0.5) * 0.14;
         const fDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-        this.spawnProjectile(origin, fDir, isBigFire ? 24 : 38, perShot, 'Fire', isCasterComp, isBigFire ? 28 : 18, false, caster.level, atkTier, {
-          shape: isBigFire ? 'power_bomb' : 'orb',
-          radius: isBigFire ? 0.54 : 0.34,
-          spinRate: isBigFire ? 10 : 8,
-          aoeRadius: isBigFire ? 4.6 : 2.5,
+        this.spawnProjectile(origin, fDir, isBigFire ? 34 : 46, Math.round(perShot * 1.15), 'Fire', isCasterComp, isBigFire ? 28 : 18, false, caster.level, atkTier, {
+          shape: isBigFire ? 'power_bomb' : 'crescent_wave',
+          radius: isBigFire ? 0.56 : 0.36,
+          spinRate: isBigFire ? 10 : undefined,
+          aoeRadius: isBigFire ? 4.8 : 2.8,
           aoeColorHex: '#f97316',
-          homingDegPerSec: lowerName.includes('flare arrow') ? 55 : undefined,
-          life: 2.2,
+          homingDegPerSec: lowerName.includes('flare arrow') ? 76 : 48,
+          life: 2.3,
           isAlpha: caster.isAlpha,
         });
       }
-      this.spawnShockwaveRing(origin, '#f97316', isBigFire ? 1.15 : 0.78, 0.36, 12);
-      this.spawnBurst(origin, '#f97316', 14);
+      this.spawnShockwaveRing(origin, '#f97316', isBigFire ? 1.25 : 0.86, 0.36, 13);
+      this.spawnBurst(origin, '#fde047', 16);
       soundFX.playAttack(true);
       return;
     }
@@ -4073,16 +4487,17 @@ export class PalAIManager {
         // Twin supersonic hydro torpedoes + pressurized launch ring
         [-0.08, 0.08].forEach((ang) => {
           const wDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-          this.spawnProjectile(origin, wDir, 48, Math.max(4, Math.round(powerDmg * 0.62)), 'Water', isCasterComp, 16, false, caster.level, atkTier, {
-            shape: 'water_jet',
-            radius: 0.28,
+          this.spawnProjectile(origin, wDir, 54, Math.max(6, Math.round(powerDmg * 0.72)), 'Water', isCasterComp, 16, false, caster.level, atkTier, {
+            shape: 'vortex_lance',
+            radius: 0.34,
+            homingDegPerSec: 52,
             aoeColorHex: '#38bdf8',
             life: 2.0,
             isAlpha: caster.isAlpha,
           });
         });
-        this.spawnShockwaveRing(origin, '#38bdf8', 0.65, 0.3, 9);
-        this.spawnBurst(origin, '#bae6fd', 10);
+        this.spawnShockwaveRing(origin, '#38bdf8', 0.85, 0.32, 11);
+        this.spawnBurst(origin, '#bae6fd', 12);
         soundFX.playAttack(true);
         return;
       }
@@ -4115,16 +4530,18 @@ export class PalAIManager {
         [-0.22, 0, 0.22].forEach((ang, idx) => {
           const launchOrigin = origin.clone().add(new THREE.Vector3(Math.cos(ang) * 0.45, 0.8 + (idx === 1 ? 0.35 : 0), 0));
           const iDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-          this.spawnProjectile(launchOrigin, iDir, 36, perLance, 'Ice', isCasterComp, 16, false, caster.level, atkTier, {
-            shape: 'ice_lance',
-            radius: 0.3,
-            homingDegPerSec: 42,
+          this.spawnProjectile(launchOrigin, iDir, 44, Math.max(6, Math.round(perLance * 1.15)), 'Ice', isCasterComp, 18, false, caster.level, atkTier, {
+            shape: 'vortex_lance',
+            radius: 0.34,
+            homingDegPerSec: 72,
+            aoeRadius: 2.2,
             aoeColorHex: '#bae6fd',
             life: 2.5,
             isAlpha: caster.isAlpha,
           });
         });
-        this.spawnBurst(origin, '#bae6fd', 12);
+        this.spawnShockwaveRing(origin, '#67e8f9', 0.9, 0.3, 11);
+        this.spawnBurst(origin, '#bae6fd', 14);
         soundFX.playAttack(true);
         return;
       }
@@ -4179,19 +4596,20 @@ export class PalAIManager {
       const perBolt = isStreak ? Math.max(5, Math.round(powerDmg / 1.9)) : powerDmg;
       spreads.forEach((ang) => {
         const eDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-        this.spawnProjectile(origin, eDir, isStreak ? 46 : 40, perBolt, 'Electric', isCasterComp, 22, false, caster.level, atkTier, {
-          shape: isStreak ? 'plasma_dart' : 'orb',
-          radius: lowerName.includes('shockwave') ? 0.42 : 0.34,
-          spinRate: isStreak ? undefined : 9,
-          aoeRadius: lowerName.includes('shockwave') ? 4.8 : 2.9,
+        this.spawnProjectile(origin, eDir, isStreak ? 54 : 46, Math.round(perBolt * 1.18), 'Electric', isCasterComp, 22, false, caster.level, atkTier, {
+          shape: isStreak ? 'vortex_lance' : 'gale_disc',
+          radius: lowerName.includes('shockwave') ? 0.44 : 0.34,
+          spinRate: isStreak ? undefined : 15,
+          homingDegPerSec: 68,
+          aoeRadius: lowerName.includes('shockwave') ? 5.0 : 3.1,
           aoeColorHex: '#facc15',
-          shockSec: 2.4,
+          shockSec: 1.8,
           life: 2.1,
           isAlpha: caster.isAlpha,
         });
       });
-      this.spawnShockwaveRing(caster.pos, '#facc15', lowerName.includes('shockwave') ? 1.15 : 0.75, 0.38, 13);
-      this.spawnBurst(origin, '#fde047', 12);
+      this.spawnShockwaveRing(caster.pos, '#facc15', lowerName.includes('shockwave') ? 1.25 : 0.9, 0.38, 14);
+      this.spawnBurst(origin, '#fde047', 14);
       soundFX.playAttack(true);
       return;
     }
@@ -4445,7 +4863,7 @@ export class PalAIManager {
       (sk.aoeRadius ?? 0) >= 4.2;
 
     if (isBeamSkill || isEruptionSkill || lowerName.includes('power shot') || sk.power >= 80) {
-      const maxCharge = isBeamSkill ? 0.85 : lowerName.includes('power shot') ? 0.42 : 0.65;
+      const maxCharge = isBeamSkill ? 0.55 : lowerName.includes('power shot') ? 0.28 : 0.44;
       if (lowerName.includes('kingly slam')) {
         caster.vel.y = 10.5;
       } else if (lowerName.includes('ground pound')) {
@@ -4461,19 +4879,98 @@ export class PalAIManager {
         targetPos: targetPos.clone(),
         isCasterComp,
       };
-      this.spawnBurst(origin, badgeCol, 6);
+      this.spawnShockwaveRing(caster.pos, badgeCol, 0.85, 0.32, 9);
+      this.spawnBurst(origin, badgeCol, 10);
       return;
     }
 
-    // 8. Fallback Sharp Bolt
-    this.spawnProjectile(origin, dir, 30, powerDmg, sk.element, isCasterComp, 16, false, caster.level, atkTier, {
-      shape: 'plasma_dart',
-      radius: 0.3,
-      aoeRadius: sk.aoeRadius,
-      shockSec: sk.element === 'Electric' ? 2.0 : undefined,
-      life: 2.3,
-      isAlpha: caster.isAlpha,
-    });
+    // 8. Rotating 5-Style High-Precision Signature Elemental Attacks (replaces generic single dart!)
+    const styleIdx = (Math.floor(Math.random() * 5) + caster.uid.charCodeAt(caster.uid.length - 1)) % 5;
+    if (styleIdx === 0) {
+      // Sweeping Crescent Energy Blade + Dual Homing Side Feathers
+      this.spawnProjectile(origin, dir, 48, Math.round(powerDmg * 1.18), sk.element, isCasterComp, 20, false, caster.level, atkTier, {
+        shape: 'crescent_wave',
+        radius: 0.44 * bossOrbScale,
+        homingDegPerSec: 58,
+        aoeRadius: Math.max(3.2, sk.aoeRadius || 3.2),
+        aoeColorHex: badgeCol,
+        shockSec: sk.element === 'Electric' ? 1.4 : undefined,
+        life: 2.2,
+        isAlpha: caster.isAlpha,
+      });
+      [-0.22, 0.22].forEach((ang) => {
+        const sDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(origin, sDir, 44, Math.max(6, Math.round(powerDmg * 0.48)), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
+          shape: 'vortex_lance',
+          radius: 0.26 * bossOrbScale,
+          homingDegPerSec: 74,
+          aoeColorHex: badgeCol,
+          life: 2.1,
+          isAlpha: caster.isAlpha,
+        });
+      });
+    } else if (styleIdx === 1) {
+      // Converging 3-Spear Vortex Lance Volley
+      [-0.32, 0, 0.32].forEach((ang, li) => {
+        const sideOrigin = origin.clone().add(new THREE.Vector3(Math.cos(ang) * (li - 1) * 0.85, li === 1 ? 0.85 : 0.2, 0));
+        const lDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(sideOrigin, lDir, 46, Math.max(6, Math.round(powerDmg * 0.56)), sk.element, isCasterComp, 14, false, caster.level, atkTier, {
+          shape: 'vortex_lance',
+          radius: 0.32 * bossOrbScale,
+          homingDegPerSec: 76,
+          aoeRadius: 2.4,
+          aoeColorHex: badgeCol,
+          shockSec: sk.element === 'Electric' ? 1.4 : undefined,
+          life: 2.3,
+          isAlpha: caster.isAlpha,
+        });
+      });
+    } else if (styleIdx === 2) {
+      // Starfall 4-Orb Overhead Barrage raining directly onto the target
+      for (let si = 0; si < 4; si++) {
+        const ang = (si / 4) * Math.PI * 2 + Math.random() * 0.4;
+        const skyStart = targetPos.clone().add(new THREE.Vector3(Math.cos(ang) * 4.2, 11.5 + si * 1.4, Math.sin(ang) * 4.2));
+        const diveDir = targetPos.clone().add(new THREE.Vector3(0, 0.6, 0)).sub(skyStart).normalize();
+        this.spawnProjectile(skyStart, diveDir, 38 + si * 2, Math.max(6, Math.round(powerDmg * 0.52)), sk.element, isCasterComp, 16, false, caster.level, atkTier, {
+          shape: 'orb',
+          radius: 0.34 * bossOrbScale,
+          homingDegPerSec: 46,
+          aoeRadius: 3.1,
+          aoeColorHex: badgeCol,
+          life: 1.9,
+          isAlpha: caster.isAlpha,
+        });
+      }
+    } else if (styleIdx === 3) {
+      // Cross-Storm Ambush: 4 fast darts launching diagonally out & curving sharply into the target
+      [-0.58, -0.28, 0.28, 0.58].forEach((ang) => {
+        const cDir = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+        this.spawnProjectile(origin, cDir, 44, Math.max(6, Math.round(powerDmg * 0.45)), sk.element, isCasterComp, 12, false, caster.level, atkTier, {
+          shape: 'plasma_dart',
+          radius: 0.28 * bossOrbScale,
+          homingDegPerSec: 92,
+          aoeRadius: 2.2,
+          aoeColorHex: badgeCol,
+          shockSec: sk.element === 'Electric' ? 1.5 : undefined,
+          life: 2.4,
+          isAlpha: caster.isAlpha,
+        });
+      });
+    } else {
+      // Spinning Razor Gale Disc cutting smoothly toward target
+      this.spawnProjectile(origin, dir, 42, Math.round(powerDmg * 1.25), sk.element, isCasterComp, 24, false, caster.level, atkTier, {
+        shape: 'gale_disc',
+        radius: 0.48 * bossOrbScale,
+        spinRate: 18,
+        homingDegPerSec: 52,
+        aoeRadius: Math.max(3.8, sk.aoeRadius || 3.8),
+        aoeColorHex: badgeCol,
+        life: 2.5,
+        isAlpha: caster.isAlpha,
+      });
+    }
+    this.spawnShockwaveRing(caster.pos, badgeCol, 0.95 * bossOrbScale, 0.34, 12);
+    this.spawnBurst(origin, badgeCol, 14);
     soundFX.playAttack(true);
   }
 
@@ -4508,14 +5005,17 @@ export class PalAIManager {
     caster.activeSkillVfxTimer = 0.85;
 
     if (lowerName.includes('power shot')) {
-      this.spawnProjectile(origin, flatDir, 48, powerDmg, skEl, isCasterComp, 20, false, caster.level, atkTier, {
-        shape: 'power_shot_beam',
-        radius: 0.36,
+      this.spawnProjectile(origin, flatDir, 58, Math.round(powerDmg * 1.18), skEl, isCasterComp, 22, false, caster.level, atkTier, {
+        shape: 'vortex_lance',
+        radius: 0.42,
+        homingDegPerSec: 64,
+        aoeRadius: 3.2,
         aoeColorHex: '#fef08a',
-        life: 2.0,
+        life: 2.1,
         isAlpha: caster.isAlpha,
       });
-      this.spawnShockwaveRing(origin, '#fef08a', 0.55, 0.28, 8);
+      this.spawnShockwaveRing(origin, '#fef08a', 0.9, 0.3, 12);
+      this.spawnBurst(origin, badgeHex, 14);
       soundFX.playAttack(true);
     } else if (
       lowerName.includes('pal blast') ||
@@ -5543,16 +6043,16 @@ export class PalAIManager {
       col = '#94a3b8';
     } else if (fromPlayerTeam && isBoss && lvlGap >= 10) {
       dmg = Math.max(1, Math.min(3, Math.round(dmg * 0.05)));
-      tag = 'LEVEL GAP!';
+      tag = (pal.hurtTimer ?? 0) <= 0.05 ? 'LEVEL GAP!' : undefined;
       col = '#94a3b8';
     } else if (fromPlayerTeam && isBoss && lvlGap >= 6) {
       dmg = Math.max(1, Math.round(dmg * 0.25));
-      tag = tag ?? 'LOW LV!';
+      tag = tag ?? ((pal.hurtTimer ?? 0) <= 0.05 ? 'LOW LV!' : undefined);
       col = '#94a3b8';
     } else if (fromPlayerTeam && isBoss && lvlGap >= 3) {
       dmg = Math.max(1, Math.round(dmg * 0.6));
     } else if (fromPlayerTeam && lvlGap >= 8 && !tag) {
-      tag = 'LOW LV!';
+      tag = (pal.hurtTimer ?? 0) <= 0.05 ? 'LOW LV!' : undefined;
       col = '#94a3b8';
     }
 
@@ -5604,18 +6104,29 @@ export class PalAIManager {
           this.addDamagePopup(pal.pos, 'BURN!', '#fb923c', 1.06);
           this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), '#f97316', 10);
         }
-      } else if (element === 'Electric' && (pal.shockTimer ?? 0) <= 0.1 && (rawDmg >= 14 || fromPlayerTeam)) {
-        pal.shockTimer = pal.isAlpha ? 1.3 : 2.1;
+      } else if (
+        element === 'Electric' &&
+        (pal.shockTimer ?? 0) <= 0.1 &&
+        (pal.shockCooldown ?? 0) <= 0 &&
+        (rawDmg >= 14 || fromPlayerTeam)
+      ) {
+        const isGiantShock = pal.isAlpha || Boolean(pal.isBossCaveGuardian);
+        pal.shockTimer = isGiantShock ? 0.45 : 2.1;
+        pal.shockCooldown = isGiantShock ? 7.5 : 3.0;
         this.addDamagePopup(pal.pos, 'SHOCK!', '#facc15', 1.0);
       }
     }
 
     soundFX.playHit(tag === 'SUPER!' || tag === 'HEADSHOT!');
-    pal.hurtTimer = 0.55;
+    pal.hurtTimer = isBoss ? 0.28 : 0.55;
     const hitVfxCol = element === 'Physical' ? '#f8fafc' : (ELEMENT_COLORS[element] ?? '#f8fafc');
     this.spawnBurst(pal.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), hitVfxCol, tag ? 10 : 6);
     this.spawnShockwaveRing(pal.pos, hitVfxCol, pal.isAlpha ? 0.95 : 0.55, 0.22, tag ? 10 : 7);
-    pal.rig.bodyPivot.rotation.x = -0.32;
+    if (!defStats.staggerImmune && !isBoss) {
+      pal.rig.bodyPivot.rotation.x = -0.32;
+    } else if (!defStats.staggerImmune) {
+      pal.rig.bodyPivot.rotation.x = -0.08;
+    }
     this.addDamagePopup(pal.pos, `${dmg}`, col, tag ? 1.25 : 1.0, tag);
 
     if (pal.hp <= 0) {
@@ -5843,9 +6354,9 @@ export class PalAIManager {
   }
 
   public getActiveBossBanner(playerPos: THREE.Vector3): BossBannerUi | null {
-    const inCave = Math.abs(playerPos.z - 48000) < 350;
+    const inCave = Math.abs(playerPos.z - 48000) < 520;
     let closest: ActiveWorldPal | null = null;
-    let bestDist = inCave ? 56 : 36;
+    let bestDist = inCave ? 280 : 48;
     for (const p of this.worldPals) {
       if (p.isDead || p.hp <= 0 || !p.isAlpha || p.hiddenForCapture) continue;
       const d = p.pos.distanceTo(playerPos);
@@ -6155,7 +6666,7 @@ export class PalAIManager {
         p.rig.root.visible = false;
         continue;
       }
-      if (isBossInCave && Math.abs(playerPos.z - 48000) >= 350) {
+      if (isBossInCave && Math.abs(playerPos.z - 48000) >= 520) {
         p.rig.root.visible = false;
         continue;
       }
@@ -6412,6 +6923,7 @@ export class PalAIManager {
         p.energy = Math.min(p.maxEnergy, p.energy + 9 * dt);
       }
 
+      if ((p.shockCooldown ?? 0) > 0) p.shockCooldown = Math.max(0, (p.shockCooldown ?? 0) - dt);
       if (p.shockTimer && p.shockTimer > 0) {
         p.shockTimer -= dt;
         animatePalRig(p.rig, 0, false, false, elapsed, { isStunned: true });
@@ -6502,7 +7014,8 @@ export class PalAIManager {
         );
         p.pos.x = fRes.x;
         p.pos.z = fRes.z;
-        p.pos.y = Math.max(-0.2, physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder));
+        const fGy = physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder);
+        p.pos.y = Math.abs(p.pos.z - 48000) < 520 ? fGy : Math.max(-0.2, fGy);
         p.yaw = Math.atan2(rvx, rvz);
         p.rig.root.position.copy(p.pos);
         p.rig.root.rotation.y = p.yaw;
@@ -6544,7 +7057,8 @@ export class PalAIManager {
         );
         p.pos.x = rRes.x;
         p.pos.z = rRes.z;
-        p.pos.y = Math.max(-0.2, physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder));
+        const rGy = physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder);
+        p.pos.y = Math.abs(p.pos.z - 48000) < 520 ? rGy : Math.max(-0.2, rGy);
         p.yaw = Math.atan2(rvx, rvz);
         p.rig.root.position.copy(p.pos);
         p.rig.root.rotation.y = p.yaw;
@@ -6677,64 +7191,119 @@ export class PalAIManager {
         nextX += rx * moveSpeed * dt;
         nextZ += rz * moveSpeed * dt;
       } else if (p.aiState === 'aggro') {
-        let target = playerPos;
-        let bestTargetDist = distToPlayer;
-        for (const c of this.companions) {
-          if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
-          if (c.isDead || c.hp <= 0) continue;
-          const dc = c.pos.distanceTo(p.pos);
-          if (dc < bestTargetDist) {
-            bestTargetDist = dc;
-            target = c.pos;
+        const sizeTier = getPalSizeTier(p.speciesId, p.isAlpha, p.level);
+        const isGiant = Boolean(p.isAlpha || p.isBossCaveGuardian || sizeTier >= 3);
+
+        // Commit to the chosen target for ~2.4s so giant beasts don't flip-flop/spin between player & companion
+        p.aggroLockTimer = Math.max(0, (p.aggroLockTimer ?? 0) - dt);
+        let target: THREE.Vector3 | null = null;
+        if (p.aggroLockTimer > 0 && p.aggroTargetUid) {
+          if (p.aggroTargetUid === 'player') {
+            target = playerPos;
+          } else {
+            const lockedComp = this.companions.find(
+              (c) =>
+                c.uid === p.aggroTargetUid &&
+                !c.isDead &&
+                c.hp > 0 &&
+                !(this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid)
+            );
+            if (lockedComp) target = lockedComp.pos;
           }
         }
+        if (!target) {
+          target = playerPos;
+          let chosenUid = 'player';
+          let bestTargetDist = distToPlayer;
+          for (const c of this.companions) {
+            if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
+            if (c.isDead || c.hp <= 0) continue;
+            const dc = c.pos.distanceTo(p.pos);
+            if (dc < bestTargetDist) {
+              bestTargetDist = dc;
+              target = c.pos;
+              chosenUid = c.uid;
+            }
+          }
+          p.aggroTargetUid = chosenUid;
+          p.aggroLockTimer = isGiant ? 2.4 : 1.1;
+        }
+
         const dx = target.x - p.pos.x;
         const dz = target.z - p.pos.z;
         const dist = Math.hypot(dx, dz) || 1;
-        p.yaw = Math.atan2(dx, dz);
+        const desiredYaw = Math.atan2(dx, dz);
+        const yawDiff = Math.atan2(Math.sin(desiredYaw - p.yaw), Math.cos(desiredYaw - p.yaw));
+        const turnSpeed = isGiant ? 5.2 : 9.0;
+        p.yaw += THREE.MathUtils.clamp(yawDiff, -turnSpeed * dt, turnSpeed * dt);
 
         const band = this.getSkillCombatBand(p);
         const dirX = dx / dist;
         const dirZ = dz / dist;
-        const strafeSign = (idx % 2 === 0 ? 1 : -1) * Math.sin(elapsed * 0.8 + idx);
-        const strafeX = -dirZ * strafeSign;
-        const strafeZ = dirX * strafeSign;
 
-        if (dist > band.desiredDist) {
-          moveSpeed = spec.speed * (p.isRaider || p.isBossCaveGuardian ? 0.92 : 0.78) * freezeSpeedMult;
-          nextX += (dirX + strafeX * 0.28) * moveSpeed * dt;
-          nextZ += (dirZ + strafeZ * 0.28) * moveSpeed * dt;
-        } else if (dist < band.minDist) {
-          const canBackpedal = p.isAlpha || p.level > 12 || getPalSizeTier(p.speciesId, p.isAlpha, p.level) >= 3;
-          if (canBackpedal) {
-            moveSpeed = spec.speed * 0.65 * freezeSpeedMult;
-            nextX += (-dirX * 0.82 + strafeX * 0.55) * moveSpeed * dt;
-            nextZ += (-dirZ * 0.82 + strafeZ * 0.55) * moveSpeed * dt;
+        if (isGiant) {
+          // Giant beasts hold a commanding, grounded long-range stance: fight smoothly across the open field
+          // without crowding, overlapping, or orbiting round-and-round around the player!
+          const standRange = p.isBossCaveGuardian
+            ? Math.max(band.desiredDist, 36.0)
+            : Math.min(band.desiredDist, 20.0);
+          const bodyKeepOut = p.isBossCaveGuardian ? 18.0 : 9.0;
+          if (dist > standRange) {
+            moveSpeed = spec.speed * (p.isBossCaveGuardian ? 0.96 : 0.86) * freezeSpeedMult;
+            nextX += dirX * moveSpeed * dt;
+            nextZ += dirZ * moveSpeed * dt;
+          } else if (dist < bodyKeepOut) {
+            // Smooth straight step back so giant bosses NEVER stand right on top of players or companions
+            moveSpeed = spec.speed * 0.52 * freezeSpeedMult;
+            nextX -= dirX * moveSpeed * dt;
+            nextZ -= dirZ * moveSpeed * dt;
           } else {
-            // Low-level / small Pals hold melee stance instead of backpedaling out of stick reach
-            moveSpeed = spec.speed * 0.28 * freezeSpeedMult;
-            nextX += strafeX * 0.45 * moveSpeed * dt;
-            nextZ += strafeZ * 0.45 * moveSpeed * dt;
+            // Firmly planted facing target, unleashing ranged powers cleanly
+            moveSpeed = 0;
           }
         } else {
-          // Comfortable skill firing orbit
-          moveSpeed = spec.speed * 0.42 * freezeSpeedMult;
-          nextX += strafeX * moveSpeed * dt;
-          nextZ += strafeZ * moveSpeed * dt;
+          const strafeSign = (idx % 2 === 0 ? 1 : -1) * Math.sin(elapsed * 0.8 + idx);
+          const strafeX = -dirZ * strafeSign;
+          const strafeZ = dirX * strafeSign;
+          if (dist > band.desiredDist) {
+            moveSpeed = spec.speed * (p.isRaider ? 0.92 : 0.78) * freezeSpeedMult;
+            nextX += (dirX + strafeX * 0.16) * moveSpeed * dt;
+            nextZ += (dirZ + strafeZ * 0.16) * moveSpeed * dt;
+          } else if (dist < band.minDist) {
+            moveSpeed = spec.speed * 0.42 * freezeSpeedMult;
+            nextX -= dirX * moveSpeed * dt;
+            nextZ -= dirZ * moveSpeed * dt;
+          } else {
+            moveSpeed = spec.speed * 0.24 * freezeSpeedMult;
+            nextX += strafeX * moveSpeed * dt;
+            nextZ += strafeZ * moveSpeed * dt;
+          }
         }
 
-        // Pairwise separation for boss guardians so Lv.40 Pyrohex & Lv.60 Aetherjet keep a commanding gap!
+        // Wide pairwise separation for boss guardians so bosses and companions NEVER clip or pile together!
         if (p.isBossCaveGuardian) {
           for (const otherBoss of this.worldPals) {
             if (otherBoss === p || !otherBoss.isBossCaveGuardian || otherBoss.isDead || otherBoss.hp <= 0) continue;
             const bdx = p.pos.x - otherBoss.pos.x;
             const bdz = p.pos.z - otherBoss.pos.z;
             const bDist = Math.hypot(bdx, bdz);
-            const minBossGap = 16.0;
+            const minBossGap = 36.0;
             if (bDist > 0.01 && bDist < minBossGap) {
-              const bPush = ((minBossGap - bDist) / minBossGap) * 11.0 * dt;
+              const bPush = ((minBossGap - bDist) / minBossGap) * 18.0 * dt;
               nextX += (bdx / bDist) * bPush;
               nextZ += (bdz / bDist) * bPush;
+            }
+          }
+          for (const c of this.companions) {
+            if (c.isDead || c.hp <= 0) continue;
+            const cdx = p.pos.x - c.pos.x;
+            const cdz = p.pos.z - c.pos.z;
+            const cDist = Math.hypot(cdx, cdz);
+            const minCompGap = 16.0;
+            if (cDist > 0.01 && cDist < minCompGap) {
+              const cPush = ((minCompGap - cDist) / minCompGap) * 12.0 * dt;
+              nextX += (cdx / cDist) * cPush;
+              nextZ += (cdz / cDist) * cPush;
             }
           }
         }
@@ -6743,18 +7312,29 @@ export class PalAIManager {
           p.ultimateCooldown = Math.max(0, (p.ultimateCooldown ?? 0) - dt);
         }
         p.attackCooldown -= dt * freezeSpeedMult;
-        if (p.attackCooldown <= 0 && dist < band.maxCastDist) {
+        const effectiveCastDist = p.isBossCaveGuardian
+          ? Math.max(band.maxCastDist, 92)
+          : isGiant
+          ? Math.max(band.maxCastDist, 42)
+          : band.maxCastDist;
+        const facingEnough = !isGiant || Math.abs(yawDiff) < 0.95;
+        if (p.attackCooldown <= 0 && dist < effectiveCastDist && facingEnough) {
           const isBossEligible = (p.isAlpha || p.isBossCaveGuardian || p.level >= 40) && !p.isStranger;
           if (isBossEligible && this.triggerBossUltimate(p, target)) {
             continue;
           }
-          p.attackCooldown = p.speciesId === 'pyrohex' || p.speciesId === 'aetherjet' ? 2.6 : p.isAlpha ? 1.85 : 2.15;
+          p.attackCooldown =
+            p.speciesId === 'pyrohex' || p.speciesId === 'aetherjet'
+              ? 1.35
+              : isGiant
+              ? 1.15
+              : 1.55;
           if ((spec.activeSkills?.length ?? 0) > 0) {
             this.startPalSkill(p, target, false);
           } else {
             const dir = new THREE.Vector3(dx, 0.35, dz).normalize();
             this.spawnProjectile(
-              p.pos.clone().add(new THREE.Vector3(0, 1.1, 0)),
+              p.pos.clone().add(new THREE.Vector3(0, isGiant ? 1.8 : 1.1, 0)),
               dir,
               21,
               p.attack,
@@ -6763,7 +7343,7 @@ export class PalAIManager {
               10,
               false,
               p.level,
-              getPalSizeTier(p.speciesId, p.isAlpha, p.level),
+              sizeTier,
               { isAlpha: p.isAlpha }
             );
           }
@@ -6882,7 +7462,7 @@ export class PalAIManager {
         p.pos.x = resolvedWild.x;
         p.pos.z = resolvedWild.z;
         const gy = physics.getSurfaceHeight(p.pos.x, p.pos.y, p.pos.z, world, baseBuilder);
-        p.pos.y = Math.max(-0.2, gy);
+        p.pos.y = Math.abs(p.pos.z - 48000) < 520 ? gy : Math.max(-0.2, gy);
       } else {
         const safeFar = physics.resolveSolidBoxesOnly(
           p.pos.x,
@@ -6896,7 +7476,7 @@ export class PalAIManager {
           true
         );
         const gy = world.getGroundHeight(safeFar.x, safeFar.z);
-        if (gy >= 0.4) {
+        if (Math.abs(safeFar.z - 48000) < 520 || gy >= 0.4) {
           p.pos.x = safeFar.x;
           p.pos.z = safeFar.z;
           p.pos.y = gy;
@@ -6935,7 +7515,7 @@ export class PalAIManager {
           : p.mood === 'playful'
           ? 'happy'
           : 'idle';
-      animatePalRig(p.rig, moveSpeed, p.attackCooldown > 1.8, false, elapsed + p.homePos.x, {
+      animatePalRig(p.rig, moveSpeed, (p.activeSkillVfxTimer ?? 0) > 0.15, false, elapsed + p.homePos.x, {
         isCritical: isCritWild,
         isFleeing: p.aiState === 'flee',
         isSleeping: isSleepingWild,
@@ -6963,9 +7543,16 @@ export class PalAIManager {
           if (c.skillCooldowns[k] > 0) c.skillCooldowns[k] = Math.max(0, c.skillCooldowns[k] - dt);
         }
       }
+      const isBossCompTick = Boolean(
+        c.isCapturedBoss || c.isAlpha || c.bossTier || c.speciesId === 'pyrohex' || c.speciesId === 'aetherjet'
+      );
+      if ((c.bossSpecialCooldown ?? 0) > 0) {
+        c.bossSpecialCooldown = Math.max(0, (c.bossSpecialCooldown ?? 0) - dt);
+      }
       if (!c.pendingSkill && !(c.flurryTimer && c.flurryTimer > 0) && !(c.rollingTimer && c.rollingTimer > 0)) {
-        c.stamina = Math.min(c.maxStamina, c.stamina + 16 * dt);
-        c.energy = Math.min(c.maxEnergy, c.energy + 12 * dt);
+        c.stamina = Math.min(c.maxStamina, c.stamina + (isBossCompTick ? 32 : 16) * dt);
+        const eRegen = c.bossTier === 'god' ? 68 : c.bossTier === 'guardian' ? 56 : isBossCompTick ? 44 : 12;
+        c.energy = Math.min(c.maxEnergy, c.energy + eRegen * dt);
       }
 
       if (c.dizzyTimer && c.dizzyTimer > 0) {
@@ -7014,7 +7601,8 @@ export class PalAIManager {
         );
         c.pos.x = fRes.x;
         c.pos.z = fRes.z;
-        c.pos.y = Math.max(-0.2, physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder));
+        const cfGy = physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder);
+        c.pos.y = Math.abs(c.pos.z - 48000) < 520 ? cfGy : Math.max(-0.2, cfGy);
         c.yaw = Math.atan2(rvx, rvz);
         c.rig.root.position.copy(c.pos);
         c.rig.root.rotation.y = c.yaw;
@@ -7061,7 +7649,8 @@ export class PalAIManager {
         );
         c.pos.x = rRes.x;
         c.pos.z = rRes.z;
-        c.pos.y = Math.max(-0.2, physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder));
+        const crGy = physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder);
+        c.pos.y = Math.abs(c.pos.z - 48000) < 520 ? crGy : Math.max(-0.2, crGy);
         c.yaw = Math.atan2(rvx, rvz);
         c.rig.root.position.copy(c.pos);
         c.rig.root.rotation.y = c.yaw;
@@ -7086,17 +7675,18 @@ export class PalAIManager {
       const spec = PAL_SPECIES[c.speciesId];
       let targetEnemy: ActiveWorldPal | null = null;
 
+      const inCompCave = Math.abs(playerPos.z - 48000) < 520;
       if (this.commandMode !== 'passive') {
         if (this.commandMode === 'focus' && this.focusedTargetUid) {
           const ft = this.worldPals.find((w) => w.uid === this.focusedTargetUid && !w.isDead && w.hp > 0);
-          if (ft && ft.pos.distanceTo(playerPos) < 34) targetEnemy = ft;
+          if (ft && ft.pos.distanceTo(playerPos) < (inCompCave ? 150 : 52)) targetEnemy = ft;
         }
         if (!targetEnemy && this.commandMode === 'aggressive') {
-          let bestDist = 24;
+          let bestDist = inCompCave ? 140 : 44;
           for (const wp of this.worldPals) {
             if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture || !wp.rig.root.visible) continue;
             const d = wp.pos.distanceTo(c.pos);
-            if ((wp.aiState === 'aggro' || wp.isStranger || wp.isRaider || wp.isBossCaveGuardian) && d < bestDist + 4) {
+            if ((wp.aiState === 'aggro' || wp.isStranger || wp.isRaider || wp.isBossCaveGuardian) && d < bestDist + 8) {
               bestDist = d;
               targetEnemy = wp;
             }
@@ -7148,19 +7738,20 @@ export class PalAIManager {
       let sideDist = 0;
       let fwdDist = 0.55;
       if (totalComps === 1) {
-        sideDist = 2.75;
-        fwdDist = 0.45;
+        sideDist = 3.8;
+        fwdDist = 0.65;
       } else {
-        // Alternate Left / Right wings: 0 -> Left, 1 -> Right, 2 -> wider Left, 3 -> wider Right...
+        // Alternate wide Left / Right tactical wings so squad beasts never crowd each other
         const sideSign = cIdx % 2 === 0 ? -1 : 1;
         const tier = Math.floor(cIdx / 2);
-        sideDist = sideSign * (2.85 + tier * 1.9);
-        fwdDist = 0.65 - tier * 0.75;
+        sideDist = sideSign * (3.85 + tier * 2.8);
+        fwdDist = 0.85 - tier * 1.1;
       }
       const followOffsetX = camRightX * sideDist + camFwdX * fwdDist;
       const followOffsetZ = camRightZ * sideDist + camFwdZ * fwdDist;
+      const compTetherDist = inCompCave ? 110 : 44;
 
-      if (distToPlayer > 30) {
+      if (distToPlayer > compTetherDist) {
         const safeTp = physics.resolveSolidBoxesOnly(
           playerPos.x,
           playerPos.y,
@@ -7175,36 +7766,57 @@ export class PalAIManager {
         nextCX = safeTp.x;
         nextCZ = safeTp.z;
         c.pos.set(nextCX, playerPos.y, nextCZ);
-      } else if (targetEnemy && distToPlayer < 30) {
+      } else if (targetEnemy && distToPlayer < compTetherDist) {
         const dx = targetEnemy.pos.x - c.pos.x;
         const dz = targetEnemy.pos.z - c.pos.z;
         const d = Math.hypot(dx, dz) || 1;
-        c.yaw = Math.atan2(dx, dz);
+        const desiredCYaw = Math.atan2(dx, dz);
+        const cYawDiff = Math.atan2(Math.sin(desiredCYaw - c.yaw), Math.cos(desiredCYaw - c.yaw));
+        c.yaw += THREE.MathUtils.clamp(cYawDiff, -7.5 * dt, 7.5 * dt);
         const starveSpeedMult = c.hunger <= 0 ? 0.5 : 1.0;
 
         const band = this.getSkillCombatBand(c);
         const dirX = dx / d;
         const dirZ = dz / d;
-        const strafeSign = (cIdx % 2 === 0 ? 1 : -1) * Math.cos(elapsed * 0.9 + cIdx * 1.3);
-        const strafeX = -dirZ * strafeSign;
-        const strafeZ = dirX * strafeSign;
-
-        if (d > band.desiredDist) {
-          moveSpeed = spec.speed * 0.95 * starveSpeedMult;
-          nextCX += (dirX + strafeX * 0.28) * moveSpeed * dt;
-          nextCZ += (dirZ + strafeZ * 0.28) * moveSpeed * dt;
-        } else if (d < band.minDist) {
-          // Maintain ranged combat standoff so squad Pals spread around and fire ranged skills
-          moveSpeed = spec.speed * 0.72 * starveSpeedMult;
-          nextCX += (-dirX * 0.8 + strafeX * 0.6) * moveSpeed * dt;
-          nextCZ += (-dirZ * 0.8 + strafeZ * 0.6) * moveSpeed * dt;
+        const isGiantComp = Boolean(
+          c.isAlpha || getPalSizeTier(c.speciesId, c.isAlpha, c.level) >= 3
+        );
+        if (isGiantComp) {
+          const standDist = inCompCave ? Math.max(band.desiredDist, 32.0) : Math.min(band.desiredDist, 18.0);
+          const backDist = inCompCave ? 18.0 : 9.0;
+          if (d > standDist) {
+            moveSpeed = spec.speed * 0.94 * starveSpeedMult;
+            nextCX += dirX * moveSpeed * dt;
+            nextCZ += dirZ * moveSpeed * dt;
+          } else if (d < backDist) {
+            moveSpeed = spec.speed * 0.58 * starveSpeedMult;
+            nextCX -= dirX * moveSpeed * dt;
+            nextCZ -= dirZ * moveSpeed * dt;
+          } else {
+            moveSpeed = 0;
+          }
         } else {
-          moveSpeed = spec.speed * 0.45 * starveSpeedMult;
-          nextCX += strafeX * moveSpeed * dt;
-          nextCZ += strafeZ * moveSpeed * dt;
+          const strafeSign = (cIdx % 2 === 0 ? 1 : -1) * Math.cos(elapsed * 0.9 + cIdx * 1.3);
+          const strafeX = -dirZ * strafeSign;
+          const strafeZ = dirX * strafeSign;
+          const desiredCompDist = inCompCave ? Math.max(band.desiredDist, 28.0) : band.desiredDist;
+          const minCompDist = inCompCave ? Math.max(band.minDist, 19.0) : band.minDist;
+          if (d > desiredCompDist) {
+            moveSpeed = spec.speed * 0.95 * starveSpeedMult;
+            nextCX += (dirX + strafeX * 0.16) * moveSpeed * dt;
+            nextCZ += (dirZ + strafeZ * 0.16) * moveSpeed * dt;
+          } else if (d < minCompDist) {
+            moveSpeed = spec.speed * 0.52 * starveSpeedMult;
+            nextCX += (-dirX + strafeX * 0.25) * moveSpeed * dt;
+            nextCZ += (-dirZ + strafeZ * 0.25) * moveSpeed * dt;
+          } else {
+            moveSpeed = spec.speed * 0.24 * starveSpeedMult;
+            nextCX += strafeX * moveSpeed * dt;
+            nextCZ += strafeZ * moveSpeed * dt;
+          }
         }
 
-        // Pairwise separation repulsion so squad beasts NEVER crowd or stand on top of each other!
+        // Wide pairwise separation so squad beasts spread across the field & NEVER clip into bosses or each other!
         for (let oi = 0; oi < this.companions.length; oi++) {
           if (oi === cIdx) continue;
           const other = this.companions[oi];
@@ -7212,17 +7824,41 @@ export class PalAIManager {
           const sdx = c.pos.x - other.pos.x;
           const sdz = c.pos.z - other.pos.z;
           const sDist = Math.hypot(sdx, sdz);
-          const minGap = 6.8;
+          const minGap = inCompCave ? 13.5 : 9.5;
           if (sDist > 0.01 && sDist < minGap) {
-            const push = ((minGap - sDist) / minGap) * 8.5 * dt;
+            const push = ((minGap - sDist) / minGap) * 14.0 * dt;
             nextCX += (sdx / sDist) * push;
             nextCZ += (sdz / sDist) * push;
           }
         }
+        // Also gently push companions clear of any boss guardian body so zero overlap ever happens
+        for (const wp of this.worldPals) {
+          if (!wp.isBossCaveGuardian || wp.isDead || wp.hp <= 0) continue;
+          const bdx = c.pos.x - wp.pos.x;
+          const bdz = c.pos.z - wp.pos.z;
+          const bDist = Math.hypot(bdx, bdz);
+          const minBossClear = 18.0;
+          if (bDist > 0.01 && bDist < minBossClear) {
+            const bPush = ((minBossClear - bDist) / minBossClear) * 16.0 * dt;
+            nextCX += (bdx / bDist) * bPush;
+            nextCZ += (bdz / bDist) * bPush;
+          }
+        }
 
         c.attackCooldown -= dt;
-        if (c.attackCooldown <= 0 && d < band.maxCastDist) {
-          c.attackCooldown = spec.isMultiPower ? 1.1 : 1.4;
+        const compCastDist = inCompCave ? Math.max(band.maxCastDist, 88) : band.maxCastDist;
+        if (c.attackCooldown <= 0 && d < compCastDist) {
+          if (this.triggerCompanionBossSpecial(c, targetEnemy.pos)) {
+            continue;
+          }
+          c.attackCooldown =
+            c.bossTier === 'god'
+              ? 0.68
+              : c.bossTier === 'guardian'
+              ? 0.74
+              : spec.isMultiPower
+              ? 0.78
+              : 0.98;
           if ((spec.activeSkills?.length ?? 0) > 0) {
             this.startPalSkill(c, targetEnemy.pos, true);
           } else {
@@ -7364,7 +8000,7 @@ export class PalAIManager {
       c.pos.z = resolvedComp.z;
 
       const gy = physics.getSurfaceHeight(c.pos.x, c.pos.y, c.pos.z, world, baseBuilder);
-      c.pos.y = Math.max(-0.2, gy);
+      c.pos.y = inCompCave ? gy : Math.max(-0.2, gy);
       c.rig.root.position.copy(c.pos);
       c.rig.root.rotation.y = c.yaw;
       // If a companion somehow brushes directly across the camera lens between camera & player, hide temporarily
@@ -8190,23 +8826,72 @@ export class PalAIManager {
         pr.vel.y -= pr.gravity * dt;
       }
       if (pr.homingDegPerSec) {
-        const targetVec = pr.fromPlayerTeam
-          ? this.worldPals.find((w) => !w.isDead && w.hp > 0 && w.pos.distanceTo(pr.pos) < 24)?.pos
-          : playerPos;
+        let targetVec: THREE.Vector3 | null = null;
+        let targetCenterY = 1.05;
+        if (pr.fromPlayerTeam) {
+          let bestPal: ActiveWorldPal | null = null;
+          if (this.focusedTargetUid) {
+            const focused = this.worldPals.find(
+              (w) => w.uid === this.focusedTargetUid && !w.isDead && w.hp > 0 && w.pos.distanceTo(pr.pos) < 34
+            );
+            if (focused) bestPal = focused;
+          }
+          if (!bestPal) {
+            let bestDistSq = 34 * 34;
+            for (const w of this.worldPals) {
+              if (w.isDead || w.hp <= 0 || w.hiddenForCapture) continue;
+              const ds = w.pos.distanceToSquared(pr.pos);
+              if (ds < bestDistSq) {
+                bestDistSq = ds;
+                bestPal = w;
+              }
+            }
+          }
+          if (bestPal) {
+            targetVec = bestPal.pos;
+            targetCenterY = bestPal.isAlpha ? 1.8 : 1.0;
+          }
+        } else {
+          targetVec = playerPos;
+          let bestDistSq = playerPos.distanceToSquared(pr.pos);
+          for (const c of this.companions) {
+            if (c.isDead || c.hp <= 0) continue;
+            if (this.isCompanionMounted && c.linkedPalUid === this.mountedCompanionUid) continue;
+            const ds = c.pos.distanceToSquared(pr.pos);
+            if (ds < bestDistSq) {
+              bestDistSq = ds;
+              targetVec = c.pos;
+              targetCenterY = c.isAlpha ? 1.6 : 1.0;
+            }
+          }
+        }
         if (targetVec) {
-          _tmpVec.set(targetVec.x, targetVec.y + 1.0, targetVec.z).sub(pr.pos).normalize();
-          _tmpVec2.copy(pr.vel).normalize();
-          const maxRad = (pr.homingDegPerSec * Math.PI) / 180 * dt;
-          _tmpVec2.lerp(_tmpVec, Math.min(1, maxRad * 3)).normalize();
-          pr.vel.copy(_tmpVec2.multiplyScalar(pr.vel.length()));
+          _tmpVec.set(targetVec.x, targetVec.y + targetCenterY, targetVec.z).sub(pr.pos);
+          if (_tmpVec.lengthSq() > 1e-4 && pr.vel.lengthSq() > 1e-4) {
+            _tmpVec.normalize();
+            const spd = pr.vel.length();
+            _tmpVec2.copy(pr.vel).normalize();
+            const turnAlpha = 1 - Math.exp(-((pr.homingDegPerSec * Math.PI) / 180) * 3.4 * dt);
+            _tmpVec2.lerp(_tmpVec, turnAlpha);
+            if (_tmpVec2.lengthSq() > 1e-4) {
+              _tmpVec2.normalize();
+              pr.vel.copy(_tmpVec2.multiplyScalar(spd));
+            }
+          }
         }
       }
       pr.pos.addScaledVector(pr.vel, dt);
+      if (!Number.isFinite(pr.pos.x) || !Number.isFinite(pr.pos.y) || !Number.isFinite(pr.pos.z) || !Number.isFinite(pr.vel.x)) {
+        this.group.remove(pr.mesh);
+        disposeNonSharedObject(pr.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
       pr.mesh.position.copy(pr.pos);
       if (
         !pr.isBowArrow &&
-        (this.aiTick + i) % 3 === 0 &&
-        this.particles.length < 180
+        (this.aiTick + i) % 2 === 0 &&
+        this.particles.length < 128
       ) {
         this.spawnBurst(pr.pos, pr.aoeColorHex ?? '#fde047', 1);
       }
@@ -8214,7 +8899,7 @@ export class PalAIManager {
         pr.mesh.rotation.x += pr.spinRate * dt;
         pr.mesh.rotation.y += pr.spinRate * 0.72 * dt;
         pr.mesh.rotation.z += pr.spinRate * 0.45 * dt;
-      } else {
+      } else if (pr.vel.lengthSq() > 1e-4) {
         _tmpVec.copy(pr.pos).add(pr.vel);
         pr.mesh.lookAt(_tmpVec);
       }
@@ -8304,8 +8989,10 @@ export class PalAIManager {
                 Boolean(pr.nonLethal)
               );
             }
-            if (pr.shockSec && wp.hp > 0) {
-              wp.shockTimer = pr.shockSec;
+            if (pr.shockSec && wp.hp > 0 && (wp.shockCooldown ?? 0) <= 0) {
+              const isGiantShock = wp.isAlpha || Boolean(wp.isBossCaveGuardian);
+              wp.shockTimer = isGiantShock ? Math.min(0.45, pr.shockSec) : pr.shockSec;
+              wp.shockCooldown = isGiantShock ? 7.5 : 3.0;
               this.addDamagePopup(wp.pos, 'SHOCKED!', '#facc15', 1.0);
             }
             this.focusedTargetUid = wp.uid;
@@ -8417,9 +9104,9 @@ export class PalAIManager {
       if (bv.spinY) {
         bv.mesh.rotation.y += bv.spinY * dt;
       }
-      if (bv.pullRadius && bv.pullCenter) {
+      if (bv.pullRadius && bv.pullCenter && Number.isFinite(bv.pullCenter.x) && Number.isFinite(bv.pullCenter.z)) {
         const pDist = Math.hypot(playerPos.x - bv.pullCenter.x, playerPos.z - bv.pullCenter.z);
-        if (pDist > 1.8 && pDist < bv.pullRadius) {
+        if (Number.isFinite(pDist) && pDist > 1.8 && pDist < bv.pullRadius) {
           const pullStrength = (1 - pDist / bv.pullRadius) * 4.2 * dt;
           playerPos.x += ((bv.pullCenter.x - playerPos.x) / pDist) * pullStrength;
           playerPos.z += ((bv.pullCenter.z - playerPos.z) / pDist) * pullStrength;
@@ -8574,13 +9261,18 @@ export class PalAIManager {
           }
           this.spawnBurst(pt.pos.clone().add(new THREE.Vector3(0, 1.6, 0)), '#fef08a', 18);
         }
+        this.trimBeamVfxs(28);
 
         if (pt.fromPlayerTeam) {
           for (const wp of this.worldPals) {
             if (wp.isDead || wp.hp <= 0 || wp.hiddenForCapture) continue;
             if (wp.pos.distanceTo(pt.pos) <= pt.aoeRadius) {
               this.damageWildPal(wp, pt.damage, pt.element, true, 40, false, pt.attackerLevel, pt.attackerTier, pt.pos);
-              if (pt.element === 'Electric' && wp.hp > 0) wp.shockTimer = 2.6;
+              if (pt.element === 'Electric' && wp.hp > 0 && (wp.shockCooldown ?? 0) <= 0) {
+                const isGiantShock = wp.isAlpha || Boolean(wp.isBossCaveGuardian);
+                wp.shockTimer = isGiantShock ? 0.5 : 2.6;
+                wp.shockCooldown = isGiantShock ? 7.5 : 3.0;
+              }
               if (pt.element === 'Ice' && wp.hp > 0) wp.freezeTimer = wp.isAlpha ? 2.8 : 4.5;
               if (pt.element === 'Fire' && wp.hp > 0) {
                 wp.burnTimer = wp.isAlpha ? 3.5 : 5.0;
@@ -8588,21 +9280,42 @@ export class PalAIManager {
               }
             }
           }
-        } else if (playerPos.distanceTo(pt.pos) <= pt.aoeRadius) {
-          const hitDmg = this.interceptFluffyShieldHit(pt.pos, playerPos, playerYaw, Math.round(pt.damage * 0.4), callbacks);
-          if (hitDmg > 0) {
-            callbacks.onPlayerDamaged(hitDmg, {
-              level: pt.attackerLevel,
-              isAlpha: Boolean(pt.attackerIsAlpha),
-              pctMaxHpDamage: pt.pctMaxHpDamage,
-            });
+        } else {
+          if (playerPos.distanceTo(pt.pos) <= pt.aoeRadius) {
+            const hitDmg = this.interceptFluffyShieldHit(pt.pos, playerPos, playerYaw, Math.round(pt.damage * 0.4), callbacks);
+            if (hitDmg > 0) {
+              callbacks.onPlayerDamaged(hitDmg, {
+                level: pt.attackerLevel,
+                isAlpha: Boolean(pt.attackerIsAlpha),
+                pctMaxHpDamage: pt.pctMaxHpDamage,
+              });
+            }
           }
           if (pt.pctMaxHpDamage && this.companions.length > 0) {
+            const bossLv = pt.attackerLevel ?? 1;
             for (const c of this.companions) {
               if (!c.isDead && c.hp > 0 && c.pos.distanceTo(pt.pos) <= pt.aoeRadius) {
-                const ultDmg = Math.max(20, Math.round(c.maxHp * pt.pctMaxHpDamage));
+                let ultDmg = 0;
+                if (bossLv > c.level) {
+                  // Boss is higher level than companion — devastating lethal strike
+                  ultDmg = Math.max(c.hp, Math.round(c.maxHp * 1.05));
+                } else if (bossLv === c.level) {
+                  // Equal level — 80% max HP damage (non-lethal if above 1 HP)
+                  ultDmg = Math.round(c.maxHp * 0.8);
+                  if (c.hp > 1 && c.hp - ultDmg < 1) ultDmg = c.hp - 1;
+                } else {
+                  // Boss is lower level (e.g. Lv.18 vs Lv.32) — capped at 70% max HP, never one-shots!
+                  ultDmg = Math.round(c.maxHp * 0.7);
+                  if (c.hp > 1 && c.hp - ultDmg < 1) ultDmg = c.hp - 1;
+                }
+                ultDmg = Math.max(1, ultDmg);
                 c.hp = Math.max(0, c.hp - ultDmg);
-                this.addDamagePopup(c.pos, `-${ultDmg} ULTIMATE`, '#facc15', 1.2);
+                this.addDamagePopup(
+                  c.pos,
+                  bossLv > c.level ? `-${ultDmg} KO!` : `-${ultDmg} ULTIMATE`,
+                  bossLv > c.level ? '#fb7185' : '#facc15',
+                  1.22
+                );
                 if (c.linkedPalUid) {
                   callbacks.onCompanionUpdated?.(c.linkedPalUid, c.hp, c.hunger);
                   if (c.hp <= 0) {

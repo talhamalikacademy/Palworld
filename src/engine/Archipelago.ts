@@ -985,7 +985,7 @@ export class Archipelago {
   }
 
   public queueRegionForCoords(px: number, pz: number) {
-    if (Math.abs(pz - 48000) < 350) return;
+    if (Math.abs(pz - 48000) < 520) return;
     const frostC = getCoreIslandCoords('frostcrown', 600, -7800);
     const cinderC = getCoreIslandCoords('cinderpeak', -7600, 6200);
     const desertC = getCoreIslandCoords('sunspire_desert', 8200, -2200);
@@ -1006,7 +1006,7 @@ export class Archipelago {
 
   public ensureDistantWorldLoaded(px: number, pz: number, force = false): boolean {
     // Never unload/churn overworld regions while fighting inside an isolated Boss Cave Arena
-    if (Math.abs(pz - 48000) < 350 && !force) return false;
+    if (Math.abs(pz - 48000) < 520 && !force) return false;
 
     this.completedRegionsThisFrame = false;
     this.builtRegionTaskThisFrame = false;
@@ -1021,7 +1021,7 @@ export class Archipelago {
     const dDesert = Math.hypot(px - desertC.x, pz - desertC.z);
 
     // 1. Unload distant regions beyond 5 km behind the player so memory & load stay near zero
-    if (Math.abs(pz - 48000) >= 350) {
+    if (Math.abs(pz - 48000) >= 520) {
       if (this.regionBundles.has('emerald_outer') && dEmerald > 5000) {
         this.unloadRegion('emerald_outer');
       }
@@ -1211,14 +1211,20 @@ export class Archipelago {
   }
 
   public getGroundHeight(x: number, z: number): number {
-    if (Math.abs(z - 48000) < 350) {
+    if (Math.abs(z - 48000) < 520) {
       const G = GRAND_GROTTO;
       if (x >= G.minX - 20 && x <= G.maxX + 20 && Math.abs(z - G.centerZ) <= G.halfWidth + 20) {
         return G.floorY;
       }
       for (let i = 0; i < this.bossCavePortals.length; i++) {
         const p = this.bossCavePortals[i];
-        if (Math.hypot(x - p.cfg.arenaX, z - p.cfg.arenaZ) < 64) {
+        const arenaFloorRadius =
+          p.cfg.id === 'cave_final_citadel'
+            ? 420
+            : p.cfg.id === 'cave_cathedral'
+            ? 380
+            : 110;
+        if (Math.hypot(x - p.cfg.arenaX, z - p.cfg.arenaZ) < arenaFloorRadius) {
           return p.cfg.arenaY;
         }
       }
@@ -2116,7 +2122,7 @@ export class Archipelago {
 
   public updateStreamedChunks(px: number, pz: number, force = false) {
     // Skip dynamic terrain chunk churn while inside an underground Boss Cave Arena
-    if (Math.abs(pz - 48000) < 350) return;
+    if (Math.abs(pz - 48000) < 520) return;
 
     const scSize = this.streamChunkSize;
     const centerCx = Math.round(px / scSize);
@@ -11190,32 +11196,32 @@ export class Archipelago {
           metalness: 0.72,
         });
 
-        // Expansive 1-mile rocky land ground disc (radius 820m -> ~1.64km / 1 mile across!)
-        const mileGround = new THREE.Mesh(new THREE.CylinderGeometry(820, 840, 4, 64), farMesaMat);
+        // Expansive 2-mile rocky land ground disc (radius 1250m -> massive wide-open land horizon!)
+        const mileGround = new THREE.Mesh(new THREE.CylinderGeometry(1250, 1280, 4, 64), farMesaMat);
         mileGround.position.set(0, -2.5, 0);
         mileGround.receiveShadow = true;
         arenaGroup.add(mileGround);
 
-        // Main playable circular rocky battle arena (radius 185m, raised flat stone battle plateau)
-        const battleFloor = new THREE.Mesh(new THREE.CylinderGeometry(185, 200, 1.4, 56), rockyFloorMat);
+        // MASSIVE playable circular rocky battle arena (radius 315m -> 630m across wide open battlefield!)
+        const battleFloor = new THREE.Mesh(new THREE.CylinderGeometry(315, 336, 1.4, 64), rockyFloorMat);
         battleFloor.position.set(0, -0.7, 0);
         battleFloor.receiveShadow = true;
         arenaGroup.add(battleFloor);
 
-        // Stepped outer circular stone terrace ring framing the arena
-        const outerTerrace = new THREE.Mesh(new THREE.RingGeometry(122, 168, 48), stoneTerraceMat);
+        // Stepped outer circular stone terrace ring framing the colossal arena
+        const outerTerrace = new THREE.Mesh(new THREE.RingGeometry(224, 294, 56), stoneTerraceMat);
         outerTerrace.rotation.x = -Math.PI * 0.5;
         outerTerrace.position.set(0, 0.08, 0);
         arenaGroup.add(outerTerrace);
 
-        // Concentric glowing ember/magma battle rings (no water anywhere!)
-        [28, 64, 112].forEach((rr, ri) => {
+        // Concentric glowing ember/magma battle rings marking long-range fighting zones
+        [52, 118, 192, 240].forEach((rr, ri) => {
           const glowRing = new THREE.Mesh(
-            new THREE.RingGeometry(rr - 0.85, rr + 0.85, 48),
+            new THREE.RingGeometry(rr - 1.15, rr + 1.15, 64),
             new THREE.MeshBasicMaterial({
-              color: ri === 0 ? 0xf59e0b : ri === 1 ? 0xec4899 : 0x38bdf8,
+              color: ri === 0 ? 0xf59e0b : ri === 1 ? 0xec4899 : ri === 2 ? 0x38bdf8 : 0xfb923c,
               transparent: true,
-              opacity: ri === 0 ? 0.8 : 0.6,
+              opacity: ri === 0 ? 0.72 : 0.52,
               side: THREE.DoubleSide,
             })
           );
@@ -11227,111 +11233,106 @@ export class Archipelago {
         // Radial glowing ember spokes radiating from center outward
         for (let sp = 0; sp < 8; sp++) {
           const sa = (sp / 8) * Math.PI * 2;
-          const spoke = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 110), emberGlowMat);
-          spoke.position.set(Math.sin(sa) * 58, 0.09, Math.cos(sa) * 58);
+          const spoke = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.08, 224), emberGlowMat);
+          spoke.position.set(Math.sin(sa) * 116, 0.09, Math.cos(sa) * 116);
           spoke.rotation.y = sa;
           arenaGroup.add(spoke);
         }
 
-        // Raised twin-boss rocky pedestals (Lv.40 Pyrohex Sovereign left, Lv.60 Aetherjet Titan right!)
-        [-32, 32].forEach((bx, bi) => {
-          const ped = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 14.5, 1.35, 24), stoneTerraceMat);
-          ped.position.set(bx, 0.35, -48);
+        // Raised twin-boss rocky pedestals spaced FAR apart (136m apart! Lv.40 Pyrohex left, Lv.60 Aetherjet right)
+        [-68, 68].forEach((bx, bi) => {
+          const ped = new THREE.Mesh(new THREE.CylinderGeometry(16, 20, 1.35, 28), stoneTerraceMat);
+          ped.position.set(bx, 0.35, -82);
           ped.receiveShadow = true;
           arenaGroup.add(ped);
 
           const runeCol = bi === 0 ? 0xff3bbd : 0x38bdf8;
           const rune = new THREE.Mesh(
-            new THREE.RingGeometry(8.5, 10.2, 32),
-            new THREE.MeshBasicMaterial({ color: runeCol, transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+            new THREE.RingGeometry(12.2, 14.4, 36),
+            new THREE.MeshBasicMaterial({ color: runeCol, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
           );
           rune.rotation.x = -Math.PI * 0.5;
-          rune.position.set(bx, 1.06, -48);
+          rune.position.set(bx, 1.06, -82);
           arenaGroup.add(rune);
 
           const outerRune = new THREE.Mesh(
-            new THREE.RingGeometry(12.2, 13.0, 32),
-            new THREE.MeshBasicMaterial({ color: runeCol, transparent: true, opacity: 0.58, side: THREE.DoubleSide })
+            new THREE.RingGeometry(17.0, 18.2, 36),
+            new THREE.MeshBasicMaterial({ color: runeCol, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
           );
           outerRune.rotation.x = -Math.PI * 0.5;
-          outerRune.position.set(bx, 1.04, -48);
+          outerRune.position.set(bx, 1.04, -82);
           arenaGroup.add(outerRune);
         });
 
-        // COMPLETE CIRCLE OF 24 CARVED STONE PEDESTALS WITH BRIGHT FIRE BULBS lighting up the entire arena!
-        const fireRingR = 114;
+        // COMPLETE WIDE CIRCLE OF 24 CARVED STONE PEDESTALS WITH BRIGHT FIRE BULBS lighting up the entire arena!
+        const fireRingR = 232;
         for (let i = 0; i < 24; i++) {
           const a = (i / 24) * Math.PI * 2;
           const fx = Math.sin(a) * fireRingR;
           const fz = Math.cos(a) * fireRingR;
 
           // Carved stone base supporting each fire bulb
-          const stoneBase = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.6, 4.4, 8), pillarRockMat);
-          stoneBase.position.set(fx, 2.2, fz);
+          const stoneBase = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.6, 5.2, 8), pillarRockMat);
+          stoneBase.position.set(fx, 2.6, fz);
           stoneBase.castShadow = false;
           stoneBase.receiveShadow = true;
           arenaGroup.add(stoneBase);
 
-          const stoneCap = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.9, 4.8), goldTrimMat);
-          stoneCap.position.set(fx, 4.5, fz);
+          const stoneCap = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.1, 6.0), goldTrimMat);
+          stoneCap.position.set(fx, 5.4, fz);
           arenaGroup.add(stoneCap);
 
           // Bright glowing fire bulb orb + warm outer aura halo
-          const bulb = new THREE.Mesh(new THREE.SphereGeometry(2.15, 12, 10), fireBulbMat);
-          bulb.position.set(fx, 6.8, fz);
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(2.8, 12, 10), fireBulbMat);
+          bulb.position.set(fx, 8.2, fz);
           arenaGroup.add(bulb);
 
-          const halo = new THREE.Mesh(new THREE.SphereGeometry(3.8, 12, 10), fireHaloMat);
-          halo.position.set(fx, 6.8, fz);
+          const halo = new THREE.Mesh(new THREE.SphereGeometry(5.2, 12, 10), fireHaloMat);
+          halo.position.set(fx, 8.2, fz);
           arenaGroup.add(halo);
 
-          // Real warm golden-orange PointLights every 3rd stone (8 high-range lights covering 360° smoothly!)
-          if (i % 3 === 0) {
-            const pt = new THREE.PointLight(0xffa94d, 420, 185, 1.15);
-            pt.position.set(fx * 0.88, 14, fz * 0.88);
-            arenaGroup.add(pt);
-          }
+          // Emissive fire bulb & halo illuminate visually at zero shader cost (dynamic lights consolidated below for 60 FPS!)
 
           this.registerStaticCollider({
             id: `cath_firestone_${i}`,
             x: cfg.arenaX + fx,
             y: cfg.arenaY,
             z: cfg.arenaZ + fz,
-            radius: 3.4,
-            height: 9,
+            radius: 4.2,
+            height: 11,
           });
         }
 
-        // 16 MONUMENTAL ANCIENT STONE PILLARS forming a grand colosseum circle around the rocky land
-        const pillarRingR = 136;
+        // 16 MONUMENTAL ANCIENT STONE PILLARS forming a grand distant colosseum circle around the open land
+        const pillarRingR = 268;
         for (let p = 0; p < 16; p++) {
           const pa = (p / 16) * Math.PI * 2;
           const px = Math.sin(pa) * pillarRingR;
           const pz = Math.cos(pa) * pillarRingR;
-          const pH = 44 + (p % 2) * 10;
+          const pH = 58 + (p % 2) * 14;
 
-          const colPlinth = new THREE.Mesh(new THREE.BoxGeometry(10.5, 4.5, 10.5), stoneTerraceMat);
-          colPlinth.position.set(px, 2.25, pz);
+          const colPlinth = new THREE.Mesh(new THREE.BoxGeometry(13.5, 5.5, 13.5), stoneTerraceMat);
+          colPlinth.position.set(px, 2.75, pz);
           arenaGroup.add(colPlinth);
 
-          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.2, pH, 10), pillarRockMat);
-          shaft.position.set(px, pH * 0.5 + 2.5, pz);
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 5.2, pH, 10), pillarRockMat);
+          shaft.position.set(px, pH * 0.5 + 3.0, pz);
           shaft.receiveShadow = true;
           arenaGroup.add(shaft);
 
           const runeBand = new THREE.Mesh(
-            new THREE.CylinderGeometry(3.55, 3.55, 1.5, 12),
+            new THREE.CylinderGeometry(4.45, 4.45, 2.0, 12),
             new THREE.MeshBasicMaterial({ color: p % 2 === 0 ? 0xff3bbd : 0x38bdf8 })
           );
           runeBand.position.set(px, pH * 0.55, pz);
           arenaGroup.add(runeBand);
 
           // Glowing fire crown atop every pillar
-          const topBulb = new THREE.Mesh(new THREE.SphereGeometry(2.8, 10, 8), fireBulbMat);
-          topBulb.position.set(px, pH + 5.2, pz);
+          const topBulb = new THREE.Mesh(new THREE.SphereGeometry(3.5, 10, 8), fireBulbMat);
+          topBulb.position.set(px, pH + 6.4, pz);
           arenaGroup.add(topBulb);
-          const topHalo = new THREE.Mesh(new THREE.SphereGeometry(5.0, 10, 8), fireHaloMat);
-          topHalo.position.set(px, pH + 5.2, pz);
+          const topHalo = new THREE.Mesh(new THREE.SphereGeometry(6.5, 10, 8), fireHaloMat);
+          topHalo.position.set(px, pH + 6.4, pz);
           arenaGroup.add(topHalo);
 
           this.registerStaticCollider({
@@ -11339,49 +11340,47 @@ export class Archipelago {
             x: cfg.arenaX + px,
             y: cfg.arenaY,
             z: cfg.arenaZ + pz,
-            radius: 5.0,
-            height: pH + 4,
+            radius: 6.2,
+            height: pH + 6,
           });
         }
 
-        // Distant jagged rocky canyon cliff ring framing the 1-mile horizon (visual scale!)
+        // Distant jagged rocky canyon cliff ring framing the vast open horizon (visual scale!)
         for (let m = 0; m < 28; m++) {
           const ma = (m / 28) * Math.PI * 2;
-          const distR = 360 + (m % 3) * 90;
+          const distR = 540 + (m % 3) * 120;
           const mx = Math.sin(ma) * distR;
           const mz = Math.cos(ma) * distR;
-          const mh = 85 + (m % 5) * 28;
-          const mw = 58 + (m % 4) * 22;
+          const mh = 110 + (m % 5) * 34;
+          const mw = 74 + (m % 4) * 28;
           const cliff = new THREE.Mesh(new THREE.DodecahedronGeometry(mw, 0), farMesaMat);
-          cliff.scale.set(1.3, mh / mw, 0.9);
-          cliff.position.set(mx, mh * 0.32, mz);
+          cliff.scale.set(1.35, mh / mw, 0.92);
+          cliff.position.set(mx, mh * 0.34, mz);
           cliff.rotation.y = ma + 0.5;
           arenaGroup.add(cliff);
         }
 
-        // Bright twin boss spotlights + central arena sky-glow light so every beast and skill reads razor-sharp
-        const centerLight = new THREE.PointLight(0xffe0b2, 520, 260, 1.0);
-        centerLight.position.set(0, 52, 0);
-        const pyroGlow = new THREE.PointLight(0xff3bbd, 360, 110, 1.2);
-        pyroGlow.position.set(-32, 22, -48);
-        const jetGlow = new THREE.PointLight(0x38bdf8, 380, 110, 1.2);
-        jetGlow.position.set(32, 24, -48);
-        arenaGroup.add(centerLight, pyroGlow, jetGlow);
+        // Consolidated high-impact arena lighting (2 PointLights max for silky-smooth shaders with zero stutter!)
+        const centerLight = new THREE.PointLight(0xffe6c4, 980, 560, 0.85);
+        centerLight.position.set(0, 82, 0);
+        const bossAccentLight = new THREE.PointLight(0xc084fc, 560, 340, 1.0);
+        bossAccentLight.position.set(0, 36, -82);
+        arenaGroup.add(centerLight, bossAccentLight);
 
-        // Glowing cyan-gold Exit Portal Door at the south rim of the circular rocky colosseum
+        // Glowing cyan-gold Exit Portal Door at the south rim of the massive circular rocky colosseum
         const exitX = cfg.arenaX;
-        const exitZ = cfg.arenaZ + 96;
-        const exitArch = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.72, 10, 24, Math.PI), pillarRockMat);
-        exitArch.position.set(0, 4.5, 96);
+        const exitZ = cfg.arenaZ + 196;
+        const exitArch = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.85, 10, 24, Math.PI), pillarRockMat);
+        exitArch.position.set(0, 5.2, 196);
         const exitRing = new THREE.Mesh(
-          new THREE.TorusGeometry(4.2, 0.32, 10, 32),
+          new THREE.TorusGeometry(5.0, 0.38, 10, 32),
           new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.96 })
         );
-        exitRing.position.set(0, 4.5, 96);
-        const exitBulbL = new THREE.Mesh(new THREE.SphereGeometry(1.1, 10, 8), fireBulbMat);
-        exitBulbL.position.set(-6.2, 5.2, 96);
-        const exitBulbR = new THREE.Mesh(new THREE.SphereGeometry(1.1, 10, 8), fireBulbMat);
-        exitBulbR.position.set(6.2, 5.2, 96);
+        exitRing.position.set(0, 5.2, 196);
+        const exitBulbL = new THREE.Mesh(new THREE.SphereGeometry(1.3, 10, 8), fireBulbMat);
+        exitBulbL.position.set(-7.2, 6.0, 196);
+        const exitBulbR = new THREE.Mesh(new THREE.SphereGeometry(1.3, 10, 8), fireBulbMat);
+        exitBulbR.position.set(7.2, 6.0, 196);
         arenaGroup.add(exitArch, exitRing, exitBulbL, exitBulbR);
 
         this.addSceneObj(arenaGroup);
@@ -14068,7 +14067,7 @@ export class Archipelago {
     if (this.oceanMesh) {
       const snap = 250;
       this.oceanMesh.position.set(Math.round(px / snap) * snap, 0, Math.round(pz / snap) * snap);
-      this.oceanMesh.visible = Math.abs(pz - 48000) >= 350;
+      this.oceanMesh.visible = Math.abs(pz - 48000) >= 520;
     }
 
     if (this.streamChunkCooldown > 0) {
