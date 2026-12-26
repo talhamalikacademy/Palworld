@@ -12,6 +12,9 @@ import {
   MerchantOffer,
   PalSpeciesId,
   SHRINE_CONFIGS,
+  SNOW_RING_CENTER_X,
+  SNOW_RING_CENTER_Z,
+  SNOW_RING_INNER_R,
   STRANGER_CAMPS,
   getCoreIslandCoords,
 } from '../types/aether';
@@ -89,9 +92,11 @@ import {
   getRockyBuildSiteInfo,
   getRockyBuildSiteMask,
   getTrailMask,
+  getSnowRingFactor,
   isMagmaVein,
   isSakuraBeachSand,
   isSakuraZone,
+  isSnowRingZone,
   sampleContinentGroundHeight,
 } from './worldTerrain';
 
@@ -225,6 +230,9 @@ export interface GuideNpcObject {
   villageName?: string;
   personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
   isMerchant?: boolean;
+  isHospitalityHost?: boolean;
+  hospitalityMealName?: string;
+  homePos?: { x: number; y: number; z: number };
   greetingLine?: string;
   conversationLine?: string;
   x: number;
@@ -387,6 +395,9 @@ export class Archipelago {
   public readonly caveRoofVolumes: CaveRoofVolume[] = [];
   public readonly walkableDecks: WalkableDeck[] = [];
   public readonly bossCavePortals: BossCavePortal[] = [];
+  private bossBuildingGroups = new Map<string, THREE.Group>();
+  private bossBuildingColliderIds = new Map<string, Set<string>>();
+  private snowGateBarrierGroup: THREE.Group | null = null;
   private pickupGroup = new THREE.Group();
   private colliderGrid = new Map<string, CylinderCollider[]>();
   private harvestColliderMap = new Map<string, CylinderCollider>();
@@ -569,6 +580,7 @@ export class Archipelago {
     this.buildCastlesAndVillages(false);
     this.buildCaves(false);
     this.buildBossCaves(false);
+    this.buildSnowRingLandmarks();
     this.buildGrandGrotto();
     this.buildShrines(false);
     this.buildStrangerJails(false);
@@ -1947,8 +1959,8 @@ export class Archipelago {
 
       const isBoulder = i >= 10;
       if (isBoulder) {
-        // Never spawn passable grey boulders anywhere near the Obsidian Cathedral (second-last boss building)
-        if (Math.hypot(rx - 420, rz - 330) < 210) continue;
+        // Never spawn passable grey boulders anywhere near the Obsidian Cathedral or Devil Citadel
+        if (Math.hypot(rx - 0, rz + 1620) < 160 || Math.hypot(rx - 0, rz + 2220) < 180) continue;
         const sc = 1.15 + hash2D(rx, rz) * 1.15;
         const boulderGroup = new THREE.Group();
         boulderGroup.position.set(rx, ry, rz);
@@ -8166,7 +8178,475 @@ export class Archipelago {
     // Sanctuary treasure chest tucked gently on the sunny beach clearing beside the splash pool
     this.spawnWorldChestDirect('chest_banyan_twin_falls', cx + 14, beachY + 0.35, cz - 2);
 
+    // 7. Protective Golden-Cyan Energy Dome Shield guarding the Grand Village entrance!
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      wireframe: false,
+    });
+    const shieldWireMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.28,
+      wireframe: true,
+      depthWrite: false,
+    });
+    const shieldGeo = new THREE.SphereGeometry(42, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const shieldDome = new THREE.Mesh(shieldGeo, shieldMat);
+    shieldDome.position.set(0, beachY - 0.5, -18);
+    const shieldWire = new THREE.Mesh(shieldGeo, shieldWireMat);
+    shieldWire.position.set(0, beachY - 0.4, -18);
+    shieldWire.scale.setScalar(1.005);
+    g.add(shieldDome, shieldWire);
+
     this.addSceneObj(g);
+
+    // 8. Build the Massive Amber Pine Grand Village (54 Two-Story Spacious Houses, Shops + Homes Behind Them,
+    //    Player-Shaped Walking Villagers, All-Resource & Lv.15 Rare/Snow Pal Merchants, Hospitality Hosts!)
+    this.buildAmberPineGrandVillage(cx - 72, cz - 55);
+  }
+
+  private spawnPlayerLikeVillager(
+    id: string,
+    name: string,
+    role: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    tunicHex: number,
+    hairHex: number,
+    dialogue: string,
+    nextGoal: string,
+    extra?: {
+      villageName?: string;
+      personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
+      isMerchant?: boolean;
+      isHospitalityHost?: boolean;
+      hospitalityMealName?: string;
+      homePos?: { x: number; y: number; z: number };
+      greetingLine?: string;
+      conversationLine?: string;
+      offers?: MerchantOffer[];
+      noCollider?: boolean;
+    }
+  ): GuideNpcObject {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = yaw;
+
+    const tunicMat = new THREE.MeshStandardMaterial({ color: tunicHex, roughness: 0.72 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.62 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.75 });
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+
+    // Player-like silhouette: Boots + Legs + Tunic + Belt + Two Arms + Head + Spiky Hair!
+    [-0.14, 0.14].forEach((lx) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.62, 0.2), pantsMat);
+      leg.position.set(lx, 0.42, 0);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.28), bootMat);
+      boot.position.set(lx, 0.11, 0.03);
+      g.add(leg, boot);
+    });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.74, 0.32), tunicMat);
+    torso.position.set(0, 1.06, 0);
+    torso.castShadow = true;
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.59, 0.1, 0.35), beltMat);
+    belt.position.set(0, 0.78, 0);
+    g.add(torso, belt);
+
+    [-0.38, 0.38].forEach((ax) => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.62, 0.18), skinMat);
+      arm.position.set(ax, 1.04, 0);
+      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.2), tunicMat);
+      sleeve.position.set(ax, 1.24, 0);
+      g.add(arm, sleeve);
+    });
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), skinMat);
+    head.position.set(0, 1.66, 0);
+    head.castShadow = true;
+    g.add(head);
+
+    // Spiky hair crown matching the player character
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+    hairCap.position.set(0, 1.69, -0.02);
+    g.add(hairCap);
+    for (let sp = -2; sp <= 2; sp++) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.22, 5), hairMat);
+      spike.position.set(sp * 0.08, 1.94, -0.02 + Math.abs(sp) * 0.02);
+      spike.rotation.z = sp * -0.18;
+      g.add(spike);
+    }
+
+    const haloColor = extra?.isMerchant
+      ? 0xfacc15
+      : extra?.isHospitalityHost
+      ? 0xf472b6
+      : 0x38bdf8;
+    const haloMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22, 0),
+      new THREE.MeshBasicMaterial({ color: haloColor, transparent: true, opacity: 0.9 })
+    );
+    haloMesh.position.y = 2.45;
+    g.add(haloMesh);
+
+    this.addSceneObj(g);
+    if (!extra?.noCollider) {
+      this.registerStaticCollider({ id: `npc_${id}`, x, y, z, radius: 0.55, height: 2.1 });
+    }
+    const obj: GuideNpcObject = {
+      id,
+      name,
+      role,
+      villageName: extra?.villageName,
+      personality: extra?.personality,
+      isMerchant: extra?.isMerchant,
+      isHospitalityHost: extra?.isHospitalityHost,
+      hospitalityMealName: extra?.hospitalityMealName,
+      homePos: extra?.homePos,
+      greetingLine: extra?.greetingLine,
+      conversationLine: extra?.conversationLine,
+      x,
+      y,
+      z,
+      dialogue,
+      nextGoal,
+      offers: extra?.offers,
+      mesh: g,
+      haloMesh,
+    };
+    this.registerGuideNpc(obj);
+    return obj;
+  }
+
+  /**
+   * MASSIVE AMBER PINE GRAND VILLAGE (Largest settlement on the island!):
+   * - 54 Two-Story Spacious Houses arranged across 6 grand districts (~480m x 420m)
+   * - Proper Market Shops along the Grand Avenue with Residential Homes directly behind each shop
+   * - 24 Player-Shaped Villagers strolling the avenues
+   * - All-Island Resource Shops, Lv.15 Rare & Ice/Snow Pal Merchants (Gold OR Barter!)
+   * - Hospitality Villagers who invite you to their home, seat you, and serve hot cooked meals!
+   */
+  private buildAmberPineGrandVillage(centerX: number, centerZ: number) {
+    const g = new THREE.Group();
+    const plankTex = getWoodPlankTexture();
+    const stoneTex = getStoneRuinTexture();
+
+    const wallColors = [0xf5e6cc, 0xe8d5b7, 0xdbeafe, 0xfef3c7, 0xfce7f3, 0xdcfce7];
+    const roofColors = [0x991b1b, 0x1e3a8a, 0x065f46, 0x92400e, 0x581c87, 0x7c2d12];
+    const wallMats = wallColors.map((c) => new THREE.MeshStandardMaterial({ map: plankTex, color: c, roughness: 0.82 }));
+    const roofMats = roofColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 }));
+    const stoneMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0x94a3b8, roughness: 0.88 });
+    const timberMat = new THREE.MeshStandardMaterial({ map: plankTex, color: 0x5c3a21, roughness: 0.86 });
+    const awningMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.7 });
+    const awningBlueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.7 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 0.25, roughness: 0.2 });
+    const roadMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xb8a382, roughness: 0.94 });
+
+    // Grand Main Avenue & Cross-Boulevard Paving
+    const mainRoad = new THREE.Mesh(new THREE.BoxGeometry(22, 0.24, 340), roadMat);
+    const roadBaseY = Math.max(2.2, this.getGroundHeight(centerX, centerZ));
+    mainRoad.position.set(centerX, roadBaseY - 0.08, centerZ);
+    const crossRoad = new THREE.Mesh(new THREE.BoxGeometry(420, 0.24, 20), roadMat);
+    crossRoad.position.set(centerX, roadBaseY - 0.08, centerZ);
+    g.add(mainRoad, crossRoad);
+
+    // 54 Two-Story Spacious Houses (9 columns x 6 rows across ~420m x 320m!)
+    // Front avenue rows are Proper Shops with Residential Homes directly behind them!
+    const cols = 9;
+    const rows = 6;
+    const spacingX = 46;
+    const spacingZ = 52;
+    const hospitalityHomes: { x: number; y: number; z: number }[] = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const hx = centerX + (c - (cols - 1) * 0.5) * spacingX + (c >= 4 ? 14 : -14);
+        const hz = centerZ + (r - (rows - 1) * 0.5) * spacingZ + (r >= 3 ? 14 : -14);
+        const hy = Math.max(2.0, this.getGroundHeight(hx, hz));
+        const wMat = wallMats[idx % wallMats.length];
+        const rMat = roofMats[idx % roofMats.length];
+        const yaw = r < 3 ? 0 : Math.PI;
+        const isShopFront = r === 2 || r === 3;
+        const houseW = 16.5;
+        const houseD = 14.5;
+        const floorH = 4.6;
+
+        // First 12 central shops & hospitality homes are fully enterable spacious halls!
+        if (idx < 12 || isShopFront) {
+          this.addEnterableHouse(
+            `grand_village_house_${idx}`,
+            hx,
+            hy,
+            hz,
+            yaw,
+            houseW,
+            houseD,
+            floorH,
+            wMat,
+            rMat,
+            timberMat
+          );
+          if (hospitalityHomes.length < 6) {
+            hospitalityHomes.push({ x: hx, y: hy + 0.35, z: hz });
+          }
+        } else {
+          // Spacious Two-Story Residential House (ground floor + upper floor + balcony + pitched roof)
+          const hGroup = new THREE.Group();
+          hGroup.position.set(hx, hy, hz);
+          hGroup.rotation.y = yaw;
+
+          const baseFloor = new THREE.Mesh(new THREE.BoxGeometry(houseW, floorH, houseD), wMat);
+          baseFloor.position.y = floorH * 0.5;
+          hGroup.add(baseFloor);
+
+          const door = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.3, 0.3), timberMat);
+          door.position.set(0, 1.65, houseD * 0.5 + 0.08);
+          hGroup.add(door);
+
+          g.add(hGroup);
+          this.registerBuildingBox({
+            id: `gv_house_${idx}`,
+            x: hx,
+            y: hy,
+            z: hz,
+            halfW: houseW * 0.5,
+            height: floorH * 2.2,
+            halfD: houseD * 0.5,
+            rotY: yaw,
+          });
+        }
+
+        // Second Story + Upper Balcony + Glowing Windows + Grand Pitched Roof on ALL 54 houses!
+        const upperGroup = new THREE.Group();
+        upperGroup.position.set(hx, hy + floorH, hz);
+        upperGroup.rotation.y = yaw;
+
+        const secondFloor = new THREE.Mesh(new THREE.BoxGeometry(houseW * 0.96, floorH, houseD * 0.96), wMat);
+        secondFloor.position.y = floorH * 0.5;
+        upperGroup.add(secondFloor);
+
+        const balcony = new THREE.Mesh(new THREE.BoxGeometry(houseW * 0.72, 0.28, 2.6), timberMat);
+        balcony.position.set(0, 0.2, houseD * 0.5 + 1.1);
+        upperGroup.add(balcony);
+
+        [-4.5, 0, 4.5].forEach((wx) => {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 0.22), glassMat);
+          win.position.set(wx, floorH * 0.55, houseD * 0.48 + 0.05);
+          upperGroup.add(win);
+        });
+
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(houseW * 0.76, 4.2, 4), rMat);
+        roof.rotation.y = Math.PI * 0.25;
+        roof.position.y = floorH + 2.1;
+        upperGroup.add(roof);
+
+        // If Shop Front: add Proper Market Stall Awning & Display Counter in front, with Home directly behind!
+        if (isShopFront) {
+          const awning = new THREE.Mesh(
+            new THREE.BoxGeometry(houseW * 0.85, 0.25, 3.8),
+            idx % 2 === 0 ? awningMat : awningBlueMat
+          );
+          awning.position.set(0, -1.1, houseD * 0.5 + 2.2);
+          awning.rotation.x = 0.22;
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(houseW * 0.75, 1.15, 1.3), timberMat);
+          counter.position.set(0, -floorH + 0.6, houseD * 0.5 + 2.4);
+          upperGroup.add(awning, counter);
+        }
+
+        // Stone plinth foundation
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(houseW + 1.0, 0.5, houseD + 1.0), stoneMat);
+        plinth.position.set(0, -floorH + 0.15, 0);
+        upperGroup.add(plinth);
+
+        g.add(upperGroup);
+      }
+    }
+
+    this.addSceneObj(g);
+
+    // --- GRAND VILLAGE MERCHANTS (All Island Materials + Lv.15 Rare & Snow Pal Shops!) ---
+    const plazaY = Math.max(2.2, this.getGroundHeight(centerX, centerZ));
+
+    // 1. All-Island Resources & Elements Emporium (Spheres, Coal, Fiber, Ore, Sulfur, Shards, Organs, Cake)
+    this.spawnPlayerLikeVillager(
+      'gv_merchant_resources',
+      'Merchant Tariq',
+      'Grand Island Resource & Ball Emporium',
+      centerX - 18,
+      plazaY,
+      centerZ + 12,
+      Math.PI * 0.25,
+      0x0ea5e9,
+      0x1e293b,
+      'Welcome to Amber Pine Grand Bazaar! I stock every material on the entire island — Capture Balls, Coal, Fiber, Ingots, Elemental Organs & Breeding Cakes!',
+      'Buy any island material with Gold or trade your spare Wood/Stone.',
+      {
+        villageName: 'Amber Pine Grand Village',
+        personality: 'merchant',
+        isMerchant: true,
+        greetingLine: 'Welcome, traveler! Every ball, mineral, coal, fiber & element from all islands is right here!',
+        conversationLine: 'Need Capture Balls, Coal, Fiber, Sulfur, Shards, or a Breeding Cake? Pay with Gold or barter!',
+        offers: [
+          { id: 'gv_o_mega', productItem: 'spheresMega', productLabel: 'Mega Capture Orbs', productQty: 5, costItem: 'wood', costLabel: 'Wood', costQty: 15, goldPrice: 120 },
+          { id: 'gv_o_giga', productItem: 'spheresGiga', productLabel: 'Giga Capture Orbs', productQty: 3, costItem: 'stone', costLabel: 'Stone', costQty: 20, goldPrice: 240 },
+          { id: 'gv_o_coal', productItem: 'coal', productLabel: 'Refined Coal', productQty: 10, costItem: 'wood', costLabel: 'Wood', costQty: 12, goldPrice: 80 },
+          { id: 'gv_o_fiber', productItem: 'fiber', productLabel: 'Tough Fiber', productQty: 15, costItem: 'stone', costLabel: 'Stone', costQty: 10, goldPrice: 60 },
+          { id: 'gv_o_sulfur', productItem: 'sulfur', productLabel: 'Volcanic Sulfur', productQty: 8, costItem: 'wood', costLabel: 'Wood', costQty: 14, goldPrice: 95 },
+          { id: 'gv_o_ingot', productItem: 'ingot', productLabel: 'Metal Ingots', productQty: 6, costItem: 'stone', costLabel: 'Stone', costQty: 18, goldPrice: 140 },
+          { id: 'gv_o_shard', productItem: 'aetherShard', productLabel: 'Crystal Shards', productQty: 8, costItem: 'berries', costLabel: 'Berries', costQty: 12, goldPrice: 160 },
+          { id: 'gv_o_flame', productItem: 'flameOrgan', productLabel: 'Flame Organs', productQty: 5, costItem: 'coal', costLabel: 'Coal', costQty: 5, goldPrice: 130 },
+          { id: 'gv_o_aqua', productItem: 'aquaticFluids', productLabel: 'Aquatic Fluids', productQty: 5, costItem: 'fiber', costLabel: 'Fiber', costQty: 8, goldPrice: 120 },
+          { id: 'gv_o_cake', productItem: 'breedingCake', productLabel: 'Breeding Cake', productQty: 1, costItem: 'berries', costLabel: 'Berries', costQty: 15, goldPrice: 150 },
+          { id: 'gv_o_tonic', productItem: 'shockTonic', productLabel: 'Shock-Insulator Tonic', productQty: 2, costItem: 'aetherShard', costLabel: 'Crystal Shards', costQty: 3, goldPrice: 140 },
+          { id: 'gv_o_meal', productItem: 'cookedFood', productLabel: 'Hot Cooked Stove Meals', productQty: 4, costItem: 'wood', costLabel: 'Wood', costQty: 10, goldPrice: 70 },
+        ],
+      }
+    );
+
+    // 2. Snow & Ice Pal Trader (Sells Rare Snow-Region Ice Pals up to Lv.15 right here in Green Haven!)
+    this.spawnPlayerLikeVillager(
+      'gv_merchant_snow_pals',
+      'Snow-Trader Zain',
+      'Exotic Ice & Snow Pal Dealer (Lv.10-15)',
+      centerX + 18,
+      plazaY,
+      centerZ + 12,
+      -Math.PI * 0.25,
+      0x38bdf8,
+      0xf8fafc,
+      'Normally you have to trek all the way to the frozen Snow Continent for Ice Pals — I smuggle Lv.10–15 Snow & Rare Pals right into Green Haven!',
+      'Buy Ice & Rare Pals with Gold or trade resources!',
+      {
+        villageName: 'Amber Pine Grand Village',
+        personality: 'merchant',
+        isMerchant: true,
+        greetingLine: 'Looking for Frost & Snow Pals without freezing in the Snow Biome? You found the right shop!',
+        conversationLine: 'I have Lv.12–15 Ice Penguins, Frost Foxes, Snow Cats, and Crystal Kings — buy with Gold or barter!',
+        offers: [
+          { id: 'gv_pal_penking', productItem: 'gold', productLabel: 'Lv.15 Penking (Ice/Water · Snow Pal)', productQty: 1, costItem: 'ingot', costLabel: 'Metal Ingots', costQty: 6, goldPrice: 320, palSpeciesId: 'penking', palLevel: 15, isSnowPal: true },
+          { id: 'gv_pal_sibelyx', productItem: 'gold', productLabel: 'Lv.15 Sibelyx (Ice · Rare Snow Pal)', productQty: 1, costItem: 'aetherShard', costLabel: 'Crystal Shards', costQty: 8, goldPrice: 380, palSpeciesId: 'sibelyx', palLevel: 15, isSnowPal: true, isRare: true },
+          { id: 'gv_pal_jolthog_cryst', productItem: 'gold', productLabel: 'Lv.13 Jolthog Cryst (Ice · Snow Pal)', productQty: 1, costItem: 'coal', costLabel: 'Coal', costQty: 8, goldPrice: 240, palSpeciesId: 'jolthog_cryst', palLevel: 13, isSnowPal: true },
+          { id: 'gv_pal_mau_cryst', productItem: 'gold', productLabel: 'Lv.14 Mau Cryst (Ice · Snow Pal)', productQty: 1, costItem: 'leather', costLabel: 'Leather', costQty: 6, goldPrice: 260, palSpeciesId: 'mau_cryst', palLevel: 14, isSnowPal: true },
+          { id: 'gv_pal_kingpaca_cryst', productItem: 'gold', productLabel: 'Lv.15 Kingpaca Cryst (Ice · Rare Snow Boss)', productQty: 1, costItem: 'ingot', costLabel: 'Metal Ingots', costQty: 10, goldPrice: 460, palSpeciesId: 'kingpaca_cryst', palLevel: 15, isSnowPal: true, isRare: true },
+        ],
+      }
+    );
+
+    // 3. Rare & Elite Pal Merchant (Lv.12-15 Rare Pals: Anubis, Kitsun, Lunaris, Grizzbolt Cub, Fenglope!)
+    this.spawnPlayerLikeVillager(
+      'gv_merchant_rare_pals',
+      'Beastmaster Bilal',
+      'Rare & Elite Pal Trader (Up to Lv.15)',
+      centerX,
+      plazaY,
+      centerZ - 18,
+      0,
+      0xf59e0b,
+      0x451a03,
+      'I trade rare Lv.12–15 Pals you rarely see in Green Haven! Pay in Gold or barter your crafted supplies.',
+      'Build your dream squad or Breeding Farm pair right here!',
+      {
+        villageName: 'Amber Pine Grand Village',
+        personality: 'merchant',
+        isMerchant: true,
+        greetingLine: 'Hail, Tamer! Want a rare Anubis, Kitsun, Lunaris, or Fenglope up to Lv.15?',
+        conversationLine: 'Every beast I sell keeps all 20 of its special combat skills after joining you!',
+        offers: [
+          { id: 'gv_pal_anubis', productItem: 'gold', productLabel: 'Lv.15 Anubis (Rare Ground Warrior)', productQty: 1, costItem: 'ingot', costLabel: 'Metal Ingots', costQty: 8, goldPrice: 420, palSpeciesId: 'anubis', palLevel: 15, isRare: true },
+          { id: 'gv_pal_kitsun', productItem: 'gold', productLabel: 'Lv.14 Kitsun (Rare Fire Fox)', productQty: 1, costItem: 'flameOrgan', costLabel: 'Flame Organs', costQty: 5, goldPrice: 350, palSpeciesId: 'kitsun', palLevel: 14, isRare: true },
+          { id: 'gv_pal_lunaris', productItem: 'gold', productLabel: 'Lv.14 Lunaris (Rare Astral Pal)', productQty: 1, costItem: 'aetherShard', costLabel: 'Crystal Shards', costQty: 7, goldPrice: 340, palSpeciesId: 'lunaris', palLevel: 14, isRare: true },
+          { id: 'gv_pal_fenglope', productItem: 'gold', productLabel: 'Lv.15 Fenglope (Rare Cloud Mount)', productQty: 1, costItem: 'leather', costLabel: 'Leather', costQty: 7, goldPrice: 310, palSpeciesId: 'fenglope', palLevel: 15, isRare: true },
+          { id: 'gv_pal_grizzbolt_cub', productItem: 'gold', productLabel: 'Lv.15 Grizzbolt (Rare Electric Titan)', productQty: 1, costItem: 'ingot', costLabel: 'Metal Ingots', costQty: 12, goldPrice: 520, palSpeciesId: 'grizzbolt', palLevel: 15, isRare: true },
+        ],
+      }
+    );
+
+    // 4. Hospitality Hosts (مہمان نوازی — Invite you to their home, seat you down, serve a hot cooked feast!)
+    const hostSpecs = [
+      { id: 'gv_host_1', name: 'Amina (Hospitality Host)', meal: 'Spiced Lamball Karahi & Warm Naan', tunic: 0xec4899, hair: 0x1f2937, ox: -34, oz: -10 },
+      { id: 'gv_host_2', name: 'Uncle Rashid (Village Elder)', meal: 'Golden Berry Pulao & Grilled Poultry', tunic: 0x10b981, hair: 0x94a3b8, ox: 34, oz: -10 },
+      { id: 'gv_host_3', name: 'Hina (Bazaar Hostess)', meal: 'Hot Mushroom Stew & Honey Apples', tunic: 0xa855f7, hair: 0x3b1f0e, ox: -34, oz: 28 },
+    ];
+    hostSpecs.forEach((h, hi) => {
+      const hx = centerX + h.ox;
+      const hz = centerZ + h.oz;
+      const hy = Math.max(2.0, this.getGroundHeight(hx, hz));
+      const home = hospitalityHomes[hi] ?? { x: hx, y: hy + 0.35, z: hz };
+      this.spawnPlayerLikeVillager(
+        h.id,
+        h.name,
+        'Warm Hospitality Host',
+        hx,
+        hy,
+        hz,
+        hi % 2 === 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+        h.tunic,
+        h.hair,
+        `Assalam-o-Alaikum, traveler! You look exhausted from the road. Come inside my home, sit down, and let me serve you ${h.meal}!`,
+        'Accept their hospitality to sit inside their home and enjoy a free hot cooked meal!',
+        {
+          villageName: 'Amber Pine Grand Village',
+          personality: 'friendly',
+          isHospitalityHost: true,
+          hospitalityMealName: h.meal,
+          homePos: home,
+          greetingLine: `Welcome to our home, friend! Please come inside — I just cooked ${h.meal} on the stove!`,
+          conversationLine: `Sit comfortably at our table! Eat as much ${h.meal} as you like — full health, full stomach, and take 2 hot meals for your journey!`,
+        }
+      );
+    });
+
+    // 5. 18 Player-Shaped Walking Villagers strolling naturally along the Grand Village avenues!
+    const villagerTunics = [0x0d9488, 0x2563eb, 0xd97706, 0x7c3aed, 0x059669, 0xdc2626, 0x0284c7, 0xca8a04];
+    const villagerHairs = [0x1e1b18, 0x451a03, 0x78350f, 0x334155, 0x92400e];
+    const villagerNames = [
+      'Farhan', 'Sana', 'Usman', 'Nadia', 'Hamza', 'Zara', 'Kamran', 'Ayesha', 'Imran',
+      'Mariam', 'Saad', 'Hira', 'Danish', 'Sadia', 'Faisal', 'Kiran', 'Omar', 'Noor',
+    ];
+    for (let vi = 0; vi < villagerNames.length; vi++) {
+      const laneX = centerX + ((vi % 6) - 2.5) * 44;
+      const laneZ = centerZ + (Math.floor(vi / 6) - 1) * 62;
+      const vy = Math.max(2.0, this.getGroundHeight(laneX, laneZ));
+      const npc = this.spawnPlayerLikeVillager(
+        `gv_villager_${vi}`,
+        villagerNames[vi],
+        'Grand Village Citizen',
+        laneX,
+        vy,
+        laneZ,
+        vi * 0.8,
+        villagerTunics[vi % villagerTunics.length],
+        villagerHairs[vi % villagerHairs.length],
+        'This Grand Village is protected by the Lv.60 Thunder Guardian perched on the Giant Banyan Tree!',
+        'Visit Merchant Tariq for all island materials, Snow-Trader Zain for Ice Pals, or our Hospitality Hosts for hot meals!',
+        {
+          villageName: 'Amber Pine Grand Village',
+          personality: 'friendly',
+          noCollider: true,
+          greetingLine: `Hello! Lovely day in Amber Pine Grand Village, isn't it?`,
+          conversationLine: `Remember: cook your berries and meat on a stove, and bring Shock-Insulator Tonic if you challenge the Lv.60 Grizzbolt on the Giant Tree!`,
+        }
+      );
+      this.oasisStrollers.push({
+        npc,
+        homeX: laneX,
+        homeZ: laneZ,
+        rx: 14 + (vi % 3) * 8,
+        rz: 16 + (vi % 4) * 7,
+        phase: vi * 0.9,
+        speed: 0.14 + (vi % 3) * 0.04,
+        baseY: vy,
+      });
+    }
   }
 
   /**
@@ -10662,6 +11142,333 @@ export class Archipelago {
     this.addSceneObj(root);
   }
 
+  public setBossBuildingDefeated(caveId: string, defeated: boolean) {
+    const grp = this.bossBuildingGroups.get(caveId);
+    if (grp) grp.visible = !defeated;
+    const cIds = this.bossBuildingColliderIds.get(caveId);
+    if (cIds && defeated) {
+      for (let i = this.buildingColliders.length - 1; i >= 0; i--) {
+        if (cIds.has(this.buildingColliders[i].id)) {
+          this.buildingColliders.splice(i, 1);
+        }
+      }
+      for (let i = this.buildingCamBoxes.length - 1; i >= 0; i--) {
+        if (cIds.has(this.buildingCamBoxes[i].id)) {
+          this.buildingCamBoxes.splice(i, 1);
+        }
+      }
+    }
+    if (caveId === 'cave_cathedral') {
+      this.setSnowGateUnlocked(defeated);
+    }
+  }
+
+  public setSnowGateUnlocked(unlocked: boolean) {
+    if (this.snowGateBarrierGroup) {
+      this.snowGateBarrierGroup.visible = !unlocked;
+    }
+  }
+
+  /**
+   * Builds ALL 17 snow-covered aistudio landmark villages/ruins/spires + 4 Frost Boss Towers
+   * wrapping all 4 sides (North, South, East, West) of the Snow Ring Continent!
+   */
+  private buildSnowRingLandmarks() {
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xf4f9ff, roughness: 0.72, metalness: 0.04 });
+    const iceMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.22, transparent: true, opacity: 0.84, roughness: 0.14 });
+    const frostRockMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0xbcd0df, roughness: 0.84 });
+    const snowWoodMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x7e8a98, roughness: 0.88 });
+    const snowToriiMat = new THREE.MeshStandardMaterial({ color: 0xdc4a4a, roughness: 0.56 });
+    const darkTowerMat = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.62, metalness: 0.35 });
+    const runeGoldMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.88, side: THREE.DoubleSide });
+    const leafSnowMat = new THREE.MeshStandardMaterial({ color: 0xe6f2fa, roughness: 0.78 });
+    const leafPinkSnowMat = new THREE.MeshStandardMaterial({ color: 0xf8dbe8, roughness: 0.76 });
+    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.5, 5.4, 7);
+    const pineConeGeo = new THREE.ConeGeometry(2.6, 5.4, 7);
+    const snowCapGeo = new THREE.ConeGeometry(2.15, 2.6, 7);
+
+    const addSnowPine = (parent: THREE.Group, lx: number, ly: number, lz: number, sc = 1.0, pink = false) => {
+      const t = new THREE.Group();
+      t.position.set(lx, ly, lz);
+      t.scale.setScalar(sc);
+      const trunk = new THREE.Mesh(trunkGeo, snowWoodMat);
+      trunk.position.y = 2.6;
+      const body = new THREE.Mesh(pineConeGeo, pink ? leafPinkSnowMat : leafSnowMat);
+      body.position.y = 5.4;
+      const cap = new THREE.Mesh(snowCapGeo, snowMat);
+      cap.position.y = 7.4;
+      t.add(trunk, body, cap);
+      parent.add(t);
+    };
+
+    const addFrostTower = (parent: THREE.Group, scale = 1.0) => {
+      parent.scale.setScalar(scale);
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(11, 14, 5, 8), frostRockMat);
+      plinth.position.y = 1.5;
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(9.5, 26, 8.5), darkTowerMat);
+      lower.position.y = 14;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(6.4, 24, 6.2), darkTowerMat);
+      upper.position.y = 36;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 2.2, 18, 6), darkTowerMat);
+      spire.position.y = 54;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), cyanGlowMat);
+      core.position.set(0, 18, 4.4);
+      const rune = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.5, 0.8), runeGoldMat);
+      rune.position.set(0, 38, 3.3);
+      rune.rotation.z = 0.45;
+      const rune2 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.5, 0.8), runeGoldMat);
+      rune2.position.set(0, 38, 3.3);
+      rune2.rotation.z = -0.45;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.2, 1.4, 8), snowMat);
+      cap.position.y = 27.5;
+      parent.add(plinth, lower, upper, spire, core, rune, rune2, cap);
+    };
+
+    // Shimmering Snow Gate Seal Barrier Ring (blocks stepping into Snow Ring until Second-Last Guardians defeated!)
+    const barrierGroup = new THREE.Group();
+    const barrierRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const barrierRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(SNOW_RING_INNER_R - 4, SNOW_RING_INNER_R - 4, 26, 96, 1, true),
+      barrierRingMat
+    );
+    barrierRing.position.set(SNOW_RING_CENTER_X, 16, SNOW_RING_CENTER_Z);
+    const barrierEdge = new THREE.Mesh(
+      new THREE.TorusGeometry(SNOW_RING_INNER_R - 4, 0.9, 8, 96),
+      cyanGlowMat
+    );
+    barrierEdge.rotation.x = Math.PI * 0.5;
+    barrierEdge.position.set(SNOW_RING_CENTER_X, 12, SNOW_RING_CENTER_Z);
+    barrierGroup.add(barrierRing, barrierEdge);
+    this.snowGateBarrierGroup = barrierGroup;
+    this.addSceneObj(barrierGroup);
+
+    // 17 Snow-Adapted aistudio Landmarks + 4 Frost Boss Towers across ALL 4 Sides of the Snow Ring!
+    const snowLandmarks: {
+      id: string;
+      x: number;
+      z: number;
+      kind:
+        | 'hot_spring'
+        | 'resort_deck'
+        | 'sky_island'
+        | 'lagoon_steps'
+        | 'torii_avenue'
+        | 'manor_shrine'
+        | 'twin_falls_arch'
+        | 'cliff_gorge'
+        | 'carved_temple'
+        | 'jagged_spire'
+        | 'volcano_ridge'
+        | 'bridge_citadel'
+        | 'frost_cathedral'
+        | 'snow_mesa'
+        | 'tilted_spike'
+        | 'waterfall_ranch'
+        | 'column_ruins'
+        | 'boss_tower';
+    }[] = [
+      // NORTH (Snow Ring around Devil Citadel)
+      { id: 'snow_torii_avenue', x: -460, z: -2060, kind: 'torii_avenue' },
+      { id: 'snow_manor_shrine', x: 480, z: -2080, kind: 'manor_shrine' },
+      { id: 'snow_frost_cathedral', x: -960, z: -1940, kind: 'frost_cathedral' },
+      { id: 'snow_jagged_spire', x: 980, z: -1960, kind: 'jagged_spire' },
+      { id: 'snow_tower_nw', x: -1480, z: -1720, kind: 'boss_tower' },
+      // EAST
+      { id: 'snow_resort_deck', x: 2040, z: -640, kind: 'resort_deck' },
+      { id: 'snow_hot_spring', x: 2140, z: -140, kind: 'hot_spring' },
+      { id: 'snow_bridge_citadel', x: 2060, z: 360, kind: 'bridge_citadel' },
+      { id: 'snow_carved_temple', x: 1820, z: -1240, kind: 'carved_temple' },
+      { id: 'snow_tower_e', x: 1960, z: 920, kind: 'boss_tower' },
+      // SOUTH
+      { id: 'snow_twin_falls_arch', x: 520, z: 1880, kind: 'twin_falls_arch' },
+      { id: 'snow_lagoon_steps', x: 0, z: 2060, kind: 'lagoon_steps' },
+      { id: 'snow_waterfall_ranch', x: -560, z: 1890, kind: 'waterfall_ranch' },
+      { id: 'snow_column_ruins', x: 1080, z: 1580, kind: 'column_ruins' },
+      { id: 'snow_cliff_gorge', x: -1120, z: 1560, kind: 'cliff_gorge' },
+      { id: 'snow_tower_s', x: 0, z: 2340, kind: 'boss_tower' },
+      // WEST
+      { id: 'snow_sky_island', x: -2060, z: -720, kind: 'sky_island' },
+      { id: 'snow_mesa', x: -2140, z: -160, kind: 'snow_mesa' },
+      { id: 'snow_tilted_spike', x: -2020, z: 420, kind: 'tilted_spike' },
+      { id: 'snow_volcano_ridge', x: -1780, z: 1020, kind: 'volcano_ridge' },
+      { id: 'snow_tower_w', x: -1860, z: -1220, kind: 'boss_tower' },
+    ];
+
+    for (const lm of snowLandmarks) {
+      const gy = Math.max(2.2, this.getGroundHeight(lm.x, lm.z));
+      const g = new THREE.Group();
+      g.position.set(lm.x, gy, lm.z);
+
+      // Snow-covered ground pad
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(28, 34, 2.2, 16), snowMat);
+      pad.position.y = -0.8;
+      g.add(pad);
+
+      if (lm.kind === 'boss_tower') {
+        addFrostTower(g, 1.0);
+        this.registerStaticCollider({ id: lm.id, x: lm.x, y: gy, z: lm.z, radius: 6.5, height: 48 });
+      } else if (lm.kind === 'hot_spring') {
+        const pool = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 10, 0.5, 18), iceMat);
+        pool.position.y = 0.25;
+        g.add(pool);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          const rim = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 0), frostRockMat);
+          rim.position.set(Math.cos(a) * 10, 0.8, Math.sin(a) * 10);
+          rim.scale.set(1.2, 0.9, 1.1);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 2.0), snowMat);
+          cap.position.set(Math.cos(a) * 10, 1.9, Math.sin(a) * 10);
+          g.add(rim, cap);
+        }
+        addSnowPine(g, -13, 0, -6, 1.3);
+        addSnowPine(g, 13, 0, 4, 1.1);
+      } else if (lm.kind === 'resort_deck') {
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(34, 1.8, 22), snowWoodMat);
+        deck.position.y = 2.6;
+        const snowDust = new THREE.Mesh(new THREE.BoxGeometry(34.2, 0.35, 22.2), snowMat);
+        snowDust.position.y = 3.6;
+        g.add(deck, snowDust);
+        [-10, 0, 10].forEach((hx) => {
+          const hut = new THREE.Mesh(new THREE.BoxGeometry(7.2, 5.2, 6.4), frostRockMat);
+          hut.position.set(hx, 6.2, -3.5);
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(6.2, 3.8, 4), snowMat);
+          roof.position.set(hx, 10.6, -3.5);
+          roof.rotation.y = Math.PI * 0.25;
+          g.add(hut, roof);
+        });
+        const waterBase = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 0.4, 18), iceMat);
+        waterBase.position.y = 0.2;
+        g.add(waterBase);
+      } else if (lm.kind === 'sky_island') {
+        const floatY = 28;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(18, 22, 8), frostRockMat);
+        cone.rotation.x = Math.PI;
+        cone.position.y = floatY - 11;
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(19, 17, 2.8, 10), snowMat);
+        top.position.y = floatY;
+        const fall = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.6, floatY + 2, 8, 1, true), iceMat);
+        fall.position.set(11, floatY * 0.5, 0);
+        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(3.2, 0), cyanGlowMat);
+        crystal.position.set(0, floatY + 6.5, 0);
+        g.add(cone, top, fall, crystal);
+        addSnowPine(g, -6, floatY + 1, 2, 1.4);
+        addSnowPine(g, 5, floatY + 1, -5, 1.2);
+      } else if (lm.kind === 'lagoon_steps') {
+        const lagoon = new THREE.Mesh(new THREE.CylinderGeometry(26, 26, 0.4, 24), iceMat);
+        lagoon.position.y = 0.2;
+        g.add(lagoon);
+        for (let s = 0; s < 8; s++) {
+          const step = new THREE.Mesh(new THREE.BoxGeometry(16 - s * 0.8, 1.2, 3.8), frostRockMat);
+          step.position.set(0, 0.8 + s * 1.15, 10 - s * 2.8);
+          const frost = new THREE.Mesh(new THREE.BoxGeometry(16.2 - s * 0.8, 0.25, 3.9), snowMat);
+          frost.position.set(0, 1.5 + s * 1.15, 10 - s * 2.8);
+          g.add(step, frost);
+        }
+        const statue = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.2, 9.5, 8), cyanGlowMat);
+        statue.position.set(0, 13.5, -14);
+        g.add(statue);
+      } else if (lm.kind === 'torii_avenue' || lm.kind === 'manor_shrine') {
+        [-7, 7].forEach((tx) => {
+          const p = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 13, 10), snowToriiMat);
+          p.position.set(tx, 6.5, 6);
+          g.add(p);
+        });
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(21, 1.8, 2.2), snowToriiMat);
+        lintel.position.set(0, 12.6, 6);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(21.6, 0.65, 2.6), snowMat);
+        cap.position.set(0, 13.7, 6);
+        g.add(lintel, cap);
+        if (lm.kind === 'manor_shrine') {
+          const hall = new THREE.Mesh(new THREE.BoxGeometry(20, 10, 12), frostRockMat);
+          hall.position.set(0, 5, -12);
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(16, 6.5, 4), snowMat);
+          roof.position.set(0, 13, -12);
+          roof.rotation.y = Math.PI * 0.25;
+          g.add(hall, roof);
+        }
+        [-14, -9, 9, 14].forEach((px, idx) => addSnowPine(g, px, 0, -idx * 4 + 4, 1.35, true));
+      } else if (lm.kind === 'twin_falls_arch' || lm.kind === 'waterfall_ranch') {
+        const cliff = new THREE.Mesh(new THREE.BoxGeometry(36, 20, 14), frostRockMat);
+        cliff.position.set(0, 10, -14);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(37, 2.2, 15), snowMat);
+        cap.position.set(0, 20.5, -14);
+        [-7, 7].forEach((fx) => {
+          const fall = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 20), iceMat);
+          fall.position.set(fx, 10, -6.5);
+          g.add(fall);
+        });
+        const pool = new THREE.Mesh(new THREE.CylinderGeometry(15, 16, 0.5, 18), iceMat);
+        pool.position.set(0, 0.25, 3);
+        g.add(cliff, cap, pool);
+        addSnowPine(g, 0, 21, -14, 1.9);
+        addSnowPine(g, -16, 0, 4, 1.3);
+        addSnowPine(g, 16, 0, 6, 1.25);
+      } else if (lm.kind === 'jagged_spire' || lm.kind === 'tilted_spike') {
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(12, 46, 7), frostRockMat);
+        spire.position.set(0, 21, 0);
+        if (lm.kind === 'tilted_spike') spire.rotation.z = -0.52;
+        const snowTip = new THREE.Mesh(new THREE.ConeGeometry(6.5, 16, 7), snowMat);
+        snowTip.position.set(lm.kind === 'tilted_spike' ? 11 : 0, lm.kind === 'tilted_spike' ? 35 : 37, 0);
+        if (lm.kind === 'tilted_spike') snowTip.rotation.z = -0.52;
+        g.add(spire, snowTip);
+        addSnowPine(g, -15, 0, 6, 1.2);
+        addSnowPine(g, 15, 0, -5, 1.35);
+      } else if (lm.kind === 'frost_cathedral' || lm.kind === 'carved_temple' || lm.kind === 'column_ruins') {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(28, 22, 6), frostRockMat);
+        wall.position.set(0, 11, -8);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(29, 1.8, 6.8), snowMat);
+        cap.position.set(0, 22.5, -8);
+        g.add(wall, cap);
+        [-12, -5, 5, 12].forEach((cx) => {
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 18, 10), frostRockMat);
+          col.position.set(cx, 9, 4);
+          g.add(col);
+        });
+        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(2.8, 0), cyanGlowMat);
+        orb.position.set(0, 9, 0);
+        g.add(orb);
+      } else if (lm.kind === 'bridge_citadel') {
+        const keep = new THREE.Mesh(new THREE.BoxGeometry(24, 14, 20), frostRockMat);
+        keep.position.set(0, 10, -10);
+        const snowTop = new THREE.Mesh(new THREE.BoxGeometry(25, 2.2, 21), snowMat);
+        snowTop.position.set(0, 17.5, -10);
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(8, 2.4, 28), snowMat);
+        bridge.position.set(0, 4.2, 12);
+        const moat = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, 0.4, 20), iceMat);
+        moat.position.y = 0.2;
+        g.add(keep, snowTop, bridge, moat);
+      } else if (lm.kind === 'snow_mesa' || lm.kind === 'cliff_gorge' || lm.kind === 'volcano_ridge') {
+        [
+          { ox: 0, oz: 0, r: 16, h: 14 },
+          { ox: -10, oz: -8, r: 11, h: 24 },
+          { ox: 12, oz: -6, r: 10, h: 19 },
+        ].forEach((m) => {
+          const rock = new THREE.Mesh(new THREE.CylinderGeometry(m.r * 0.72, m.r, m.h, 8), frostRockMat);
+          rock.position.set(m.ox, m.h * 0.5, m.oz);
+          const cap = new THREE.Mesh(new THREE.CylinderGeometry(m.r * 0.74, m.r * 0.76, 2.0, 8), snowMat);
+          cap.position.set(m.ox, m.h + 0.6, m.oz);
+          g.add(rock, cap);
+        });
+        if (lm.kind === 'volcano_ridge') {
+          const vein = new THREE.Mesh(new THREE.OctahedronGeometry(4.2, 0), cyanGlowMat);
+          vein.position.set(-10, 27, -8);
+          g.add(vein);
+        }
+        addSnowPine(g, 0, 0, 14, 1.3);
+      }
+
+      this.addSceneObj(g);
+      this.culledLandmarks.push({ obj: g, x: lm.x, z: lm.z, maxDistSq: 780 * 780 });
+    }
+  }
+
   private buildBossCaves(outerOnly = false, region?: OuterRegionId) {
     const caveStoneMat = new THREE.MeshStandardMaterial({
       map: getRockAlbedoTexture(),
@@ -10693,72 +11500,95 @@ export class Archipelago {
 
     filteredBossCaves.forEach((cfg) => {
       if (cfg.id === 'cave_final_citadel') {
-        // 1. EXTERIOR (Image 4): Monumental Ancient Cracked Cyan-Energy Portal Gate on Coastal Cliffs!
-        const gy = Math.max(3.0, this.getGroundHeight(cfg.overworldX, cfg.overworldZ));
-        const extMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x3b424c, roughness: 0.9, flatShading: true });
-        const cyanEnergyMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
-        const deepPortalMat = new THREE.MeshBasicMaterial({ color: 0x083344, side: THREE.DoubleSide });
+        // 1. EXTERIOR (User Image 4): Towering Dark Obsidian "DEVIL" Boss Tower with glowing gold runes & cyan core!
+        const gy = Math.max(4.0, this.getGroundHeight(cfg.overworldX, cfg.overworldZ));
+        const extMat = new THREE.MeshStandardMaterial({ map: getRockAlbedoTexture(), color: 0x1f242d, roughness: 0.72, metalness: 0.32 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.48, metalness: 0.42 });
+        const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xf4f9ff, roughness: 0.65 });
+        const runeGoldMat = new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide });
+        const cyanEnergyMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.94, side: THREE.DoubleSide });
+        const crimsonGlowMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+        const deepPortalMat = new THREE.MeshBasicMaterial({ color: 0x051b2a, side: THREE.DoubleSide });
         const entGroup = new THREE.Group();
         entGroup.position.set(cfg.overworldX, gy, cfg.overworldZ);
 
-        // Wide anchored coastal stone courtyard foundation
-        const court = new THREE.Mesh(new THREE.CylinderGeometry(58, 66, 16, 36), extMat);
-        court.position.set(0, -7.8, 0);
-        court.receiveShadow = true;
-        entGroup.add(court);
+        // Snow-covered octagonal base plinth anchored deep into the peak
+        const baseCourt = new THREE.Mesh(new THREE.CylinderGeometry(52, 62, 16, 12), extMat);
+        baseCourt.position.set(0, -7.8, 0);
+        const snowApron = new THREE.Mesh(new THREE.CylinderGeometry(54, 58, 1.4, 24), snowCapMat);
+        snowApron.position.set(0, 0.2, 0);
+        entGroup.add(baseCourt, snowApron);
 
-        // Monumental twin monolith gate piers with glowing cyan lightning fissure cracks
-        [-14, 14].forEach((px, pi) => {
-          const pier = new THREE.Mesh(new THREE.BoxGeometry(14, 52, 10), extMat);
-          pier.position.set(px, 26, -12);
-          pier.castShadow = true;
-          entGroup.add(pier);
+        // Monumental towering dark monolith core (matching Image 4 silhouette!)
+        const towerLower = new THREE.Mesh(new THREE.BoxGeometry(24, 56, 20), extMat);
+        towerLower.position.set(0, 28, -8);
+        towerLower.castShadow = true;
+        const towerUpper = new THREE.Mesh(new THREE.BoxGeometry(16, 54, 14), extMat);
+        towerUpper.position.set(0, 74, -8);
+        towerUpper.castShadow = true;
+        const towerSpire = new THREE.Mesh(new THREE.BoxGeometry(8, 30, 8), trimMat);
+        towerSpire.position.set(0, 112, -8);
+        entGroup.add(towerLower, towerUpper, towerSpire);
 
-          // Glowing vertical cyan crack seam running down each monolith
-          const crack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 36, 10.4), cyanEnergyMat);
-          crack.position.set(px + (pi === 0 ? 3.5 : -3.5), 18, -12);
-          crack.rotation.z = pi === 0 ? 0.14 : -0.14;
-          entGroup.add(crack);
+        // Stepped industrial buttresses, fins & antennas
+        [-13, 13].forEach((bx, bi) => {
+          const butt = new THREE.Mesh(new THREE.BoxGeometry(7, 42 + bi * 8, 14), extMat);
+          butt.position.set(bx, 21 + bi * 4, -8);
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(2.2, 64, 12), trimMat);
+          rib.position.set(bx * 0.72, 52, -8);
+          const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.65, 24, 6), trimMat);
+          antenna.position.set(bx * 0.8, 102, -8);
+          entGroup.add(butt, rib, antenna);
         });
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(44, 10, 12), extMat);
-        crown.position.set(0, 48, -12);
-        entGroup.add(crown);
+        // Tall metal armor frame around glowing blue portal core (Image 4 middle window)
+        const coreFrame = new THREE.Mesh(new THREE.BoxGeometry(14, 22, 2.4), trimMat);
+        coreFrame.position.set(0, 34, 2.4);
+        const coreOrb = new THREE.Mesh(new THREE.OctahedronGeometry(5.6, 1), cyanEnergyMat);
+        coreOrb.position.set(0, 34, 2.8);
+        const coreSlit = new THREE.Mesh(new THREE.BoxGeometry(6.8, 16, 1.2), deepPortalMat);
+        coreSlit.position.set(0, 34, 2.3);
+        entGroup.add(coreFrame, coreSlit, coreOrb);
 
-        // Glowing tall vertical cyan portal doorway & stone staircase
-        const portalSlit = new THREE.Mesh(new THREE.PlaneGeometry(14, 42), deepPortalMat);
-        portalSlit.position.set(0, 21, -12);
-        const portalBeam = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 40), cyanEnergyMat);
-        portalBeam.position.set(0, 20, -11.6);
-        const portalRing = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.45, 10, 32), cyanEnergyMat);
-        portalRing.position.set(0, 10, -16);
+        // Iconic Glowing Golden Rune Emblem (Image 4 upper tower glyph!)
+        const runeLeft = new THREE.Mesh(new THREE.BoxGeometry(1.8, 11, 1.2), runeGoldMat);
+        runeLeft.position.set(-2.4, 78, -0.4);
+        runeLeft.rotation.z = 0.55;
+        const runeRight = new THREE.Mesh(new THREE.BoxGeometry(1.8, 11, 1.2), runeGoldMat);
+        runeRight.position.set(2.4, 78, -0.4);
+        runeRight.rotation.z = -0.55;
+        const runeTopL = new THREE.Mesh(new THREE.BoxGeometry(1.8, 8.5, 1.2), runeGoldMat);
+        runeTopL.position.set(-2.0, 86, -0.4);
+        runeTopL.rotation.z = -0.55;
+        const runeTopR = new THREE.Mesh(new THREE.BoxGeometry(1.8, 8.5, 1.2), runeGoldMat);
+        runeTopR.position.set(2.0, 86, -0.4);
+        runeTopR.rotation.z = 0.55;
+        entGroup.add(runeLeft, runeRight, runeTopL, runeTopR);
+
+        // Ground entrance doorway facing South (+Z) toward the Snow Gate approach!
+        const portalSlit = new THREE.Mesh(new THREE.PlaneGeometry(12, 20), deepPortalMat);
+        portalSlit.position.set(0, 10, 2.2);
+        const portalBeam = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 19), crimsonGlowMat);
+        portalBeam.position.set(0, 10, 2.6);
+        const portalRing = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.55, 10, 32), crimsonGlowMat);
+        portalRing.position.set(0, 10, 6.2);
         entGroup.add(portalSlit, portalBeam, portalRing);
 
-        for (let st = 0; st < 6; st++) {
-          const step = new THREE.Mesh(new THREE.BoxGeometry(22 - st * 0.8, 1.4, 3.6), extMat);
-          step.position.set(0, 0.4 + st * 0.7, -26 + st * 2.2);
-          entGroup.add(step);
-        }
+        // Towering Devil sky beacon pillar visible from far across the snow ring
+        const skyBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.4, 3.8, 220, 10, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+        );
+        skyBeam.position.set(0, 145, -8);
+        entGroup.add(skyBeam);
 
-        // Giant ancient weathered cyan-metal spheres flanking the entrance path (Image 4!)
-        [
-          { ox: -22, oz: -28, r: 4.4 },
-          { ox: -16, oz: -32, r: 2.2 },
-          { ox: 24, oz: -27, r: 3.6 },
-        ].forEach((sp) => {
-          const orb = new THREE.Mesh(
-            new THREE.SphereGeometry(sp.r, 14, 12),
-            new THREE.MeshStandardMaterial({ color: 0x1e3a5f, emissive: 0x0284c7, emissiveIntensity: 0.35, metalness: 0.65, roughness: 0.32 })
-          );
-          orb.position.set(sp.ox, sp.r * 0.75, sp.oz);
-          entGroup.add(orb);
-        });
-
-        // Solid sealed exterior monolith collisions (only front doorway prompt enters!)
-        this.registerBuildingBox({ id: 'final_ext_l', x: cfg.overworldX - 14, y: gy - 4, z: cfg.overworldZ - 12, halfW: 7, height: 56, halfD: 5.5, rotY: 0, fullHeightForAi: true });
-        this.registerBuildingBox({ id: 'final_ext_r', x: cfg.overworldX + 14, y: gy - 4, z: cfg.overworldZ - 12, halfW: 7, height: 56, halfD: 5.5, rotY: 0, fullHeightForAi: true });
-        this.registerBuildingBox({ id: 'final_ext_seal', x: cfg.overworldX, y: gy - 4, z: cfg.overworldZ - 8, halfW: 22, height: 56, halfD: 2.5, rotY: 0, fullHeightForAi: true });
-        const extLight = new THREE.PointLight(0x22d3ee, 420, 140, 1.15);
-        extLight.position.set(0, 16, -18);
+        const cIds = new Set(['final_ext_l', 'final_ext_r', 'final_ext_seal']);
+        this.registerBuildingBox({ id: 'final_ext_l', x: cfg.overworldX - 13, y: gy - 4, z: cfg.overworldZ - 8, halfW: 7, height: 112, halfD: 10, rotY: 0, fullHeightForAi: true });
+        this.registerBuildingBox({ id: 'final_ext_r', x: cfg.overworldX + 13, y: gy - 4, z: cfg.overworldZ - 8, halfW: 7, height: 112, halfD: 10, rotY: 0, fullHeightForAi: true });
+        this.registerBuildingBox({ id: 'final_ext_seal', x: cfg.overworldX, y: gy - 4, z: cfg.overworldZ - 6, halfW: 22, height: 112, halfD: 4.5, rotY: 0, fullHeightForAi: true });
+        this.bossBuildingGroups.set(cfg.id, entGroup);
+        this.bossBuildingColliderIds.set(cfg.id, cIds);
+        const extLight = new THREE.PointLight(0xef4444, 460, 160, 1.1);
+        extLight.position.set(0, 22, 8);
         entGroup.add(extLight);
         this.addSceneObj(entGroup);
 
@@ -10866,7 +11696,7 @@ export class Archipelago {
           cfg,
           x: cfg.overworldX,
           y: gy,
-          z: cfg.overworldZ - 20,
+          z: cfg.overworldZ + 12,
           exitX,
           exitY: cfg.arenaY,
           exitZ,
@@ -10906,6 +11736,11 @@ export class Archipelago {
         });
         const entGroup = new THREE.Group();
         entGroup.position.set(cfg.overworldX, gy, cfg.overworldZ);
+        this.bossBuildingGroups.set(cfg.id, entGroup);
+        this.bossBuildingColliderIds.set(
+          cfg.id,
+          new Set(['cath_ext_front_l', 'cath_ext_front_r', 'cath_ext_lintel', 'cath_ext_side_0', 'cath_ext_side_1', 'cath_ext_back', 'cath_ext_roof'])
+        );
 
         // Deep circular stone courtyard foundation anchored straight into the earth (zero floating!)
         const roundCourt = new THREE.Mesh(

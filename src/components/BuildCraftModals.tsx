@@ -68,7 +68,7 @@ interface BuildCraftModalsProps {
   onCraftWeapon: (id: WeaponId) => void;
   onCraftSphere: (tier: SphereTier, count: number) => void;
   onCraftGear: (id: CraftGearId) => void;
-  onCraftMaterial?: (kind: 'gunpowder') => void;
+  onCraftMaterial?: (kind: 'gunpowder' | 'breedingCake' | 'shockTonic' | 'guardianSeal' | 'firstAid') => void;
   onSelectWeapon?: (id: WeaponId) => void;
   onSelectSphere?: (tier: SphereTier) => void;
   onEatFoodItem?: (
@@ -83,6 +83,10 @@ interface BuildCraftModalsProps {
   onCondensePal: (targetUid: string, fodderUid: string) => void;
   onHealAll: () => void;
   onRevivePal?: (uid: string) => void;
+  onAssignBreedingParent?: (slot: 'A' | 'B', uid: string | null) => void;
+  onLoadBreedingCake?: () => void;
+  onClaimBreedingEgg?: () => void;
+  onUseShockTonic?: () => void;
   onOpenFastTravelMap?: () => void;
   onOpenCompendium?: () => void;
   onAssignCraftWorker?: (uid: string | null) => void;
@@ -103,7 +107,10 @@ const MAT_LABELS: Record<keyof Inventory, string> = {
   berries: 'Berries',
   apples: 'Crisp Apple',
   mushrooms: 'Mushroom',
-  cookedFood: 'Campfire Skewers',
+  cookedFood: 'Cooked Stove Meal',
+  breedingCake: 'Breeding Cake',
+  shockTonic: 'Shock-Insulator Tonic',
+  guardianSeal: 'Guardian Seal',
   leather: 'Leather',
   wool: 'Wool',
   aquaticFluids: 'Aquatic Beast Fluids',
@@ -189,7 +196,7 @@ interface UnifiedRecipe {
   sphereTier?: SphereTier;
   gearId?: CraftGearId;
   buildId?: BuildPieceId;
-  matKind?: 'gunpowder';
+  matKind?: 'gunpowder' | 'breedingCake' | 'shockTonic' | 'guardianSeal' | 'firstAid';
 }
 
 function CostRow({ cost, inventory, mult = 1 }: { cost: Partial<Inventory>; inventory: Inventory; mult?: number }) {
@@ -274,6 +281,10 @@ export function BuildCraftModals({
   onCondensePal,
   onHealAll,
   onRevivePal,
+  onAssignBreedingParent,
+  onLoadBreedingCake,
+  onClaimBreedingEgg,
+  onUseShockTonic,
   onOpenFastTravelMap,
   onOpenCompendium,
   onAssignCraftWorker,
@@ -419,19 +430,73 @@ export function BuildCraftModals({
         gearId: gId,
       });
     });
-    list.push({
-      key: 'mat:gunpowder',
-      category: 'weapons',
-      iconKind: 'mat:gunpowder',
-      name: 'Gunpowder (x2)',
-      subtitle: 'Ammo Material · Craft x2',
-      summary: 'Refined black powder crafted from Coal & Sulfur. Required to build Muskets, Handguns, and Assault Rifles.',
-      accentColor: '#f87171',
-      cost: { coal: 2, sulfur: 1 },
-      locked: false,
-      requiresWorkbench: true,
-      matKind: 'gunpowder',
-    });
+    list.push(
+      {
+        key: 'mat:gunpowder',
+        category: 'weapons',
+        iconKind: 'mat:gunpowder',
+        name: 'Gunpowder (x2)',
+        subtitle: 'Ammo Material · Craft x2',
+        summary: 'Refined black powder crafted from Coal & Sulfur. Required to build Muskets, Handguns, and Assault Rifles.',
+        accentColor: '#f87171',
+        cost: { coal: 2, sulfur: 1 },
+        locked: false,
+        requiresWorkbench: true,
+        matKind: 'gunpowder',
+      },
+      {
+        key: 'mat:breedingCake',
+        category: 'camp',
+        iconKind: 'mat:cookedFood',
+        name: 'Breeding Cake (x1)',
+        subtitle: 'Essential · Required for Breeding Farm',
+        summary: 'Sweet baked feast required by the 3x Breeding Farm so 2 assigned Pals sit together and lay a rare combined Egg after in-game hours.',
+        accentColor: '#f472b6',
+        cost: { berries: 5, apples: 2, mushrooms: 2, cookedFood: 1 },
+        locked: false,
+        requiresWorkbench: false,
+        matKind: 'breedingCake',
+      },
+      {
+        key: 'mat:shockTonic',
+        category: 'gear',
+        iconKind: 'mat:aetherShard',
+        name: 'Shock-Insulator Tonic (x2)',
+        subtitle: 'Anti-Electric · Blocks 3s Battery Drain',
+        summary: 'Essential vs Lv.60 Grizzbolt Guardian! Grants electric shock resistance and protects your team from 3-second battery drain.',
+        accentColor: '#facc15',
+        cost: { aetherShard: 3, berries: 4, fiber: 3 },
+        locked: false,
+        requiresWorkbench: true,
+        matKind: 'shockTonic',
+      },
+      {
+        key: 'mat:guardianSeal',
+        category: 'gear',
+        iconKind: 'mat:ingot',
+        name: 'Guardian Seal (x1)',
+        subtitle: 'Boss Key · Weakens Village Barrier',
+        summary: 'Forged from Ingots, Coal & Shards. Weakens the Amber Pine Grand Village Shield and boosts capture odds on Lv.60 Guardians.',
+        accentColor: '#38bdf8',
+        cost: { ingot: 3, coal: 4, aetherShard: 5 },
+        locked: false,
+        requiresWorkbench: true,
+        matKind: 'guardianSeal',
+      },
+      {
+        key: 'mat:firstAid',
+        category: 'camp',
+        iconKind: 'mat:firstAid',
+        name: 'First Aid Kit (x2)',
+        subtitle: 'Medical · Emergency Field Recovery',
+        summary: 'Crafted from Fiber, Berries & Cooked Meals. Essential emergency healing when away from your Kitchen Stove.',
+        accentColor: '#34d399',
+        cost: { fiber: 4, berries: 3, cookedFood: 1 },
+        locked: false,
+        requiresWorkbench: true,
+        matKind: 'firstAid',
+      }
+    );
     QUICK_KIT_IDS.forEach((pid) => {
       const bp = BUILD_PIECES.find((b) => b.id === pid);
       if (!bp) return;
@@ -1004,7 +1069,7 @@ export function BuildCraftModals({
                           : benchBlocked
                           ? 'Stand Near Crafting Bench [F]'
                           : canAfford
-                          ? `Craft +2 Gunpowder (${craftSec}s)`
+                          ? `Craft ${activeRecipe.name} (${craftSec}s)`
                           : 'Missing Materials'}
                       </button>
                     );
@@ -1071,12 +1136,101 @@ export function BuildCraftModals({
                   <button
                     type="button"
                     onClick={onHealAll}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
+                    disabled={(hud.inventory.cookedFood || 0) <= 0}
+                    title="Requires Cooked Stove Meals (cook raw food on Stove/Campfire first)"
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
-                    Heal All Beasts
+                    Feed Cooked Meals ({hud.inventory.cookedFood || 0})
                   </button>
+                  {onUseShockTonic && (hud.inventory.shockTonic || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={onUseShockTonic}
+                      className="px-3 py-1.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold text-xs cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      ⚡ Drink Shock Tonic ({hud.inventory.shockTonic})
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* 3x Breeding Farm Active Pair Control Panel */}
+              {hud.breedingFarm && (
+                <div className="bg-gradient-to-r from-pink-950/60 via-slate-950/90 to-amber-950/50 border border-pink-400/40 rounded-xl p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-pink-200">🥚 3x Breeding Farm · Live Ranch Pair</span>
+                      {hud.breedingFarm.predictedOffspringName && (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-[11px] font-bold text-cyan-200">
+                          Offspring: {hud.breedingFarm.predictedOffspringName} (2★ High-IV)
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-amber-200 font-semibold">
+                      Breeding Cakes: {hud.inventory.breedingCake || 0}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                    <select
+                      value={hud.breedingFarm.parentAUid ?? ''}
+                      onChange={(e) => onAssignBreedingParent?.('A', e.target.value || null)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-white"
+                    >
+                      <option value="">-- Select Nest A Pal --</option>
+                      {hud.pals.filter((p) => p.hp > 0).map((p) => (
+                        <option key={p.uid} value={p.uid}>
+                          Lv.{p.level} {p.nickname} ({PAL_SPECIES[p.speciesId]?.name})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={hud.breedingFarm.parentBUid ?? ''}
+                      onChange={(e) => onAssignBreedingParent?.('B', e.target.value || null)}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-xs text-white"
+                    >
+                      <option value="">-- Select Nest B Pal --</option>
+                      {hud.pals.filter((p) => p.hp > 0).map((p) => (
+                        <option key={p.uid} value={p.uid}>
+                          Lv.{p.level} {p.nickname} ({PAL_SPECIES[p.speciesId]?.name})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-2">
+                      {hud.breedingFarm.readyEggSpeciesId ? (
+                        <button
+                          type="button"
+                          onClick={onClaimBreedingEgg}
+                          className="w-full py-1.5 px-3 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs cursor-pointer"
+                        >
+                          🥚 Claim {PAL_SPECIES[hud.breedingFarm.readyEggSpeciesId]?.name} Egg!
+                        </button>
+                      ) : hud.breedingFarm.cakeLoaded ? (
+                        <div className="w-full bg-slate-900 border border-pink-400/35 rounded-lg px-2.5 py-1.5 text-[11px] text-pink-100">
+                          <div className="flex justify-between">
+                            <span>Seated &amp; Breeding...</span>
+                            <span className="font-mono-num">{hud.breedingFarm.hoursRemaining}h left</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-pink-400 to-amber-300"
+                              style={{ width: `${hud.breedingFarm.progressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onLoadBreedingCake}
+                          disabled={!hud.breedingFarm.parentAUid || !hud.breedingFarm.parentBUid}
+                          className="w-full py-1.5 px-3 rounded-lg bg-pink-500 hover:bg-pink-400 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          🍰 Load Breeding Cake (3h Clock)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                 {/* Left Column: Dynamic 4-6 Slot Party Cards */}

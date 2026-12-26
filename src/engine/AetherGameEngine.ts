@@ -38,23 +38,29 @@ import {
   BossCaveConfig,
   ActiveCraftJob,
   ActiveCookJob,
+  BreedingFarmState,
   ISLANDS,
   isIslandLocked,
   getCraftDurationSec,
   isBipedCrafterSpecies,
   getMaxActiveSquad,
+  isSnowRingUnlocked,
+  SNOW_RING_CENTER_X,
+  SNOW_RING_CENTER_Z,
+  SNOW_RING_INNER_R,
   getMaxBagWeight,
   computeBagWeight,
   getMaxPartySize,
   getPalAttackMultiplier,
   getPalXpRequired,
   calculatePalStats,
+  computeBreedingChild,
   ElementType,
   FusionChoreoId,
 } from '../types/aether';
 import { RendererRig, formatWatchTime } from './RendererRig';
 import { Archipelago } from './Archipelago';
-import { EXPLORE_CELL_SIZE, getExploreCellKey } from './worldTerrain';
+import { EXPLORE_CELL_SIZE, getExploreCellKey, getSnowRingMetrics, isSnowRingZone } from './worldTerrain';
 import { PlayerController } from './PlayerController';
 import { ActiveWorldPal, BossUltimateEvent, PalAIManager } from './PalAI';
 import { PalVisualRig, animatePalRig, createPalVisualRig } from './PalFactory';
@@ -172,6 +178,25 @@ export class AetherGameEngine {
   private nightRaidDelayTimer = 10;
   private wasOverweight = false;
   private breedingTimer = 0;
+  private breedingPair: {
+    parentAUid: string | null;
+    parentBUid: string | null;
+    cakeLoaded: boolean;
+    startGameHour: number | null;
+    elapsedGameHours: number;
+    requiredHours: number;
+    readyEggSpeciesId: PalSpeciesId | null;
+  } = {
+    parentAUid: null,
+    parentBUid: null,
+    cakeLoaded: false,
+    startGameHour: null,
+    elapsedGameHours: 0,
+    requiredHours: 3.0,
+    readyEggSpeciesId: null,
+  };
+  private lastBreedingClockHour = -1;
+  private shockImmunitySec = 0;
   private deathBeaconMesh: THREE.Group | null = null;
   private activeCraftJob: ActiveCraftJob | null = null;
   private activeCraftCost: Partial<Inventory> | null = null;
@@ -249,6 +274,8 @@ export class AetherGameEngine {
   private inGrotto = false;
   private grottoReturnPos: { x: number; y: number; z: number } | null = null;
   private activeSquadUids: string[] = [];
+  private snowColdDmgTimer = 0;
+  private snowBarrierWarnTimer = 0;
   private mountedPalUid: string | null = null;
   private mountedSpeciesId: PalSpeciesId | null = null;
   private mountedSlamTimer = 0;
@@ -1116,8 +1143,9 @@ export class AetherGameEngine {
   }
 
   private getArmorBonusHp(): number {
-    if (this.state.ownedGear.includes('metal_armor')) return 160;
-    if (this.state.ownedGear.includes('pelt_armor')) return 90;
+    if (this.state.ownedGear.includes('metal_armor')) return 160 + (this.state.ownedGear.includes('winter_boots') ? 45 : 0);
+    if (this.state.ownedGear.includes('cold_suit')) return 120 + (this.state.ownedGear.includes('winter_boots') ? 45 : 0);
+    if (this.state.ownedGear.includes('pelt_armor')) return 90 + (this.state.ownedGear.includes('winter_boots') ? 45 : 0);
     if (this.state.ownedGear.includes('cloth_armor')) return 40;
     return 0;
   }
@@ -1236,6 +1264,19 @@ export class AetherGameEngine {
     this.player.setTorchActive(this.torchActive);
     this.player.setProGlider(saved.ownedGear.includes('glider_pro'));
     this.player.setTurboSaddle(saved.ownedGear.includes('sky_saddle'));
+    this.player.setColdGearVisuals(
+      saved.ownedGear.includes('cold_suit'),
+      saved.ownedGear.includes('winter_boots')
+    );
+    this.palAI.setCompanionsColdSuit(saved.ownedGear.includes('pal_cold_suit'));
+    if (!Array.isArray(saved.defeatedBossGuardians)) {
+      saved.defeatedBossGuardians = [];
+    }
+    const defCaves = saved.defeatedBossCaves ?? [];
+    for (const cId of defCaves) {
+      this.world.setBossBuildingDefeated(cId, true);
+    }
+    this.world.setSnowGateUnlocked(isSnowRingUnlocked(defCaves));
     this.player.applyAppearance(saved.appearance);
     this.player.mountedMode = null;
     this.player.maxMountJumps = 1;
@@ -2064,7 +2105,7 @@ export class AetherGameEngine {
     this.player.cameraYaw = 0;
     this.player.yaw = Math.PI;
     this.player.snapCamera(this.rig.camera, this.world, this.baseBuilder, this.physics);
-    this.palAI.spawnBossCaveEncounter(cfg);
+    this.palAI.spawnBossCaveEncounter(cfg, new Set(this.state.defeatedBossGuardians ?? []));
     if (this.activeSquadUids.length > 0) {
       this.palAI.syncCompanions([], this.player.position);
       this.syncActiveSquadToAI();
@@ -2205,6 +2246,7 @@ export class AetherGameEngine {
       .slice(0, maxSquad);
     const activePals = this.activeSquadUids.map((uid) => partyMap.get(uid)!);
     this.palAI.syncCompanions(activePals, this.player.position);
+    this.palAI.setCompanionsColdSuit(this.state.ownedGear.includes('pal_cold_suit'));
   }
 
   public isNearWorkbench(): boolean {
@@ -2652,12 +2694,35 @@ export class AetherGameEngine {
       }
       this.player.setProGlider(this.state.ownedGear.includes('glider_pro'));
       this.player.setTurboSaddle(this.state.ownedGear.includes('sky_saddle'));
+      this.player.setColdGearVisuals(
+        this.state.ownedGear.includes('cold_suit'),
+        this.state.ownedGear.includes('winter_boots')
+      );
+      this.palAI.setCompanionsColdSuit(this.state.ownedGear.includes('pal_cold_suit'));
       this.grantXp(25);
       this.showBanner(`Finished Crafting ${job.label}!`);
-    } else if (job.kind === 'material' && job.itemId === 'gunpowder') {
-      this.state.inventory.gunpowder += job.count;
-      this.pushLoot(`+${job.count} Gunpowder`);
-      this.showBanner(`Finished Crafting +${job.count} Gunpowder!`);
+    } else if (job.kind === 'material') {
+      if (job.itemId === 'gunpowder') {
+        this.state.inventory.gunpowder += job.count;
+        this.pushLoot(`+${job.count} Gunpowder`);
+        this.showBanner(`Finished Crafting +${job.count} Gunpowder!`);
+      } else if (job.itemId === 'breedingCake') {
+        this.state.inventory.breedingCake = (this.state.inventory.breedingCake || 0) + job.count;
+        this.pushLoot(`+${job.count} Breeding Cake`);
+        this.showBanner(`Baked +${job.count} Breeding Cake! Load it into your Breeding Farm to pair 2 Pals!`);
+      } else if (job.itemId === 'shockTonic') {
+        this.state.inventory.shockTonic = (this.state.inventory.shockTonic || 0) + job.count;
+        this.pushLoot(`+${job.count} Shock-Insulator Tonic`);
+        this.showBanner(`Crafted +${job.count} Shock-Insulator Tonic (blocks Lv.60 Electric Shock & Battery Drain)!`);
+      } else if (job.itemId === 'guardianSeal') {
+        this.state.inventory.guardianSeal = (this.state.inventory.guardianSeal || 0) + job.count;
+        this.pushLoot(`+${job.count} Guardian Seal`);
+        this.showBanner(`Forged +${job.count} Guardian Seal (weakens Village Barrier & boosts Boss capture)!`);
+      } else if (job.itemId === 'firstAid') {
+        this.state.inventory.firstAid = (this.state.inventory.firstAid || 0) + job.count;
+        this.pushLoot(`+${job.count} First Aid Kit`);
+        this.showBanner(`Crafted +${job.count} First Aid Kit!`);
+      }
     }
 
     soundFX.playBuild();
@@ -2731,7 +2796,7 @@ export class AetherGameEngine {
     return this.startTimedCraftJob('gear', id, spec.name, 1, spec.cost);
   }
 
-  public craftMaterial(kind: 'gunpowder'): boolean {
+  public craftMaterial(kind: 'gunpowder' | 'breedingCake' | 'shockTonic' | 'guardianSeal' | 'firstAid'): boolean {
     if (kind === 'gunpowder') {
       if (!this.isNearWorkbench()) {
         this.showBanner('Stand near a built Crafting Bench [F] to craft Gunpowder!');
@@ -2743,6 +2808,57 @@ export class AetherGameEngine {
         return false;
       }
       return this.startTimedCraftJob('material', 'gunpowder', '2x Gunpowder', 2, cost);
+    }
+    if (kind === 'breedingCake') {
+      const hasStove =
+        this.baseBuilder.getStationsByKind('kitchen_stove').length > 0 ||
+        this.baseBuilder.getStationsByKind('campfire').length > 0;
+      if (!hasStove) {
+        this.showBanner('Build a Kitchen Stove or Campfire [B] to bake Breeding Cake!');
+        return false;
+      }
+      const cost: Partial<Inventory> = { berries: 5, apples: 2, mushrooms: 2, cookedFood: 1 };
+      if (!this.baseBuilder.canAfford(cost, this.state.inventory)) {
+        this.showBanner('Need 5 Berries, 2 Apples, 2 Mushrooms & 1 Cooked Meal to bake a Breeding Cake!');
+        return false;
+      }
+      return this.startTimedCraftJob('material', 'breedingCake', '1x Breeding Cake', 1, cost);
+    }
+    if (kind === 'shockTonic') {
+      if (!this.isNearWorkbench()) {
+        this.showBanner('Stand near a built Crafting Bench [F] to brew Shock-Insulator Tonic!');
+        return false;
+      }
+      const cost: Partial<Inventory> = { aetherShard: 3, berries: 4, fiber: 3 };
+      if (!this.baseBuilder.canAfford(cost, this.state.inventory)) {
+        this.showBanner('Need 3 Aether Shards, 4 Berries & 3 Fiber for Shock-Insulator Tonic!');
+        return false;
+      }
+      return this.startTimedCraftJob('material', 'shockTonic', '2x Shock-Insulator Tonic', 2, cost);
+    }
+    if (kind === 'guardianSeal') {
+      if (!this.isNearWorkbench()) {
+        this.showBanner('Stand near a built Crafting Bench [F] to forge a Guardian Seal!');
+        return false;
+      }
+      const cost: Partial<Inventory> = { ingot: 3, coal: 4, aetherShard: 5 };
+      if (!this.baseBuilder.canAfford(cost, this.state.inventory)) {
+        this.showBanner('Need 3 Ingots, 4 Coal & 5 Aether Shards to forge a Guardian Seal!');
+        return false;
+      }
+      return this.startTimedCraftJob('material', 'guardianSeal', '1x Guardian Seal', 1, cost);
+    }
+    if (kind === 'firstAid') {
+      if (!this.isNearWorkbench()) {
+        this.showBanner('Stand near a built Crafting Bench [F] to craft First Aid Kits!');
+        return false;
+      }
+      const cost: Partial<Inventory> = { fiber: 4, berries: 3, cookedFood: 1 };
+      if (!this.baseBuilder.canAfford(cost, this.state.inventory)) {
+        this.showBanner('Need 4 Fiber, 3 Berries & 1 Cooked Meal to craft a First Aid Kit!');
+        return false;
+      }
+      return this.startTimedCraftJob('material', 'firstAid', '2x First Aid Kit', 2, cost);
     }
     return false;
   }
@@ -2772,11 +2888,37 @@ export class AetherGameEngine {
     return true;
   }
 
-  public advanceGuideConversation(action: 'next' | 'yes' | 'no' | 'accept_trade' | 'another' | 'close') {
+  public advanceGuideConversation(
+    action: 'next' | 'yes' | 'no' | 'accept_trade' | 'buy_gold' | 'accept_hospitality' | 'another' | 'close'
+  ) {
     const g = this.activeGuide;
     if (!g) return;
     if (action === 'close') {
       this.dismissGuide();
+      return;
+    }
+
+    if (action === 'accept_hospitality' && g.isHospitalityHost) {
+      const npc = this.world.guideNpcs.find((n) => n.id === g.id);
+      if (npc?.homePos) {
+        this.dismountCompanion(true);
+        this.player.position.set(npc.homePos.x, npc.homePos.y, npc.homePos.z);
+        this.player.posture = 'sit';
+        this.player.snapPosture('sit');
+        this.state.posture = 'sit';
+      }
+      this.player.triggerEatAnim();
+      this.playerHp = this.playerMaxHp;
+      this.state.playerHunger = 100;
+      this.state.inventory.cookedFood = (this.state.inventory.cookedFood || 0) + 2;
+      g.hospitalityServed = true;
+      g.step = 'completed';
+      soundFX.playLevelUp();
+      const meal = g.hospitalityMealName ?? 'Hot Village Feast';
+      this.pushLoot(`🍽️ Ate ${meal} (+100% HP/Food, +2 Cooked Meals!)`);
+      this.showBanner(`${g.name} seated you inside their home and served ${meal}! (+100% HP & Food, +2 Cooked Meals)`);
+      this.persistState();
+      this.emitHudSnapshot();
       return;
     }
 
@@ -2809,22 +2951,76 @@ export class AetherGameEngine {
     } else if (g.step === 'agree') {
       if (action === 'no') {
         g.step = 'declined';
-      } else if (action === 'accept_trade' && offer) {
-        const avail = this.state.inventory[offer.costItem] || 0;
-        if (avail < offer.costQty) {
-          soundFX.playCaptureFail();
-          this.showBanner(`Need ${offer.costQty}x ${offer.costLabel} (have ${avail}).`);
-          this.emitHudSnapshot();
-          return;
+      } else if ((action === 'accept_trade' || action === 'buy_gold') && offer) {
+        if (action === 'buy_gold') {
+          const price = offer.goldPrice ?? 150;
+          const goldAvail = this.state.inventory.gold || 0;
+          if (goldAvail < price) {
+            soundFX.playCaptureFail();
+            this.showBanner(`Need ${price} Gold (have ${goldAvail}).`);
+            this.emitHudSnapshot();
+            return;
+          }
+          this.state.inventory.gold = goldAvail - price;
+        } else {
+          const avail = this.state.inventory[offer.costItem] || 0;
+          if (avail < offer.costQty) {
+            soundFX.playCaptureFail();
+            this.showBanner(`Need ${offer.costQty}x ${offer.costLabel} (have ${avail}).`);
+            this.emitHudSnapshot();
+            return;
+          }
+          this.state.inventory[offer.costItem] = avail - offer.costQty;
         }
-        this.state.inventory[offer.costItem] = avail - offer.costQty;
-        this.state.inventory[offer.productItem] =
-          (this.state.inventory[offer.productItem] || 0) + offer.productQty;
-        soundFX.playCaptureSuccess();
-        this.pushLoot(`+${offer.productQty} ${offer.productLabel} (-${offer.costQty} ${offer.costLabel})`);
-        this.showBanner(
-          `Traded ${offer.costQty}x ${offer.costLabel} for ${offer.productQty}x ${offer.productLabel}!`
-        );
+
+        if (offer.palSpeciesId && PAL_SPECIES[offer.palSpeciesId]) {
+          const sp = PAL_SPECIES[offer.palSpeciesId];
+          const lv = offer.palLevel ?? 15;
+          const { slot } = this.assignNewPalSlot(lv);
+          const passives = rollPalPassives(offer.palSpeciesId, 2);
+          const ivHp = 60 + Math.floor(Math.random() * 41);
+          const ivAtk = 60 + Math.floor(Math.random() * 41);
+          const ivDef = 60 + Math.floor(Math.random() * 41);
+          const stats = calculatePalStats(sp, lv, Math.round((ivHp + ivAtk + ivDef) / 3), offer.isRare ? 2 : 1);
+          const maxEnergy = Math.round(120 + lv * 5 + stats.attack * 0.6);
+          const boughtPal: PalInstance = {
+            uid: `shop_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+            speciesId: offer.palSpeciesId,
+            nickname: sp.name,
+            level: lv,
+            xp: 0,
+            stars: offer.isRare ? 2 : 1,
+            hp: stats.hp,
+            maxHp: stats.hp,
+            attack: stats.attack,
+            defense: stats.defense,
+            ivHp,
+            ivAtk,
+            ivDef,
+            statueLevel: 0,
+            trustLevel: 1,
+            isAlpha: false,
+            isCapturedBoss: Boolean(offer.isRare || offer.palSpeciesId === 'grizzbolt'),
+            slot,
+            sanity: 100,
+            hunger: 100,
+            energy: maxEnergy,
+            maxEnergy,
+            passives,
+          };
+          this.state.pals.push(boughtPal);
+          this.state.paldeckCaught[offer.palSpeciesId] = (this.state.paldeckCaught[offer.palSpeciesId] || 0) + 1;
+          soundFX.playCaptureSuccess();
+          this.pushLoot(`✨ Bought Lv.${lv} ${sp.name} -> ${slot.toUpperCase()}!`);
+          this.showBanner(`Purchased Lv.${lv} ${sp.name} (keeps all 20-30 special skills!) -> Added to ${slot.toUpperCase()}!`);
+        } else {
+          this.state.inventory[offer.productItem] =
+            (this.state.inventory[offer.productItem] || 0) + offer.productQty;
+          soundFX.playCaptureSuccess();
+          const paidStr = action === 'buy_gold' ? `${offer.goldPrice ?? 150} Gold` : `${offer.costQty}x ${offer.costLabel}`;
+          this.pushLoot(`+${offer.productQty} ${offer.productLabel} (-${paidStr})`);
+          this.showBanner(`Purchased ${offer.productQty}x ${offer.productLabel} for ${paidStr}!`);
+        }
         this.persistState();
         g.step = 'completed';
       }
@@ -3498,40 +3694,14 @@ export class AetherGameEngine {
   }
 
   private getTotalFoodCount(): number {
-    return (
-      (this.state.inventory.lamballMutton || 0) +
-      (this.state.inventory.chikipiPoultry || 0) +
-      (this.state.inventory.cookedFood || 0) +
-      (this.state.inventory.apples || 0) +
-      (this.state.inventory.mushrooms || 0) +
-      (this.state.inventory.berries || 0)
-    );
+    // ONLY cooked meals from the Cooking Stove / Campfire can be eaten! Raw ingredients must be cooked first.
+    return this.state.inventory.cookedFood || 0;
   }
 
   private consumeOneFood(): { label: string; hpBoost: number; satietyBoost: number } | null {
-    if ((this.state.inventory.lamballMutton || 0) > 0) {
-      this.state.inventory.lamballMutton -= 1;
-      return { label: 'Lamball Mutton', hpBoost: 55, satietyBoost: 60 };
-    }
-    if ((this.state.inventory.chikipiPoultry || 0) > 0) {
-      this.state.inventory.chikipiPoultry -= 1;
-      return { label: 'Chikipi Poultry', hpBoost: 30, satietyBoost: 40 };
-    }
     if ((this.state.inventory.cookedFood || 0) > 0) {
       this.state.inventory.cookedFood -= 1;
-      return { label: 'Campfire Skewer', hpBoost: 45, satietyBoost: 60 };
-    }
-    if ((this.state.inventory.apples || 0) > 0) {
-      this.state.inventory.apples -= 1;
-      return { label: 'Crisp Apple', hpBoost: 25, satietyBoost: 42 };
-    }
-    if ((this.state.inventory.mushrooms || 0) > 0) {
-      this.state.inventory.mushrooms -= 1;
-      return { label: 'Forest Mushroom', hpBoost: 25, satietyBoost: 40 };
-    }
-    if ((this.state.inventory.berries || 0) > 0) {
-      this.state.inventory.berries -= 1;
-      return { label: 'Fresh Berry', hpBoost: 15, satietyBoost: 35 };
+      return { label: 'Cooked Stove Meal', hpBoost: 60, satietyBoost: 72 };
     }
     return null;
   }
@@ -3638,20 +3808,18 @@ export class AetherGameEngine {
   public eatFoodItem(
     kind: 'berries' | 'apples' | 'mushrooms' | 'cookedFood' | 'lamballMutton' | 'chikipiPoultry'
   ): boolean {
-    if ((this.state.inventory[kind] || 0) <= 0) return false;
-    const stats =
-      kind === 'lamballMutton'
-        ? { label: 'Lamball Mutton', hpBoost: 55, satietyBoost: 60 }
-        : kind === 'chikipiPoultry'
-        ? { label: 'Chikipi Poultry', hpBoost: 30, satietyBoost: 40 }
-        : kind === 'cookedFood'
-        ? { label: 'Campfire Skewer', hpBoost: 45, satietyBoost: 60 }
-        : kind === 'apples'
-        ? { label: 'Crisp Apple', hpBoost: 25, satietyBoost: 42 }
-        : kind === 'mushrooms'
-        ? { label: 'Forest Mushroom', hpBoost: 25, satietyBoost: 40 }
-        : { label: 'Fresh Berry', hpBoost: 15, satietyBoost: 35 };
-    this.state.inventory[kind] -= 1;
+    if (kind !== 'cookedFood') {
+      soundFX.playCaptureFail();
+      this.showBanner('Raw ingredients cannot be eaten! Cook them on your Kitchen Stove or Campfire [F] first!');
+      this.emitHudSnapshot();
+      return false;
+    }
+    if ((this.state.inventory.cookedFood || 0) <= 0) {
+      this.showBanner('No Cooked Meals left! Cook raw berries, mushrooms, apples, or meat at your Stove!');
+      return false;
+    }
+    const stats = { label: 'Cooked Stove Meal', hpBoost: 60, satietyBoost: 72 };
+    this.state.inventory.cookedFood -= 1;
     this.player.triggerEatAnim();
     this.playerHp = Math.min(this.playerMaxHp, this.playerHp + stats.hpBoost);
     this.state.playerHunger = Math.min(100, this.state.playerHunger + stats.satietyBoost);
@@ -3727,9 +3895,10 @@ export class AetherGameEngine {
     let totalDropped = 0;
 
     for (const k of bagKeys) {
-      const amt = Math.floor(this.state.inventory[k] * 0.5);
+      const cur = this.state.inventory[k] ?? 0;
+      const amt = Math.floor(cur * 0.5);
       if (amt > 0) {
-        this.state.inventory[k] -= amt;
+        this.state.inventory[k] = cur - amt;
         bag[k] = amt;
         totalDropped += amt;
       }
@@ -3815,8 +3984,186 @@ export class AetherGameEngine {
     this.emitHudSnapshot();
   }
 
+  public assignBreedingParent(slot: 'A' | 'B', palUid: string | null) {
+    const farms = this.baseBuilder.getStationsByKind('breeding_farm');
+    if (farms.length === 0) {
+      this.showBanner('Build a 3x Breeding Farm [B] in your camp first!');
+      return;
+    }
+    if (palUid) {
+      const pal = this.state.pals.find((p) => p.uid === palUid);
+      if (!pal || pal.hp <= 0) {
+        this.showBanner('Only healthy Pals can be assigned to the Breeding Farm!');
+        return;
+      }
+      // Move assigned parent into base so it physically walks to the 3x Breeding Farm and sits in its nest!
+      if (pal.slot !== 'base') {
+        pal.slot = 'base';
+      }
+      if (slot === 'A') {
+        if (this.breedingPair.parentBUid === palUid) this.breedingPair.parentBUid = null;
+        this.breedingPair.parentAUid = palUid;
+      } else {
+        if (this.breedingPair.parentAUid === palUid) this.breedingPair.parentAUid = null;
+        this.breedingPair.parentBUid = palUid;
+      }
+      const workers = this.state.pals.filter((p) => p.slot === 'base');
+      this.palAI.syncBaseWorkers(workers, this.baseBuilder.getPalboxPos());
+      this.palAI.setBreedingAssignment(
+        { x: farms[0].x, y: farms[0].y, z: farms[0].z },
+        this.breedingPair.parentAUid,
+        this.breedingPair.parentBUid
+      );
+      soundFX.playUiClick();
+      this.showBanner(`${pal.nickname} is walking to Breeding Nest ${slot} to sit down!`);
+    } else {
+      if (slot === 'A') this.breedingPair.parentAUid = null;
+      else this.breedingPair.parentBUid = null;
+      this.palAI.setBreedingAssignment(
+        { x: farms[0].x, y: farms[0].y, z: farms[0].z },
+        this.breedingPair.parentAUid,
+        this.breedingPair.parentBUid
+      );
+    }
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public loadBreedingCake() {
+    if (!this.breedingPair.parentAUid || !this.breedingPair.parentBUid) {
+      this.showBanner('Assign both Parent A and Parent B to the Breeding Farm first!');
+      return;
+    }
+    if (this.breedingPair.cakeLoaded) {
+      this.showBanner('Breeding Cake is already loaded! Wait for the in-game clock hours to finish.');
+      return;
+    }
+    if ((this.state.inventory.breedingCake || 0) <= 0) {
+      soundFX.playCaptureFail();
+      this.showBanner('Need 1x Breeding Cake! Craft/Bake it in Craft [C] -> Camp using Berries, Apples, Mushrooms & Cooked Meal!');
+      return;
+    }
+    this.state.inventory.breedingCake = (this.state.inventory.breedingCake || 0) - 1;
+    this.breedingPair.cakeLoaded = true;
+    this.breedingPair.startGameHour = this.state.gameHourFloat;
+    this.breedingPair.elapsedGameHours = 0;
+    this.breedingPair.readyEggSpeciesId = null;
+    soundFX.playHarvest();
+    this.showBanner('Loaded Breeding Cake! Both seated Pals will produce a rare Bred Egg in 3 in-game clock hours!');
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public claimBreedingEgg() {
+    const speciesId = this.breedingPair.readyEggSpeciesId;
+    if (!speciesId) return;
+    const spec = PAL_SPECIES[speciesId];
+    const pA = this.state.pals.find((p) => p.uid === this.breedingPair.parentAUid);
+    const pB = this.state.pals.find((p) => p.uid === this.breedingPair.parentBUid);
+    const inheritedLv = Math.max(12, Math.min(45, Math.round(((pA?.level ?? 10) + (pB?.level ?? 10)) * 0.65)));
+    const { slot } = this.assignNewPalSlot(inheritedLv);
+    const passives = rollPalPassives(speciesId, 3);
+    const ivHp = Math.min(100, 75 + Math.floor(Math.random() * 26));
+    const ivAtk = Math.min(100, 75 + Math.floor(Math.random() * 26));
+    const ivDef = Math.min(100, 75 + Math.floor(Math.random() * 26));
+    const stats = calculatePalStats(spec, inheritedLv, Math.round((ivHp + ivAtk + ivDef) / 3), 2);
+    const maxEnergy = Math.round((120 + inheritedLv * 5 + stats.attack * 0.6) * 1.4);
+    const bredPal: PalInstance = {
+      uid: `bred_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      speciesId,
+      nickname: `Bred ${spec.name}`,
+      level: inheritedLv,
+      xp: 0,
+      stars: 2,
+      hp: stats.hp,
+      maxHp: stats.hp,
+      attack: stats.attack,
+      defense: stats.defense,
+      ivHp,
+      ivAtk,
+      ivDef,
+      statueLevel: 0,
+      trustLevel: 1,
+      isAlpha: false,
+      isCapturedBoss: inheritedLv >= 25,
+      slot,
+      sanity: 100,
+      hunger: 100,
+      energy: maxEnergy,
+      maxEnergy,
+      passives,
+    };
+    this.state.pals.push(bredPal);
+    this.state.paldeckCaught[speciesId] = (this.state.paldeckCaught[speciesId] || 0) + 1;
+    this.breedingPair.readyEggSpeciesId = null;
+    this.breedingPair.elapsedGameHours = 0;
+    this.grantXp(160);
+    soundFX.playCaptureSuccess();
+    this.pushLoot(`🥚 Hatched ${bredPal.nickname} (Lv.${inheritedLv}, 2★ High-IV)!`);
+    this.showBanner(`Hatched ${bredPal.nickname} (Lv.${inheritedLv}, 2★ High-IV) -> Added to ${slot.toUpperCase()}!`);
+    this.persistState();
+    this.emitHudSnapshot();
+  }
+
+  public useShockTonic(): boolean {
+    if ((this.state.inventory.shockTonic || 0) <= 0) {
+      this.showBanner('No Shock-Insulator Tonic! Craft it at your Crafting Bench [C].');
+      return false;
+    }
+    this.state.inventory.shockTonic = (this.state.inventory.shockTonic || 0) - 1;
+    this.shockImmunitySec = 45;
+    soundFX.playLevelUp();
+    this.showBanner('Drank Shock-Insulator Tonic! 45s Electric Shock & Battery-Drain Resistance active!');
+    this.persistState();
+    this.emitHudSnapshot();
+    return true;
+  }
+
   public reviveAllAndHeal() {
-    this.respawnAtTarget('palbox');
+    // No free instant heal! Every injured, hungry, or KO Pal requires a Cooked Meal prepared on the Stove/Campfire!
+    const needy = this.state.pals.filter(
+      (p) => (p.slot === 'party' || p.slot === 'base') && (p.hp < p.maxHp || (p.hunger ?? 100) < 92)
+    );
+    if (needy.length === 0) {
+      this.showBanner('All your party & base Pals are already healthy and full!');
+      return;
+    }
+    const cookedAvail = this.state.inventory.cookedFood || 0;
+    if (cookedAvail <= 0) {
+      soundFX.playCaptureFail();
+      this.showBanner('No Cooked Meals! Cook raw Berries, Apples, Mushrooms or Meat on your Stove/Campfire first!');
+      this.emitHudSnapshot();
+      return;
+    }
+    let fed = 0;
+    for (const pal of needy) {
+      if ((this.state.inventory.cookedFood || 0) <= 0) break;
+      this.state.inventory.cookedFood -= 1;
+      const isKo = pal.hp <= 0;
+      if (isKo) {
+        pal.hp = Math.max(1, Math.round(pal.maxHp * 0.45));
+        pal.pendingHealHp = Math.max(0, pal.maxHp - pal.hp);
+        pal.healTotalSec = 10;
+        pal.healTimerSec = 10;
+        pal.reviveTimerSec = undefined;
+      } else {
+        const missing = Math.max(0, pal.maxHp - pal.hp);
+        pal.hp = Math.min(pal.maxHp, pal.hp + Math.round(missing * 0.75));
+      }
+      pal.hunger = Math.min(100, (pal.hunger ?? 70) + 75);
+      pal.sanity = Math.min(100, (pal.sanity ?? 80) + 35);
+      this.palAI.syncCompanionStats(pal);
+      fed++;
+    }
+    if (this.activeSquadUids.length > 0) this.syncActiveSquadToAI();
+    soundFX.playHarvest();
+    this.showBanner(
+      fed < needy.length
+        ? `Fed ${fed}/${needy.length} Pals with Cooked Meals (ran out of meals — cook more on your Stove!).`
+        : `Fed & healed ${fed} Pals using ${fed}x Cooked Stove Meals!`
+    );
+    this.persistState();
+    this.emitHudSnapshot();
   }
 
   public resetSave() {
@@ -5159,6 +5506,8 @@ export class AetherGameEngine {
           villageName: npc.villageName,
           personality: npc.personality,
           isMerchant,
+          isHospitalityHost: npc.isHospitalityHost,
+          hospitalityMealName: npc.hospitalityMealName,
           step: 'greeting',
           greetingLine: npc.greetingLine ?? `Greetings, traveler! I'm ${npc.name}.`,
           conversationLine: npc.conversationLine ?? npc.dialogue,
@@ -5309,64 +5658,78 @@ export class AetherGameEngine {
     this.emitHudSnapshot();
   }
 
+  private handleBossGuardianCleared(pal: ActiveWorldPal) {
+    if (!pal.isBossCaveGuardian || !this.activeBossCave) return;
+    const guardians = new Set(this.state.defeatedBossGuardians ?? []);
+    if (pal.guardianKey) {
+      guardians.add(pal.guardianKey);
+      this.state.defeatedBossGuardians = Array.from(guardians);
+    }
+
+    // Phased Final Citadel Boss Progression ("Devil"):
+    if (this.activeBossCave.id === 'cave_final_citadel') {
+      const phase1Alive = this.palAI.worldPals.some(
+        (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.finalBossPhase === 1 && !w.isDead && w.hp > 0
+      );
+      const phase2Exists = this.palAI.worldPals.some(
+        (w) => w.isBossCaveGuardian && w.finalBossPhase === 2
+      );
+      const phase2Alive = this.palAI.worldPals.some(
+        (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.finalBossPhase === 2 && !w.isDead && w.hp > 0
+      );
+      const goldBoss = this.palAI.worldPals.find(
+        (w) => w.isBossCaveGuardian && w.finalBossPhase === 3
+      );
+      if (pal.finalBossPhase === 1 && !phase1Alive && !phase2Exists && !guardians.has('cave_final_citadel:red')) {
+        this.palAI.spawnFinalBossPhase2(this.activeBossCave);
+        this.cameraShakeTimer = 0.55;
+        soundFX.playShrineDiscover();
+        this.showBanner('PHASE 2: Red Lv.65 CRIMSON TEMPEST DRAGON descends from the sky inside Devil Citadel!');
+        this.persistState();
+        return;
+      }
+      if (pal.finalBossPhase === 2 && !phase2Alive && goldBoss && goldBoss.throneLocked) {
+        this.palAI.awakenFinalGoldGodBoss(this.activeBossCave);
+        this.cameraShakeTimer = 0.7;
+        soundFX.playLevelUp();
+        this.showBanner('FINAL PHASE: Lv.70 GOLDEN GOD BOSS rises from the Golden Throne!');
+        this.persistState();
+        return;
+      }
+    }
+
+    const othersAlive = this.palAI.worldPals.some(
+      (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.isAlpha && !w.isDead && w.hp > 0
+    );
+    if (!othersAlive) {
+      const defeated = this.state.defeatedBossCaves ?? [];
+      const updated = defeated.includes(this.activeBossCave.id)
+        ? defeated
+        : [...defeated, this.activeBossCave.id];
+      this.state.defeatedBossCaves = updated;
+      // Remove the entire boss castle/tower from the 3D world permanently!
+      this.world.setBossBuildingDefeated(this.activeBossCave.id, true);
+      if (this.activeBossCave.id === 'cave_final_citadel') {
+        this.grantXp(1500);
+        this.state.inventory.aetherShard += 25;
+        this.state.inventory.spheresUltra = (this.state.inventory.spheresUltra ?? 0) + 5;
+        this.showBanner('DEVIL CITADEL CONQUERED & VANISHED! Claimed the SECOND-WORLD PORTAL KEY! (+1500 XP)');
+      } else if (this.activeBossCave.id === 'cave_cathedral') {
+        this.grantXp(450);
+        this.world.setSnowGateUnlocked(true);
+        this.showBanner('Second-Last Guardians Defeated! The Cathedral vanished & the SNOW RING CONTINENT is now UNLOCKED!');
+      } else if (updated.includes('cave_anubis') && updated.includes('cave_mammorest')) {
+        this.showBanner('Green Haven Bosses Defeated! New Islands Unlocked on World Map [M]!');
+      }
+    }
+  }
+
   private onWildPalDefeated(pal: ActiveWorldPal) {
     const xpGain = pal.isAlpha ? 140 : 28 + pal.level * 3;
     this.grantXp(xpGain);
     this.grantCompanionXp(pal.isAlpha ? 110 : 24 + pal.level * 3);
     if (pal.isBossCaveGuardian && pal.isAlpha && this.activeBossCave) {
-      // Phased Final Citadel Boss Progression:
-      // Phase 1 (Blue Lv.60 + Green Lv.60) -> Phase 2 (Red Lv.65 drops from air!) -> Phase 3 (Golden Lv.70 God Boss awakens from throne!)
-      if (this.activeBossCave.id === 'cave_final_citadel') {
-        const phase1Alive = this.palAI.worldPals.some(
-          (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.finalBossPhase === 1 && !w.isDead && w.hp > 0
-        );
-        const phase2Exists = this.palAI.worldPals.some(
-          (w) => w.isBossCaveGuardian && w.finalBossPhase === 2
-        );
-        const phase2Alive = this.palAI.worldPals.some(
-          (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.finalBossPhase === 2 && !w.isDead && w.hp > 0
-        );
-        const goldBoss = this.palAI.worldPals.find(
-          (w) => w.isBossCaveGuardian && w.finalBossPhase === 3
-        );
-        if (pal.finalBossPhase === 1 && !phase1Alive && !phase2Exists) {
-          this.palAI.spawnFinalBossPhase2(this.activeBossCave);
-          this.cameraShakeTimer = 0.55;
-          soundFX.playShrineDiscover();
-          this.showBanner('PHASE 2: Red Lv.65 CRIMSON TEMPEST DRAGON descends from the sky inside the hall!');
-          this.persistState();
-          return;
-        }
-        if (pal.finalBossPhase === 2 && !phase2Alive && goldBoss && goldBoss.throneLocked) {
-          this.palAI.awakenFinalGoldGodBoss(this.activeBossCave);
-          this.cameraShakeTimer = 0.7;
-          soundFX.playLevelUp();
-          this.showBanner('FINAL PHASE: Lv.70 GOLDEN GOD BOSS rises from the Golden Throne!');
-          this.persistState();
-          return;
-        }
-      }
-      const othersAlive = this.palAI.worldPals.some(
-        (w) => w.uid !== pal.uid && w.isBossCaveGuardian && w.isAlpha && !w.isDead && w.hp > 0
-      );
-      if (!othersAlive) {
-        const defeated = this.state.defeatedBossCaves ?? [];
-        const updated = defeated.includes(this.activeBossCave.id)
-          ? defeated
-          : [...defeated, this.activeBossCave.id];
-        this.state.defeatedBossCaves = updated;
-        if (this.activeBossCave.id === 'cave_final_citadel') {
-          this.grantXp(1500);
-          this.state.inventory.aetherShard += 25;
-          this.state.inventory.spheresUltra = (this.state.inventory.spheresUltra ?? 0) + 5;
-          this.showBanner('FINAL CITADEL CONQUERED! Claimed the SECOND-WORLD PORTAL KEY! (+1500 XP, +25 Shards, +5 Ultra Orbs)');
-        } else if (this.activeBossCave.id === 'cave_cathedral') {
-          this.grantXp(450);
-          this.showBanner('Obsidian Cathedral Cleared! Both Second-Last Guardians Defeated! (+450 XP)');
-        } else if (updated.includes('cave_anubis') && updated.includes('cave_mammorest')) {
-          this.showBanner('Green Haven Bosses Defeated! New Islands Unlocked on World Map [M]!');
-        }
-      }
+      this.handleBossGuardianCleared(pal);
     }
     if (pal.isAlpha) {
       this.showBanner(`Alpha ${PAL_SPECIES[pal.speciesId].name} Defeated! (+${xpGain} XP)`);
@@ -5402,6 +5765,7 @@ export class AetherGameEngine {
         this.activeSquadUids.splice(sqIdx, 1);
         const activePals = this.state.pals.filter((p) => this.activeSquadUids.includes(p.uid));
         this.palAI.syncCompanions(activePals, this.player.position);
+    this.palAI.setCompanionsColdSuit(this.state.ownedGear.includes('pal_cold_suit'));
       }
       return { slot: 'party', replacedName: lowest.nickname };
     }
@@ -5481,6 +5845,9 @@ export class AetherGameEngine {
       passives,
     };
 
+    if (pal.isBossCaveGuardian && pal.isAlpha && this.activeBossCave) {
+      this.handleBossGuardianCleared(pal);
+    }
     const isFirstSpeciesCatch = (this.state.paldeckCaught[pal.speciesId] || 0) === 0;
     this.state.pals.push(newPal);
     this.state.paldeckCaught[pal.speciesId] = (this.state.paldeckCaught[pal.speciesId] || 0) + 1;
@@ -5888,7 +6255,9 @@ export class AetherGameEngine {
           const seatY = this.palAI.getMountedSeatHeight(this.mountedPalUid);
           if (seatY !== null) {
             const mountR = this.palAI.getMountedCollisionRadius(this.mountedPalUid);
+            const bounds = this.palAI.getMountedVisualBounds(this.mountedPalUid);
             this.player.setMountSeat(seatY, mountR);
+            this.player.setMountBounds(bounds.height, bounds.radius);
           }
         } else {
           this.mountedSlamTimer = 0;
@@ -5938,13 +6307,18 @@ export class AetherGameEngine {
                 : choreo === 'sky_slam'
                 ? p * Math.PI * 0.35
                 : p * Math.PI * 0.75;
-            const zoomR = choreo === 'sky_slam' ? 12.6 - p * 2.0 : 11.2 - p * 2.2;
+            const fusionSizeScale = Math.max(
+              1,
+              (fs.parentARig?.baseScale ?? 1) * 0.65,
+              (fs.parentBRig?.baseScale ?? 1) * 0.65
+            );
+            const zoomR = (choreo === 'sky_slam' ? 12.6 - p * 2.0 : 11.2 - p * 2.2) * fusionSizeScale;
             this.rig.camera.position.set(
               fs.center.x + Math.sin(camAng) * zoomR,
-              fs.center.y + (choreo === 'sky_slam' ? 1.5 : 2.4) + Math.sin(p * Math.PI) * 1.3,
+              fs.center.y + (choreo === 'sky_slam' ? 2.8 : 4.2) * fusionSizeScale + Math.sin(p * Math.PI) * 1.6,
               fs.center.z + Math.cos(camAng) * zoomR
             );
-            this.rig.camera.lookAt(fs.center.x, fs.center.y + 1.5, fs.center.z);
+            this.rig.camera.lookAt(fs.center.x, fs.center.y + 1.5 * fusionSizeScale, fs.center.z);
           } else if (t < 4.0) {
             // Phase 2: Unique choreography per fusion style!
             const p = (t - 1.5) / 2.5;
@@ -6688,55 +7062,51 @@ export class AetherGameEngine {
         this.baseBuilder.syncIncubatorsVisuals(this.state.incubatingEggs, this.elapsed);
       }
 
-      // Breeding Farm pasture egg-laying loop when 2+ Camp Pals live in camp
+      // 3x Breeding Farm: 2 assigned seated Pals + Breeding Cake + In-Game Clock Hours Egg Production!
       if (this.cachedHasBreedingFarm) {
-        const aliveBaseWorkers = this.state.pals.filter((p) => p.slot === 'base' && p.hp > 0);
-        if (aliveBaseWorkers.length >= 2) {
-          this.breedingTimer += dt;
-          if (this.breedingTimer >= 36) {
-          this.breedingTimer = 0;
-          const parentA = aliveBaseWorkers[Math.floor(Math.random() * aliveBaseWorkers.length)];
-          const parentB = aliveBaseWorkers[Math.floor(Math.random() * aliveBaseWorkers.length)];
-          const specA = PAL_SPECIES[parentA.speciesId];
-          const specB = PAL_SPECIES[parentB.speciesId];
-          let eggKind: EggKind;
-          if (
-            specA.element === 'Fire' ||
-            specB.element === 'Fire' ||
-            specA.element === 'Dragon' ||
-            specB.element === 'Dragon'
-          ) {
-            eggKind = 'flame';
-          } else if (
-            specA.mountable === 'flying' ||
-            specB.mountable === 'flying' ||
-            specA.element === 'Electric' ||
-            specB.element === 'Electric' ||
-            specA.element === 'Dark' ||
-            specB.element === 'Dark'
-          ) {
-            eggKind = 'wind';
-          } else if (
-            specA.element === 'Ground' ||
-            specB.element === 'Ground' ||
-            specA.element === 'Ice' ||
-            specB.element === 'Ice'
-          ) {
-            eggKind = 'rocky';
-          } else {
-            const pool: EggKind[] = ['common', 'wind', 'rocky', 'flame'];
-            eggKind = pool[Math.floor(Math.random() * pool.length)];
-          }
-          const spec = EGG_SPECS[eggKind];
-          this.state.inventory[spec.invKey] = (this.state.inventory[spec.invKey] || 0) + 1;
-          soundFX.playHarvest();
-          this.pushLoot(`+1 ${spec.name} (Breeding Farm)`);
-          this.showBanner(
-            `${specA.name} & ${specB.name} laid a ${spec.name} at the Breeding Farm! Hatch it in an Egg Incubator.`
+        const farms = this.baseBuilder.getStationsByKind('breeding_farm');
+        const farm = farms[0];
+        if (farm) {
+          this.palAI.setBreedingAssignment(
+            { x: farm.x, y: farm.y, z: farm.z },
+            this.breedingPair.parentAUid,
+            this.breedingPair.parentBUid
           );
-          this.scheduleAsyncSave();
+          const pA = this.state.pals.find((p) => p.uid === this.breedingPair.parentAUid && p.hp > 0);
+          const pB = this.state.pals.find((p) => p.uid === this.breedingPair.parentBUid && p.hp > 0);
+          const curHr = this.state.gameHourFloat;
+          if (this.lastBreedingClockHour < 0) this.lastBreedingClockHour = curHr;
+          let dHr = curHr - this.lastBreedingClockHour;
+          if (dHr < -12) dHr += 24; // wrapped midnight
+          if (dHr < 0) dHr = 0;
+          this.lastBreedingClockHour = curHr;
+
+          if (pA && pB && this.breedingPair.cakeLoaded && !this.breedingPair.readyEggSpeciesId) {
+            this.breedingPair.elapsedGameHours += dHr;
+            if (this.breedingPair.elapsedGameHours >= this.breedingPair.requiredHours) {
+              const powA = PAL_SPECIES[pA.speciesId].breedingPower ?? 600;
+              const powB = PAL_SPECIES[pB.speciesId].breedingPower ?? 600;
+              const result = computeBreedingChild(powA, powB);
+              const matchedEntry = Object.values(PAL_SPECIES).find(
+                (sp) => sp.name.toLowerCase() === result.offspringName.toLowerCase()
+              );
+              const offspringId: PalSpeciesId = matchedEntry ? matchedEntry.id : pA.speciesId;
+              this.breedingPair.readyEggSpeciesId = offspringId;
+              this.breedingPair.cakeLoaded = false;
+              soundFX.playLevelUp();
+              this.pushLoot(`🥚 Bred Egg Ready: ${PAL_SPECIES[offspringId].name}!`);
+              this.showBanner(
+                `${pA.nickname} & ${pB.nickname} laid a ${PAL_SPECIES[offspringId].name} Egg at your Breeding Farm! Claim it in Palbox [M] -> Breeding!`
+              );
+              this.emitHudSnapshot();
+            }
           }
         }
+      } else {
+        this.palAI.setBreedingAssignment(null, null, null);
+      }
+      if (this.shockImmunitySec > 0) {
+        this.shockImmunitySec = Math.max(0, this.shockImmunitySec - dt);
       }
 
       this.baseBuilder.updatePreview(
@@ -6778,6 +7148,79 @@ export class AetherGameEngine {
       }
       // Guarantee daylight never stays stuck dark outside Boss Caves / the Grand Grotto
       this.rig.inBossCave = Boolean(this.activeBossCave) || this.inGrotto;
+
+      // SNOW RING GATEKEEPER BARRIER: cannot step foot into the Snow Ring until Second-Last Guardians (Obsidian Cathedral) are defeated/captured!
+      if (!this.activeBossCave && !this.inGrotto) {
+        const snowUnlocked = isSnowRingUnlocked(this.state.defeatedBossCaves ?? []);
+        const pp = this.player.position;
+        if (this.snowBarrierWarnTimer > 0) this.snowBarrierWarnTimer -= dt;
+        if (!snowUnlocked) {
+          const metrics = getSnowRingMetrics(pp.x, pp.z);
+          const gateLimit = Math.min(metrics.innerEdge, SNOW_RING_INNER_R) - 6;
+          if (metrics.dist > gateLimit && metrics.dist < 3200) {
+            const dx = pp.x - SNOW_RING_CENTER_X;
+            const dz = pp.z - SNOW_RING_CENTER_Z;
+            const len = Math.max(1, Math.hypot(dx, dz));
+            pp.x = SNOW_RING_CENTER_X + (dx / len) * (gateLimit - 2);
+            pp.z = SNOW_RING_CENTER_Z + (dz / len) * (gateLimit - 2);
+            this.player.velocity.x *= -0.15;
+            this.player.velocity.z *= -0.15;
+            if (this.snowBarrierWarnTimer <= 0) {
+              this.snowBarrierWarnTimer = 2.8;
+              soundFX.playCaptureFail();
+              this.showBanner('Snow Ring SEALED! Defeat the Second-Last Guardians at Obsidian Cathedral (0, -1620) first!');
+            }
+          }
+        }
+
+        // SNOW RING FREEZING SURVIVAL DAMAGE:
+        // Player needs BOTH Cold Suit + Winter Boots (or nearby fire); Green Pals need Pal Cold Suit!
+        if (isSnowRingZone(pp.x, pp.z)) {
+          this.snowColdDmgTimer += dt;
+          if (this.snowColdDmgTimer >= 2.2) {
+            this.snowColdDmgTimer = 0;
+            const nearFire = this.baseBuilder.structures.some(
+              (st) =>
+                (st.pieceId === 'campfire' || st.pieceId === 'hearth' || st.pieceId === 'furnace') &&
+                Math.hypot(st.x - pp.x, st.z - pp.z) <= 10
+            );
+            const hasSuit = this.state.ownedGear.includes('cold_suit');
+            const hasBoots = this.state.ownedGear.includes('winter_boots');
+            const hasPalSuit = this.state.ownedGear.includes('pal_cold_suit');
+            if (!nearFire && (!hasSuit || !hasBoots)) {
+              const coldDmg = !hasSuit && !hasBoots ? 24 : 11;
+              this.playerHp = Math.max(1, this.playerHp - coldDmg);
+              this.palAI.addDamagePopup(pp, `-${coldDmg} COLD`, '#7dd3fc', 0.92);
+              this.showBanner(
+                !hasSuit && !hasBoots
+                  ? 'FREEZING! Craft Cold Suit & Winter Boots at Workbench [X]!'
+                  : !hasSuit
+                  ? 'CHILLY! Craft a Cold Suit at Workbench [X]!'
+                  : 'FROSTBITE! Craft Winter Boots at Workbench [X]!'
+              );
+            }
+            if (!nearFire && !hasPalSuit) {
+              for (const uid of this.activeSquadUids) {
+                const pal = this.state.pals.find((p) => p.uid === uid && p.hp > 0);
+                if (!pal) continue;
+                const sp = PAL_SPECIES[pal.speciesId];
+                const coldAdapted =
+                  sp.element === 'Ice' ||
+                  sp.secondaryElement === 'Ice' ||
+                  sp.element === 'Water' ||
+                  sp.secondaryElement === 'Water';
+                if (!coldAdapted) {
+                  const pDmg = Math.max(6, Math.round(pal.maxHp * 0.045));
+                  pal.hp = Math.max(1, pal.hp - pDmg);
+                  this.palAI.addDamagePopup(pp, `${pal.nickname} -${pDmg} COLD`, '#67e8f9', 0.85);
+                }
+              }
+            }
+          }
+        } else {
+          this.snowColdDmgTimer = 0;
+        }
+      }
       // Live Google-Maps-style GPS arrival celebration check
       if (this.gpsTarget) {
         const gpsDist = Math.hypot(
@@ -7414,10 +7857,14 @@ export class AetherGameEngine {
         (st.pieceId === 'campfire' || st.pieceId === 'hearth' || st.pieceId === 'furnace') &&
         Math.hypot(st.x - this.player.position.x, st.z - this.player.position.z) <= 8
     );
+    const hasColdSuit = this.state.ownedGear.includes('cold_suit');
+    const hasWinterBoots = this.state.ownedGear.includes('winter_boots');
     const hasWarmArmor =
-      this.state.ownedGear.includes('pelt_armor') || this.state.ownedGear.includes('metal_armor');
-    if (biomeKind === 'frost' || (this.rig.isNight && biomeKind === 'zephyr')) {
-      return nearFire || hasWarmArmor ? 0 : -1;
+      (hasColdSuit && hasWinterBoots) ||
+      this.state.ownedGear.includes('pelt_armor') ||
+      this.state.ownedGear.includes('metal_armor');
+    if (biomeKind === 'frost' || isSnowRingZone(this.player.position.x, this.player.position.z) || (this.rig.isNight && biomeKind === 'zephyr')) {
+      return nearFire || (hasColdSuit && hasWinterBoots) ? 0 : hasWarmArmor && !isSnowRingZone(this.player.position.x, this.player.position.z) ? 0 : -1;
     }
     if (biomeKind === 'cinder' || biomeKind === 'desert') {
       return 1;
@@ -7913,6 +8360,8 @@ export class AetherGameEngine {
       mountStaminaPct: Math.round((this.stamina / Math.max(1, this.maxStamina)) * 100),
       mountFlightTimer: this.player.mountedMode === 'flying' ? Math.max(0, Math.round(this.stamina / 4.2)) : undefined,
       defeatedBossCaves,
+      defeatedBossGuardians: this.state.defeatedBossGuardians ?? [],
+      snowZoneUnlocked: isSnowRingUnlocked(defeatedBossCaves),
       nearbyBasePal: (() => {
         const near = this.palAI.getNearestBaseWorker(this.player.position, 8.5);
         if (!near) return null;
@@ -8008,6 +8457,44 @@ export class AetherGameEngine {
             offers: this.activeGuide.offers?.map((o) => ({ ...o })),
           }
         : null,
+      shockImmunitySec: Math.ceil(this.shockImmunitySec),
+      breedingFarm: (() => {
+        const farms = this.baseBuilder.getStationsByKind('breeding_farm');
+        if (farms.length === 0) return null;
+        const pA = this.state.pals.find((p) => p.uid === this.breedingPair.parentAUid);
+        const pB = this.state.pals.find((p) => p.uid === this.breedingPair.parentBUid);
+        const pred =
+          pA && pB
+            ? computeBreedingChild(
+                PAL_SPECIES[pA.speciesId].breedingPower ?? 600,
+                PAL_SPECIES[pB.speciesId].breedingPower ?? 600
+              )
+            : null;
+        const predSpec = pred
+          ? Object.values(PAL_SPECIES).find((sp) => sp.name.toLowerCase() === pred.offspringName.toLowerCase())
+          : null;
+        const req = this.breedingPair.requiredHours;
+        const el = this.breedingPair.elapsedGameHours;
+        return {
+          structureId: farms[0].id,
+          parentAUid: this.breedingPair.parentAUid,
+          parentBUid: this.breedingPair.parentBUid,
+          cakeLoaded: this.breedingPair.cakeLoaded,
+          startGameHour: this.breedingPair.startGameHour,
+          requiredHours: req,
+          progressPct: this.breedingPair.readyEggSpeciesId
+            ? 100
+            : this.breedingPair.cakeLoaded
+            ? Math.min(99, Math.round((el / Math.max(0.1, req)) * 100))
+            : 0,
+          hoursRemaining: this.breedingPair.cakeLoaded
+            ? Math.max(0, Number((req - el).toFixed(1)))
+            : req,
+          readyEggSpeciesId: this.breedingPair.readyEggSpeciesId,
+          predictedOffspringId: predSpec?.id ?? null,
+          predictedOffspringName: pred?.offspringName ?? null,
+        } as BreedingFarmState;
+      })(),
     });
   }
 

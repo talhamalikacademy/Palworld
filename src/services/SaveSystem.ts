@@ -130,6 +130,7 @@ export interface SavedGameState {
   openedChests: string[];
   collectedEggs: string[];
   defeatedBossCaves?: string[];
+  defeatedBossGuardians?: string[];
   exploredCells: string[];
   unlockedTech: string[];
   paldeckCaught: Record<PalSpeciesId, number>;
@@ -194,6 +195,9 @@ export function createStarterSaveState(customAppearance?: PlayerAppearance): Sav
       apples: 0,
       mushrooms: 0,
       cookedFood: 0,
+      breedingCake: 0,
+      shockTonic: 0,
+      guardianSeal: 0,
       leather: 0,
       wool: 0,
       aquaticFluids: 0,

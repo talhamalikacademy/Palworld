@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Compass,
+  Crown,
   Droplets,
   Flag,
   Globe,
@@ -534,6 +535,38 @@ export function WorldMapModal({
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
+              </div>
+              {/* Quick Element & Resource Tracking Chips (Fiber, Wood, Stone, Coal, Ice, Devil...) */}
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {['Fiber', 'Wood', 'Stone', 'Coal', 'Ore', 'Ice', 'Berries', 'Devil'].map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      const next = areaSearch.toLowerCase() === tag.toLowerCase() ? '' : tag;
+                      setAreaSearch(next);
+                      if (next && onSetGpsTarget) {
+                        const hit = WORLD_AREA_GUIDES.find((a) =>
+                          tag === 'Devil'
+                            ? a.id === 'boss_devil_citadel'
+                            : a.resources.some((r) => r.toLowerCase().includes(tag.toLowerCase())) ||
+                              a.elements.some((el) => el.toLowerCase() === tag.toLowerCase()) ||
+                              a.name.toLowerCase().includes(tag.toLowerCase())
+                        );
+                        if (hit) onSetGpsTarget({ name: `${tag}: ${hit.name}`, x: hit.x, z: hit.z, kind: hit.kind });
+                      }
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border cursor-pointer transition ${
+                      areaSearch.toLowerCase() === tag.toLowerCase()
+                        ? 'bg-amber-400 text-slate-950 border-amber-200'
+                        : tag === 'Devil'
+                        ? 'bg-rose-950/80 text-rose-200 border-rose-500/60 hover:bg-rose-900/90'
+                        : 'bg-slate-900/85 text-slate-200 border-white/15 hover:border-cyan-400/50'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
               </div>
 
               {/* Filter First Tabs: Island | Element | Layer */}
@@ -1202,6 +1235,60 @@ export function WorldMapModal({
                       </button>
                     );
                   })}
+
+                  {/* ALWAYS-VISIBLE "DEVIL" Final Citadel Boss Tower Marker (visible even inside fog-of-war until conquered!) */}
+                  {!(hud.defeatedBossCaves ?? []).includes('cave_final_citadel') && (() => {
+                    const dp = projectMarker(0, -2220);
+                    if (!dp.visible) return null;
+                    return (
+                      <button
+                        type="button"
+                        data-map-interactive="true"
+                        onClick={() => {
+                          if (onSetGpsTarget) {
+                            onSetGpsTarget({ name: 'Devil', x: 0, z: -2220, kind: 'Final Citadel Boss Tower' });
+                          }
+                          setCam((prev) => ({ ...prev, x: 0, z: -2220 }));
+                        }}
+                        style={{ left: `${dp.leftPct}%`, top: `${dp.topPct}%` }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 z-40 flex flex-col items-center cursor-pointer group"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-rose-600 via-red-700 to-slate-950 border-2 border-amber-300 shadow-[0_0_20px_rgba(239,68,68,0.9)] flex items-center justify-center group-hover:scale-110 transition">
+                          <Crown className="w-4 h-4 text-amber-200" />
+                        </div>
+                        <span className="mt-0.5 px-2 py-0.5 rounded bg-rose-950/95 border border-amber-300/80 text-[10px] font-black uppercase tracking-wider text-amber-200 whitespace-nowrap shadow">
+                          Devil · Lv.40+
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                  {/* Second-Last Boss Gate: Snow Gate Cathedral (always visible until defeated!) */}
+                  {!(hud.defeatedBossCaves ?? []).includes('cave_cathedral') && (() => {
+                    const gp = projectMarker(0, -1620);
+                    if (!gp.visible) return null;
+                    return (
+                      <button
+                        type="button"
+                        data-map-interactive="true"
+                        onClick={() => {
+                          if (onSetGpsTarget) {
+                            onSetGpsTarget({ name: 'Snow Gate Cathedral', x: 0, z: -1620, kind: 'Second-Last Boss' });
+                          }
+                          setCam((prev) => ({ ...prev, x: 0, z: -1620 }));
+                        }}
+                        style={{ left: `${gp.leftPct}%`, top: `${gp.topPct}%` }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center cursor-pointer group"
+                      >
+                        <div className="w-6 h-6 rounded-full bg-fuchsia-950/95 border-2 border-fuchsia-400 shadow-[0_0_14px_rgba(232,121,249,0.8)] flex items-center justify-center group-hover:scale-110 transition">
+                          <Building2 className="w-3.5 h-3.5 text-fuchsia-200" />
+                        </div>
+                        <span className="mt-0.5 px-1.5 py-0.5 rounded bg-slate-950/95 border border-fuchsia-400/70 text-[9px] font-black text-fuchsia-200 whitespace-nowrap shadow">
+                          Snow Gate Boss
+                        </span>
+                      </button>
+                    );
+                  })()}
 
                   {/* Live Google-Maps-Style GPS Route Line from Player to active gpsTarget */}
                   {hud.gpsTarget && (() => {

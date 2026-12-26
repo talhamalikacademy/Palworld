@@ -2144,12 +2144,17 @@ export class BaseBuilder {
         break;
       }
       case 'breeding_farm': {
+        // 3x Larger Grand Breeding Ranch (~13m x 13m) with 2 dedicated Pal seating nests + central egg cradle + cake box!
+        const S = 3.0;
         const strawMat = isPreview
           ? this.previewMat
           : new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.95 });
         const grassMat = isPreview
           ? this.previewMat
           : new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.92 });
+        const cushionMat = isPreview
+          ? this.previewMat
+          : new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.88 });
         const eggWarmMat = isPreview
           ? this.previewMat
           : new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.45 });
@@ -2160,61 +2165,93 @@ export class BaseBuilder {
           ? this.previewMat
           : new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.45 });
 
-        const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.48, 0.16, 18), grassMat);
-        pad.position.y = 0.08;
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.35 * S, 2.48 * S, 0.22, 28), grassMat);
+        pad.position.y = 0.11;
         g.add(pad);
 
-        // Central woven straw breeding nest
-        const nestRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.24, 8, 18), strawMat);
+        // TWO spacious straw seating nests inside the 3x ranch for Parent A (-3.4) and Parent B (+3.4)
+        [-3.4, 3.4].forEach((sx) => {
+          const spotRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.34, 8, 22), strawMat);
+          spotRing.rotation.x = Math.PI / 2;
+          spotRing.position.set(sx, 0.34, -0.4);
+          const spotBed = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.52, 0.22, 18), cushionMat);
+          spotBed.position.set(sx, 0.24, -0.4);
+          g.add(spotRing, spotBed);
+        });
+
+        // Central woven straw breeding egg cradle
+        const nestRing = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.32, 8, 20), strawMat);
         nestRing.rotation.x = Math.PI / 2;
-        nestRing.position.y = 0.24;
-        const nestBed = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.88, 0.16, 14), strawMat);
-        nestBed.position.y = 0.18;
+        nestRing.position.set(0, 0.32, 2.2);
+        const nestBed = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.4, 0.2, 16), strawMat);
+        nestBed.position.set(0, 0.24, 2.2);
         g.add(nestRing, nestBed);
 
-        // Cozy eggs inside the pasture nest
+        // Cozy display eggs inside the central cradle
         [
-          { x: -0.26, z: 0.18, mat: eggPinkMat },
-          { x: 0.28, z: 0.14, mat: eggWarmMat },
-          { x: 0.0, z: -0.24, mat: eggSkyMat },
+          { x: -0.45, z: 2.35, mat: eggPinkMat },
+          { x: 0.48, z: 2.32, mat: eggWarmMat },
+          { x: 0.0, z: 1.82, mat: eggSkyMat },
         ].forEach((eSpec) => {
-          const egg = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), eSpec.mat);
+          const egg = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), eSpec.mat);
           egg.scale.set(0.85, 1.24, 0.85);
-          egg.position.set(eSpec.x, 0.36, eSpec.z);
+          egg.position.set(eSpec.x, 0.56, eSpec.z);
           g.add(egg);
         });
 
-        // Timber pasture fence posts + perimeter rails (front gate open along +Z)
-        const postGeo = new THREE.CylinderGeometry(0.11, 0.12, 1.25, 8);
+        // Breeding Cake Feed Box at back center
+        const cakeBox = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.72, 1.2), matWood);
+        cakeBox.position.set(0, 0.48, -4.6);
+        g.add(cakeBox);
+
+        // 3x Timber pasture fence posts + perimeter rails (wide front entrance along +Z)
+        const half = 2.1 * S; // 6.3m half-width => 12.6m x 12.6m ranch!
+        const postGeo = new THREE.CylinderGeometry(0.18, 0.2, 2.1, 8);
         const corners: [number, number][] = [
-          [-2.1, -2.1],
-          [0, -2.1],
-          [2.1, -2.1],
-          [-2.1, 0],
-          [2.1, 0],
-          [-2.1, 2.1],
-          [2.1, 2.1],
-          [-0.95, 2.1],
-          [0.95, 2.1],
+          [-half, -half],
+          [-half * 0.5, -half],
+          [0, -half],
+          [half * 0.5, -half],
+          [half, -half],
+          [-half, -half * 0.5],
+          [half, -half * 0.5],
+          [-half, 0],
+          [half, 0],
+          [-half, half * 0.5],
+          [half, half * 0.5],
+          [-half, half],
+          [half, half],
+          [-2.6, half],
+          [2.6, half],
         ];
         corners.forEach(([px, pz]) => {
           const post = new THREE.Mesh(postGeo, matWood);
-          post.position.set(px, 0.62, pz);
+          post.position.set(px, 1.05, pz);
           g.add(post);
         });
-        [0.48, 0.96].forEach((ry) => {
-          const backRail = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 0.1), matWood);
-          backRail.position.set(0, ry, -2.1);
-          const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 4.2), matWood);
-          leftRail.position.set(-2.1, ry, 0);
-          const rightRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 4.2), matWood);
-          rightRail.position.set(2.1, ry, 0);
-          const frontRailL = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 0.1), matWood);
-          frontRailL.position.set(-1.52, ry, 2.1);
-          const frontRailR = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 0.1), matWood);
-          frontRailR.position.set(1.52, ry, 2.1);
+        [0.72, 1.52].forEach((ry) => {
+          const backRail = new THREE.Mesh(new THREE.BoxGeometry(half * 2, 0.16, 0.16), matWood);
+          backRail.position.set(0, ry, -half);
+          const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, half * 2), matWood);
+          leftRail.position.set(-half, ry, 0);
+          const rightRail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, half * 2), matWood);
+          rightRail.position.set(half, ry, 0);
+          const frontW = half - 2.6;
+          const frontRailL = new THREE.Mesh(new THREE.BoxGeometry(frontW, 0.16, 0.16), matWood);
+          frontRailL.position.set(-2.6 - frontW * 0.5, ry, half);
+          const frontRailR = new THREE.Mesh(new THREE.BoxGeometry(frontW, 0.16, 0.16), matWood);
+          frontRailR.position.set(2.6 + frontW * 0.5, ry, half);
           g.add(backRail, leftRail, rightRail, frontRailL, frontRailR);
         });
+        // Ranch entrance archway beam
+        const archTop = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.28, 0.34), matWood);
+        archTop.position.set(0, 3.6, half);
+        [-2.6, 2.6].forEach((ax) => {
+          const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 3.6, 8), matWood);
+          pillar.position.set(ax, 1.8, half);
+          g.add(pillar);
+        });
+        g.add(archTop);
         break;
       }
       case 'wooden_fence': {

@@ -72,7 +72,9 @@ interface GameHudProps {
   onSparkFire?: () => void;
   onSkipIntro?: () => void;
   onDismissGuide?: () => void;
-  onAdvanceGuide?: (action: 'next' | 'yes' | 'no' | 'accept_trade' | 'another' | 'close') => void;
+  onAdvanceGuide?: (
+    action: 'next' | 'yes' | 'no' | 'accept_trade' | 'buy_gold' | 'accept_hospitality' | 'another' | 'close'
+  ) => void;
   onConfirmBossCave: (accept: boolean) => void;
   onTouchMove: (nx: number, ny: number) => void;
   onTouchLook: (dx: number, dy: number) => void;
@@ -2907,7 +2909,24 @@ export function GameHud({
                     </div>
                   )}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {g.isMerchant && activeOffer ? (
+                    {g.isHospitalityHost && !g.hospitalityServed ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onAdvanceGuide?.('accept_hospitality')}
+                          className="px-3.5 py-1.5 rounded-lg bg-pink-500 hover:bg-pink-400 text-white text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          🏡 Come Inside, Sit &amp; Eat {g.hospitalityMealName ?? 'Hot Meal'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onAdvanceGuide?.('close')}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-white/15 cursor-pointer"
+                        >
+                          Maybe later
+                        </button>
+                      </>
+                    ) : g.isMerchant && activeOffer ? (
                       <>
                         <button
                           type="button"
@@ -3000,20 +3019,35 @@ export function GameHud({
                     </span>
                     .”
                   </p>
-                  <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-slate-300 flex items-center justify-between">
+                  <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-slate-300 flex items-center justify-between gap-2">
                     <span>In your bag:</span>
                     <span className={`font-mono-num font-bold ${canCompleteTrade ? 'text-emerald-300' : 'text-amber-300'}`}>
                       {playerCostAvail} / {activeOffer.costQty} {activeOffer.costLabel}
                     </span>
+                    {activeOffer.goldPrice != null && (
+                      <span className={`font-mono-num font-bold ${(hud.inventory.gold || 0) >= activeOffer.goldPrice ? 'text-yellow-300' : 'text-rose-300'}`}>
+                        · {hud.inventory.gold || 0} / {activeOffer.goldPrice} Gold
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {activeOffer.goldPrice != null && (
+                      <button
+                        type="button"
+                        disabled={(hud.inventory.gold || 0) < activeOffer.goldPrice}
+                        onClick={() => onAdvanceGuide?.('buy_gold')}
+                        className="px-3.5 py-1.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs font-bold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      >
+                        💰 Buy for {activeOffer.goldPrice} Gold
+                      </button>
+                    )}
                     {canCompleteTrade ? (
                       <button
                         type="button"
                         onClick={() => onAdvanceGuide?.('accept_trade')}
                         className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-bold cursor-pointer transition-colors"
                       >
-                        Give {activeOffer.costQty}x {activeOffer.costLabel} & Receive {activeOffer.productQty}x {activeOffer.productLabel}
+                        Barter {activeOffer.costQty}x {activeOffer.costLabel}
                       </button>
                     ) : (
                       <button

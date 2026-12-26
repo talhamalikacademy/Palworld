@@ -50,6 +50,8 @@ export interface PalVisualRig {
   fusionGroundRune?: THREE.Mesh;
   fusionCrest?: THREE.Group;
   fusionOrbiters?: THREE.Object3D[];
+  coldSuitGroup?: THREE.Group;
+  freezeIceCage?: THREE.Group;
 }
 
 function addWithOutline(
@@ -115,9 +117,27 @@ export function setPalRigExpression(rig: PalVisualRig, expr: PalExpression) {
   }
   if (rig.mouthStates) {
     rig.mouthStates.idle.visible =
-      expr === 'idle' || expr === 'angry' || expr === 'tired' || expr === 'sad' || expr === 'hungry' || expr === 'sleeping';
-    rig.mouthStates.happy.visible = expr === 'happy' || expr === 'eating' || expr === 'proud' || expr === 'charging';
-    rig.mouthStates.dizzy.visible = expr === 'dizzy' || expr === 'ko' || expr === 'hurt';
+      expr === 'idle' || expr === 'tired' || expr === 'sad' || expr === 'hungry' || expr === 'sleeping';
+    rig.mouthStates.happy.visible = expr === 'happy' || expr === 'eating' || expr === 'proud';
+    rig.mouthStates.dizzy.visible = expr === 'dizzy' || expr === 'ko' || expr === 'hurt' || expr === 'angry' || expr === 'charging';
+  }
+  // Custom Grizzbolt multi-expression brow & electric spark controller!
+  const gBrows = rig.headPivot.userData?.grizzBrows as [THREE.Object3D, THREE.Object3D] | undefined;
+  if (gBrows) {
+    const isAngry = expr === 'angry' || expr === 'charging';
+    const isGrin = expr === 'happy' || expr === 'proud' || expr === 'idle';
+    const isShock = expr === 'dizzy' || expr === 'hurt' || expr === 'ko';
+    gBrows[0].rotation.z = isAngry ? -0.48 : isShock ? 0.32 : isGrin ? -0.18 : 0;
+    gBrows[1].rotation.z = isAngry ? 0.48 : isShock ? -0.32 : isGrin ? 0.18 : 0;
+    gBrows[0].position.y = isShock ? 0.22 : isAngry ? 0.13 : 0.17;
+    gBrows[1].position.y = isShock ? 0.22 : isAngry ? 0.13 : 0.17;
+  }
+  const gSparks = rig.headPivot.userData?.grizzSparks as THREE.Object3D[] | undefined;
+  if (gSparks) {
+    const sparkOn = expr === 'angry' || expr === 'charging' || expr === 'proud';
+    gSparks.forEach((sp) => {
+      sp.visible = sparkOn;
+    });
   }
   if (rig.cryTears) {
     const showTears = expr === 'sad' || expr === 'hungry' || expr === 'hurt';
@@ -1878,48 +1898,181 @@ function buildAnubis(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: bo
 }
 
 function buildGrizzbolt(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
-  const matYellow = makeToon('#facc15', '#eab308', 0.18);
+  const matYellow = makeToon('#facc15', '#eab308', 0.2);
   const matWhite = makeToon('#f8fafc');
-  const matBolt = makeToon('#1e293b', '#38bdf8', 0.15);
+  const matBlack = makeToon('#111827', '#0f172a', 0.12);
+  const matPink = makeToon('#fb7185', '#f43f5e', 0.15);
+  const matClaw = makeToon('#f1f5f9', '#cbd5e1', 0.08);
+  const matSpark = makeToon('#38bdf8', '#fde047', 0.65);
+  const matRoar = makeToon('#991b1b', '#ef4444', 0.25);
 
-  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.56, 16, 14), matYellow);
-  torso.position.set(0, 0.72, 0);
-  torso.scale.set(1.06, 1.12, 0.96);
+  // Chunky yellow furry bear torso (Image 2 silhouette)
+  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.66, 18, 16), matYellow);
+  torso.position.set(0, 0.78, 0);
+  torso.scale.set(1.12, 1.18, 0.98);
 
-  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.42, 12, 10), matWhite);
-  belly.position.set(0, 0.66, 0.26);
-  belly.scale.set(0.95, 1.05, 0.68);
+  // White oval belly
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.49, 14, 12), matWhite);
+  belly.position.set(0, 0.7, 0.3);
+  belly.scale.set(0.96, 1.12, 0.66);
 
-  // Signature jagged lightning bolt stripe on chest
-  const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.44, 0.08), matBolt);
-  bolt.position.set(0, 0.74, 0.52);
-  bolt.rotation.z = -0.35;
-  bodyPivot.add(bolt);
+  // Signature jagged black lightning bolt across the belly (3-piece zigzag)
+  const boltTop = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.09), matBlack);
+  boltTop.position.set(-0.08, 0.92, 0.6);
+  boltTop.rotation.z = -0.45;
+  const boltMid = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.09), matBlack);
+  boltMid.position.set(0.02, 0.68, 0.63);
+  boltMid.rotation.z = 0.52;
+  const boltBot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.09), matBlack);
+  boltBot.position.set(0.08, 0.44, 0.59);
+  boltBot.rotation.z = -0.42;
+  bodyPivot.add(boltTop, boltMid, boltBot);
 
-  const leftArm = addWithOutline(bodyPivot, new THREE.CapsuleGeometry(0.13, 0.36, 5, 8), matYellow);
-  leftArm.position.set(-0.62, 0.86, 0.08);
-  leftArm.rotation.z = 0.55;
-  const rightArm = addWithOutline(bodyPivot, new THREE.CapsuleGeometry(0.13, 0.36, 5, 8), matYellow);
-  rightArm.position.set(0.62, 0.86, 0.08);
-  rightArm.rotation.z = -0.55;
+  // Shoulder black lightning stripes
+  [-1, 1].forEach((side) => {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.12), matBlack);
+    stripe.position.set(side * 0.46, 1.24, 0.26);
+    stripe.rotation.z = side * -0.42;
+    bodyPivot.add(stripe);
+  });
 
-  const legs = [-0.26, 0.26].map((lx) => {
+  // Muscular yellow upper arms + black forearms + 4 large sharp white claws each!
+  const buildArm = (side: -1 | 1) => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.7, 1.02, 0.06);
+    const upper = addWithOutline(arm, new THREE.CapsuleGeometry(0.17, 0.3, 6, 10), matYellow);
+    upper.position.set(side * 0.06, -0.18, 0.04);
+    upper.rotation.z = side * -0.35;
+    const forearm = addWithOutline(arm, new THREE.CapsuleGeometry(0.18, 0.32, 6, 10), matBlack);
+    forearm.position.set(side * 0.16, -0.48, 0.1);
+    forearm.rotation.z = side * -0.22;
+    for (let c = 0; c < 4; c++) {
+      const claw = addWithOutline(arm, new THREE.ConeGeometry(0.045, 0.24, 6), matClaw);
+      claw.position.set(side * 0.18 + (c - 1.5) * 0.065, -0.74, 0.14 + (c % 2) * 0.03);
+      claw.rotation.x = Math.PI + 0.18;
+    }
+    bodyPivot.add(arm);
+    return arm;
+  };
+  const leftArm = buildArm(-1);
+  const rightArm = buildArm(1);
+
+  // Sturdy yellow legs with 3 white claws each
+  const legs = [-0.3, 0.3].map((lx) => {
     const leg = new THREE.Group();
-    leg.position.set(lx, 0.3, 0);
-    addWithOutline(leg, new THREE.CapsuleGeometry(0.14, 0.22, 5, 8), matYellow).position.y = -0.14;
+    leg.position.set(lx, 0.34, 0);
+    addWithOutline(leg, new THREE.CapsuleGeometry(0.17, 0.24, 6, 10), matYellow).position.y = -0.15;
+    for (let tc = -1; tc <= 1; tc++) {
+      const toeClaw = addWithOutline(leg, new THREE.ConeGeometry(0.036, 0.14, 5), matClaw);
+      toeClaw.position.set(tc * 0.07, -0.3, 0.18);
+      toeClaw.rotation.x = Math.PI * 0.5;
+    }
     bodyPivot.add(leg);
     return leg;
   });
 
-  headPivot.position.set(0, 1.32, 0.06);
-  addWithOutline(headPivot, new THREE.SphereGeometry(0.36, 14, 12), matYellow);
+  // Expressive Head with cheek tufts, pointed black ears (pink inside), nose, brows, and 3 swappable mouths!
+  headPivot.position.set(0, 1.48, 0.08);
+  const skull = addWithOutline(headPivot, new THREE.SphereGeometry(0.42, 16, 14), matYellow);
+  skull.scale.set(1.06, 0.96, 0.98);
+
+  // Fluffy yellow cheek & crown fur tufts
   [-1, 1].forEach((side) => {
-    const ear = addWithOutline(headPivot, new THREE.ConeGeometry(0.1, 0.34, 8), matBolt);
-    ear.position.set(side * 0.24, 0.38, 0);
-    ear.rotation.z = side * -0.3;
+    const cheekTuft = addWithOutline(headPivot, new THREE.ConeGeometry(0.11, 0.24, 6), matYellow);
+    cheekTuft.position.set(side * 0.42, -0.08, 0.08);
+    cheekTuft.rotation.z = side * -1.25;
   });
-  const eyeMat = attachAnimeEyes(headPivot, 'grizzbolt', isAlpha, 0.34, 0.14, 0.05, 0.32, 0.11);
-  return { leftArm, rightArm, legs, eyeMat, currentExpr: 'idle' };
+  const crownTuft = addWithOutline(headPivot, new THREE.ConeGeometry(0.11, 0.26, 6), matYellow);
+  crownTuft.position.set(0, 0.44, 0.02);
+
+  // Pointed black ears with bright pink inner ear (matching Image 2!)
+  [-1, 1].forEach((side) => {
+    const ear = addWithOutline(headPivot, new THREE.ConeGeometry(0.12, 0.42, 8), matBlack);
+    ear.position.set(side * 0.26, 0.44, -0.02);
+    ear.rotation.z = side * -0.28;
+    const innerEar = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.28, 6), matPink);
+    innerEar.position.set(side * 0.26, 0.42, 0.055);
+    innerEar.rotation.z = side * -0.28;
+    headPivot.add(innerEar);
+  });
+
+  // Small dark snout nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), matBlack);
+  nose.scale.set(1.3, 0.8, 0.8);
+  nose.position.set(0, 0.02, 0.41);
+  headPivot.add(nose);
+
+  // Expressive dark eyebrows (tilt dynamically for Grin vs Fierce Rage vs Surprised!)
+  const leftBrow = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.042, 0.05), matBlack);
+  leftBrow.position.set(-0.14, 0.17, 0.39);
+  leftBrow.rotation.z = -0.18;
+  const rightBrow = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.042, 0.05), matBlack);
+  rightBrow.position.set(0.14, 0.17, 0.39);
+  rightBrow.rotation.z = 0.18;
+  headPivot.add(leftBrow, rightBrow);
+  headPivot.userData.grizzBrows = [leftBrow, rightBrow];
+
+  // Cheek electric sparks (visible when angry/charging!)
+  const sparks: THREE.Object3D[] = [];
+  [-1, 1].forEach((side) => {
+    const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), matSpark);
+    sp.position.set(side * 0.36, -0.02, 0.26);
+    sp.visible = isAlpha;
+    headPivot.add(sp);
+    sparks.push(sp);
+  });
+  headPivot.userData.grizzSparks = sparks;
+
+  // MOUTH 1 (idle): Signature wide cheeky white toothy grin (دانت نکالے - Image 2!)
+  const grinMouth = new THREE.Group();
+  const grinBar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.06), matWhite);
+  grinBar.position.set(0, -0.1, 0.38);
+  grinMouth.add(grinBar);
+  for (let t = -2; t <= 2; t++) {
+    const toothLine = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.07), matBlack);
+    toothLine.position.set(t * 0.065, -0.1, 0.385);
+    grinMouth.add(toothLine);
+  }
+  headPivot.add(grinMouth);
+
+  // MOUTH 2 (happy): Extra-wide playful beaming grin with rosy laugh
+  const happyMouth = new THREE.Group();
+  const happyBar = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.06), matWhite);
+  happyBar.position.set(0, -0.09, 0.385);
+  happyMouth.add(happyBar);
+  for (let t = -2; t <= 2; t++) {
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.14, 0.07), matBlack);
+    tl.position.set(t * 0.072, -0.09, 0.39);
+    happyMouth.add(tl);
+  }
+  happyMouth.visible = false;
+  headPivot.add(happyMouth);
+
+  // MOUTH 3 (angry / charging / dizzy): Wide open roaring mouth with sharp upper & lower white fangs!
+  const roarMouth = new THREE.Group();
+  const roarCavity = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.08), matRoar);
+  roarCavity.position.set(0, -0.12, 0.37);
+  roarMouth.add(roarCavity);
+  [-0.12, 0.12].forEach((fx) => {
+    const upperFang = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.09, 5), matWhite);
+    upperFang.position.set(fx, -0.05, 0.41);
+    upperFang.rotation.x = Math.PI;
+    const lowerFang = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.08, 5), matWhite);
+    lowerFang.position.set(fx * 0.8, -0.19, 0.41);
+    roarMouth.add(upperFang, lowerFang);
+  });
+  roarMouth.visible = false;
+  headPivot.add(roarMouth);
+
+  const eyeMat = attachAnimeEyes(headPivot, 'grizzbolt', isAlpha, 0.39, 0.15, 0.08, 0.37, 0.11);
+  return {
+    leftArm,
+    rightArm,
+    legs,
+    eyeMat,
+    mouthStates: { idle: grinMouth, happy: happyMouth, dizzy: roarMouth },
+    currentExpr: 'idle',
+  };
 }
 
 function buildMossandaLux(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
@@ -4370,8 +4523,25 @@ export function createPalVisualRig(
       break;
     case 'sky_dragon':
     case 'jetragon':
-    case 'quivern':
       built = buildSkyDragon(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'quivern':
+      built = buildQuivernSnow(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'frost_whale':
+      built = buildFrostWhale(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'frost_shadowbeak':
+      built = buildFrostShadowbeak(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'reindrix_frost':
+      built = buildReindrixFrost(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'cryolinx_frost':
+      built = buildCryolinxFrost(bodyPivot, headPivot, isAlpha);
+      break;
+    case 'chillet_frost':
+      built = buildChilletFrost(bodyPivot, headPivot, isAlpha);
       break;
     case 'pyrohex':
       built = buildPyrohex(bodyPivot, headPivot, isAlpha);
@@ -4466,6 +4636,55 @@ export function createPalVisualRig(
   const baseScale = spec.scale * (isAlpha ? 1.65 : 1.0) * starBoost * levelScale;
   root.scale.setScalar(baseScale);
 
+  // Visible Arctic Cold Suit Harness & Fur Scarf (shown for non-Ice Pals when Pal Cold Suit is crafted!)
+  const coldSuitGroup = new THREE.Group();
+  coldSuitGroup.visible = false;
+  const parkaMat = makeToon('#dc2626');
+  const furTrimMat = makeToon('#f8fafc');
+  const claspMat = makeToon('#f59e0b', '#fbbf24', 0.55);
+  const wrapBand = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.12, 8, 18), parkaMat);
+  wrapBand.rotation.x = Math.PI * 0.5;
+  wrapBand.position.set(0, 0.62, 0.08);
+  const scarfTrim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.09, 8, 18), furTrimMat);
+  scarfTrim.rotation.x = Math.PI * 0.48;
+  scarfTrim.position.set(0, 0.92, 0.18);
+  const cloakBack = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 0.72), parkaMat);
+  cloakBack.position.set(0, 0.68, -0.06);
+  const warmClasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), claspMat);
+  warmClasp.position.set(0, 0.88, 0.58);
+  coldSuitGroup.add(wrapBand, scarfTrim, cloakBack, warmClasp);
+  bodyPivot.add(coldSuitGroup);
+
+  // Translucent Faceted Ice Crystal Freeze Block Cage (visible whenever target is FROZEN!)
+  const freezeIceCage = new THREE.Group();
+  freezeIceCage.visible = false;
+  const iceBlockMat = new THREE.MeshStandardMaterial({
+    color: 0x7dd3fc,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.45,
+    transparent: true,
+    opacity: 0.48,
+    roughness: 0.08,
+    metalness: 0.25,
+    depthWrite: false,
+  });
+  const iceMain = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.95, 1.55), iceBlockMat);
+  iceMain.position.set(0, 0.96, 0);
+  const iceCrystalA = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.95, 5), iceBlockMat);
+  iceCrystalA.position.set(0.58, 1.65, 0.42);
+  iceCrystalA.rotation.set(0.3, 0, -0.42);
+  const iceCrystalB = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.85, 5), iceBlockMat);
+  iceCrystalB.position.set(-0.56, 1.58, -0.35);
+  iceCrystalB.rotation.set(-0.25, 0, 0.4);
+  const iceBaseRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.85, 1.32, 16),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false })
+  );
+  iceBaseRing.rotation.x = -Math.PI * 0.5;
+  iceBaseRing.position.y = 0.08;
+  freezeIceCage.add(iceMain, iceCrystalA, iceCrystalB, iceBaseRing);
+  root.add(freezeIceCage);
+
   const builtRig: PalVisualRig = {
     root,
     bodyPivot,
@@ -4493,11 +4712,428 @@ export function createPalVisualRig(
     baseScale,
     level,
     isAlpha,
+    coldSuitGroup,
+    freezeIceCage,
   };
   if (fusionColorHex) {
     applyFusionTintToRig(builtRig, fusionColorHex, fusionStyleId);
   }
   return builtRig;
+}
+
+export function setPalColdSuit(rig: PalVisualRig, active: boolean) {
+  if (rig.coldSuitGroup) rig.coldSuitGroup.visible = active;
+}
+
+export function setPalFreezeCage(rig: PalVisualRig, frozen: boolean, time = 0) {
+  if (!rig.freezeIceCage) return;
+  rig.freezeIceCage.visible = frozen;
+  if (frozen) {
+    // Struggling tremor while trapped inside the solid ice block!
+    rig.bodyPivot.rotation.z = Math.sin(time * 34) * 0.07;
+    rig.freezeIceCage.rotation.y = Math.sin(time * 8) * 0.03;
+  }
+}
+
+// =========================================================================
+// 6 NEW UPLOADED IMAGE PROCEDURAL 3D SNOW BOSSES (Faithful Silhouettes!)
+// =========================================================================
+
+/** Image 1: Azure Leviathan (Cyan frost whale dragon with golden-brown crown & wing antlers) */
+function buildFrostWhale(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matCyan = makeToon('#0d9488');
+  const matBright = makeToon('#2dd4bf', '#14b8a6', 0.14);
+  const matBelly = makeToon('#f0f9ff');
+  const matBronze = makeToon('#78350f');
+  const matGold = makeToon('#d97706', '#f59e0b', 0.25);
+  const matGlow = makeToon('#e0f2fe', '#38bdf8', 0.85);
+
+  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.95, 16, 14), matCyan);
+  torso.scale.set(0.92, 0.72, 1.85);
+  torso.position.set(0, 1.15, 0);
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.84, 14, 12), matBelly);
+  belly.scale.set(0.82, 0.45, 1.65);
+  belly.position.set(0, 0.86, 0.05);
+
+  // Head + glowing forehead crown gem
+  headPivot.position.set(0, 1.25, 1.38);
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.76, 14, 12), matCyan);
+  head.scale.set(0.95, 0.68, 1.18);
+  const snout = addWithOutline(headPivot, new THREE.SphereGeometry(0.58, 12, 10), matBelly);
+  snout.scale.set(0.88, 0.32, 0.95);
+  snout.position.set(0, -0.18, 0.32);
+  const crown = addWithOutline(headPivot, new THREE.BoxGeometry(0.88, 0.18, 0.56), matBronze);
+  crown.position.set(0, 0.42, 0.26);
+  crown.rotation.x = 0.24;
+  const gem = addWithOutline(headPivot, new THREE.OctahedronGeometry(0.18, 0), matGlow);
+  gem.position.set(0, 0.58, 0.34);
+
+  // Towering curved golden-brown side antler crests (Image 1 silhouette!)
+  [-1, 1].forEach((side) => {
+    const antler = addWithOutline(headPivot, new THREE.CylinderGeometry(0.06, 0.14, 2.25, 7), matBronze);
+    antler.position.set(side * 0.72, 0.72, -0.25);
+    antler.rotation.set(-0.55, 0, -side * 0.48);
+    const prong = addWithOutline(headPivot, new THREE.ConeGeometry(0.08, 0.95, 6), matGold);
+    prong.position.set(side * 1.15, 1.18, -0.55);
+    prong.rotation.set(-0.4, 0, -side * 0.65);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 1.35), matGlow);
+    stripe.position.set(side * 0.66, 0.15, -0.1);
+    headPivot.add(stripe);
+  });
+
+  const eyeMat = attachAnimeEyes(headPivot, 'frost_whale', isAlpha, 0.55, 0.46, 0.08, 0.42, 0.26);
+
+  // Giant wing-like sweeping flippers with glowing cyan markings
+  const leftWing = new THREE.Group();
+  leftWing.position.set(-0.78, 0.95, 0.28);
+  const finL = addWithOutline(leftWing, new THREE.BoxGeometry(2.15, 0.14, 0.92), matBright);
+  finL.position.set(-1.02, -0.12, -0.18);
+  finL.rotation.set(0.12, 0.26, 0.18);
+  const glowL = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.17, 0.12), matGlow);
+  glowL.position.set(-0.98, -0.12, -0.12);
+  leftWing.add(glowL);
+  bodyPivot.add(leftWing);
+
+  const rightWing = new THREE.Group();
+  rightWing.position.set(0.78, 0.95, 0.28);
+  const finR = addWithOutline(rightWing, new THREE.BoxGeometry(2.15, 0.14, 0.92), matBright);
+  finR.position.set(1.02, -0.12, -0.18);
+  finR.rotation.set(0.12, -0.26, -0.18);
+  const glowR = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.17, 0.12), matGlow);
+  glowR.position.set(0.98, -0.12, -0.12);
+  rightWing.add(glowR);
+  bodyPivot.add(rightWing);
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 1.08, -1.62);
+  const tailBody = addWithOutline(tailPivot, new THREE.ConeGeometry(0.42, 1.65, 10), matCyan);
+  tailBody.rotation.x = -Math.PI * 0.5;
+  tailBody.position.z = -0.82;
+  const fluke = addWithOutline(tailPivot, new THREE.BoxGeometry(1.72, 0.12, 0.68), matBright);
+  fluke.position.set(0, 0, -1.62);
+  tailPivot.add(fluke);
+  bodyPivot.add(tailPivot);
+
+  return { leftWing, rightWing, tailPivot, eyeMat, legs: [], rigKind: 'sky_dragon' };
+}
+
+/** Image 3: Nightfrost Talon (Giant royal-blue griffin with glowing cyan tail halo ring) */
+function buildFrostShadowbeak(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matIndigo = makeToon('#1e3a8a');
+  const matDeep = makeToon('#0f172a');
+  const matFeather = makeToon('#3b82f6', '#2563eb', 0.15);
+  const matCyanGlow = makeToon('#67e8f9', '#22d3ee', 0.92);
+
+  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.86, 14, 12), matIndigo);
+  torso.scale.set(0.95, 1.15, 1.38);
+  torso.position.set(0, 1.48, 0);
+  const chestFluff = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.68, 12, 10), matFeather);
+  chestFluff.scale.set(1.08, 0.72, 0.78);
+  chestFluff.position.set(0, 1.68, 0.65);
+
+  headPivot.position.set(0, 2.38, 0.78);
+  const neck = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.28, 0.42, 0.95, 10), matIndigo);
+  neck.position.set(0, 2.02, 0.56);
+  neck.rotation.x = 0.28;
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.46, 12, 10), matIndigo);
+  head.scale.set(0.9, 0.92, 1.18);
+  const beak = addWithOutline(headPivot, new THREE.ConeGeometry(0.18, 0.52, 6), matDeep);
+  beak.rotation.x = Math.PI * 0.5;
+  beak.position.set(0, -0.05, 0.58);
+  const crest = addWithOutline(headPivot, new THREE.ConeGeometry(0.18, 0.65, 6), matCyanGlow);
+  crest.position.set(0, 0.46, 0.02);
+  crest.rotation.x = -0.35;
+  const eyeMat = attachAnimeEyes(headPivot, 'frost_shadowbeak', isAlpha, 0.35, 0.28, 0.06, 0.25, 0.2);
+
+  // Massive royal-blue feathered wings
+  const buildWing = (side: -1 | 1) => {
+    const wg = new THREE.Group();
+    wg.position.set(side * 0.72, 1.92, 0.05);
+    const upper = addWithOutline(wg, new THREE.BoxGeometry(2.35, 0.14, 1.15), matIndigo);
+    upper.position.set(side * 1.15, 0.25, -0.15);
+    upper.rotation.z = side * 0.24;
+    const tip = addWithOutline(wg, new THREE.BoxGeometry(1.45, 0.11, 0.85), matFeather);
+    tip.position.set(side * 2.45, 0.55, -0.25);
+    tip.rotation.z = side * 0.38;
+    bodyPivot.add(wg);
+    return wg;
+  };
+  const leftWing = buildWing(-1);
+  const rightWing = buildWing(1);
+
+  // Signature glowing cyan tail halo ring (Image 3!)
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 1.18, -1.05);
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.11, 10, 28), matCyanGlow);
+  halo.position.set(0, 0.05, -0.22);
+  tailPivot.add(halo);
+  for (let i = -2; i <= 2; i++) {
+    const feather = addWithOutline(tailPivot, new THREE.BoxGeometry(0.18, 0.08, 1.35), matDeep);
+    feather.position.set(i * 0.24, -0.05, -0.78);
+    feather.rotation.y = i * 0.14;
+    tailPivot.add(feather);
+  }
+  bodyPivot.add(tailPivot);
+
+  const legs: THREE.Object3D[] = [];
+  [-0.4, 0.4].forEach((lx) => {
+    const leg = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.14, 0.11, 0.92, 8), matDeep);
+    leg.position.set(lx, 0.48, 0.1);
+    legs.push(leg);
+  });
+
+  return { leftWing, rightWing, tailPivot, eyeMat, legs, rigKind: 'sky_dragon' };
+}
+
+/** Image 5: Quivern (Huge fluffy white & ice-blue winged snow dragon) */
+function buildQuivernSnow(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matWhite = makeToon('#f8fafc');
+  const matIceBlue = makeToon('#7dd3fc', '#38bdf8', 0.12);
+  const matCloud = makeToon('#e0f2fe');
+
+  const body = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.96, 16, 14), matWhite);
+  body.scale.set(0.98, 1.18, 0.98);
+  body.position.set(0, 1.12, 0);
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.76, 14, 12), matCloud);
+  belly.scale.set(0.86, 0.95, 0.56);
+  belly.position.set(0, 1.02, 0.48);
+
+  headPivot.position.set(0, 2.38, 0.24);
+  const neck = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.32, 0.46, 0.65, 10), matWhite);
+  neck.position.set(0, 2.02, 0.18);
+  const collar = addWithOutline(bodyPivot, new THREE.TorusGeometry(0.56, 0.22, 8, 18), matCloud);
+  collar.rotation.x = Math.PI * 0.5;
+  collar.position.set(0, 1.88, 0.12);
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.46, 14, 12), matWhite);
+  const snout = addWithOutline(headPivot, new THREE.SphereGeometry(0.28, 12, 10), matCloud);
+  snout.scale.set(1.0, 0.72, 1.18);
+  snout.position.set(0, -0.08, 0.34);
+  // Signature long fluffy pale-blue ears (Image 5!)
+  [-1, 1].forEach((side) => {
+    const ear = addWithOutline(headPivot, new THREE.SphereGeometry(0.22, 10, 10), matIceBlue);
+    ear.scale.set(0.82, 2.15, 0.62);
+    ear.position.set(side * 0.34, 0.68, -0.08);
+    ear.rotation.z = -side * 0.28;
+  });
+  const eyeMat = attachAnimeEyes(headPivot, 'quivern', isAlpha, 0.38, 0.22, 0.08, 0.34, 0.2);
+
+  // Giant sweeping angel-like white-to-ice-blue wings
+  const buildWing = (side: -1 | 1) => {
+    const wg = new THREE.Group();
+    wg.position.set(side * 0.68, 1.65, -0.18);
+    const panel = addWithOutline(wg, new THREE.BoxGeometry(2.55, 1.55, 0.18), matWhite);
+    panel.position.set(side * 1.25, 0.22, -0.15);
+    panel.rotation.z = side * 0.16;
+    const edge = addWithOutline(wg, new THREE.BoxGeometry(2.45, 0.55, 0.2), matIceBlue);
+    edge.position.set(side * 1.25, -0.45, -0.15);
+    edge.rotation.z = side * 0.16;
+    bodyPivot.add(wg);
+    return wg;
+  };
+  const leftWing = buildWing(-1);
+  const rightWing = buildWing(1);
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.72, -0.78);
+  const tail = addWithOutline(tailPivot, new THREE.ConeGeometry(0.45, 1.85, 10), matWhite);
+  tail.rotation.x = -Math.PI * 0.42;
+  tail.position.z = -0.78;
+  bodyPivot.add(tailPivot);
+
+  const legs: THREE.Object3D[] = [];
+  [-0.48, 0.48].forEach((lx) => {
+    const leg = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.24, 0.2, 0.62, 10), matWhite);
+    leg.position.set(lx, 0.32, 0.08);
+    legs.push(leg);
+  });
+  return { leftWing, rightWing, tailPivot, eyeMat, legs, rigKind: 'sky_dragon' };
+}
+
+/** Image 6: Frost Deer / Reindrix (White snow stag with colossal glowing cyan crystal antlers & red eyes) */
+function buildReindrixFrost(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matSnow = makeToon('#f0f9ff');
+  const matIce = makeToon('#bae6fd');
+  const matCrystal = makeToon('#22d3ee', '#06b6d4', 0.62);
+
+  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.68, 14, 12), matSnow);
+  torso.scale.set(0.78, 0.84, 1.48);
+  torso.position.set(0, 1.18, 0);
+  const chest = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.56, 12, 10), matIce);
+  chest.position.set(0, 1.32, 0.62);
+
+  const neck = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.22, 0.34, 0.92, 10), matSnow);
+  neck.position.set(0, 1.82, 0.72);
+  neck.rotation.x = 0.28;
+  headPivot.position.set(0, 2.28, 0.92);
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.36, 12, 10), matSnow);
+  head.scale.set(0.86, 0.85, 1.24);
+  const snout = addWithOutline(headPivot, new THREE.ConeGeometry(0.16, 0.42, 8), matSnow);
+  snout.rotation.x = Math.PI * 0.5;
+  snout.position.set(0, -0.06, 0.42);
+  const nose = addWithOutline(headPivot, new THREE.SphereGeometry(0.08, 8, 8), matCrystal);
+  nose.position.set(0, -0.05, 0.6);
+  const eyeMat = attachAnimeEyes(headPivot, 'reindrix_frost', isAlpha, 0.28, 0.22, 0.06, 0.22, 0.16);
+
+  // Towering branching crystalline cyan antlers (Image 6 silhouette!)
+  const browCrystal = addWithOutline(headPivot, new THREE.ConeGeometry(0.16, 0.78, 5), matCrystal);
+  browCrystal.position.set(0, 0.56, 0.12);
+  browCrystal.rotation.x = 0.22;
+  [-1, 1].forEach((side) => {
+    const mainBeam = addWithOutline(headPivot, new THREE.CylinderGeometry(0.06, 0.12, 1.48, 6), matCrystal);
+    mainBeam.position.set(side * 0.48, 0.82, -0.1);
+    mainBeam.rotation.set(-0.22, 0, -side * 0.52);
+    const branch1 = addWithOutline(headPivot, new THREE.ConeGeometry(0.07, 0.78, 5), matCrystal);
+    branch1.position.set(side * 0.88, 1.15, -0.18);
+    branch1.rotation.set(0.15, 0, -side * 0.35);
+    const branch2 = addWithOutline(headPivot, new THREE.ConeGeometry(0.06, 0.62, 5), matCrystal);
+    branch2.position.set(side * 0.64, 1.32, 0.05);
+    branch2.rotation.set(0.35, 0, -side * 0.12);
+  });
+
+  const legs: THREE.Object3D[] = [];
+  [
+    [-0.36, 0.64],
+    [0.36, 0.64],
+    [-0.36, -0.68],
+    [0.36, -0.68],
+  ].forEach(([lx, lz]) => {
+    const leg = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.11, 0.08, 1.05, 8), matSnow);
+    leg.position.set(lx, 0.52, lz);
+    const hoof = addWithOutline(leg, new THREE.CylinderGeometry(0.09, 0.1, 0.16, 8), matCrystal);
+    hoof.position.y = -0.48;
+    legs.push(leg);
+  });
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 1.24, -0.96);
+  const tail = addWithOutline(tailPivot, new THREE.ConeGeometry(0.16, 0.46, 8), matIce);
+  tail.rotation.x = -0.95;
+  bodyPivot.add(tailPivot);
+
+  return { tailPivot, eyeMat, legs, rigKind: 'fenglope' };
+}
+
+/** Image 7: Cryolinx Beast (Grey/white armored snow lynx-dragon with cyan crystal horns & yellow eyes) */
+function buildCryolinxFrost(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matSlate = makeToon('#4b5563');
+  const matWhite = makeToon('#e5e7eb');
+  const matCrystal = makeToon('#22d3ee', '#06b6d4', 0.58);
+
+  const torso = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.86, 14, 12), matSlate);
+  torso.scale.set(0.95, 0.88, 1.45);
+  torso.position.set(0, 1.16, 0);
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.7, 12, 10), matWhite);
+  belly.scale.set(0.82, 0.55, 1.2);
+  belly.position.set(0, 0.85, 0.12);
+  // Glowing dorsal crystal spines down the back!
+  for (let i = 0; i < 4; i++) {
+    const spine = addWithOutline(bodyPivot, new THREE.ConeGeometry(0.14, 0.62 - i * 0.08, 5), matCrystal);
+    spine.position.set(0, 1.88 - i * 0.06, 0.45 - i * 0.42);
+    spine.rotation.x = -0.45;
+  }
+
+  headPivot.position.set(0, 1.62, 1.02);
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.56, 14, 12), matSlate);
+  head.scale.set(1.05, 0.86, 1.15);
+  const jaw = addWithOutline(headPivot, new THREE.SphereGeometry(0.38, 10, 10), matWhite);
+  jaw.scale.set(0.92, 0.46, 0.92);
+  jaw.position.set(0, -0.22, 0.25);
+  // Layered cyan crystal horns & cheek armor spikes (Image 7!)
+  [-1, 1].forEach((side) => {
+    const browHorn = addWithOutline(headPivot, new THREE.ConeGeometry(0.16, 1.05, 5), matCrystal);
+    browHorn.position.set(side * 0.44, 0.58, -0.18);
+    browHorn.rotation.set(-0.55, 0, -side * 0.35);
+    const cheekSpike = addWithOutline(headPivot, new THREE.ConeGeometry(0.12, 0.72, 5), matCrystal);
+    cheekSpike.position.set(side * 0.58, -0.04, 0.06);
+    cheekSpike.rotation.set(0.1, 0, -side * 1.18);
+  });
+  const eyeMat = attachAnimeEyes(headPivot, 'cryolinx_frost', isAlpha, 0.42, 0.3, 0.04, 0.38, 0.22);
+
+  const legs: THREE.Object3D[] = [];
+  [
+    [-0.52, 0.68],
+    [0.52, 0.68],
+    [-0.52, -0.68],
+    [0.52, -0.68],
+  ].forEach(([lx, lz]) => {
+    const leg = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.22, 0.16, 0.92, 8), matWhite);
+    leg.position.set(lx, 0.46, lz);
+    const claw = addWithOutline(leg, new THREE.BoxGeometry(0.28, 0.14, 0.28), matCrystal);
+    claw.position.set(0, -0.44, 0.1);
+    legs.push(leg);
+  });
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 1.24, -1.16);
+  const tail = addWithOutline(tailPivot, new THREE.ConeGeometry(0.2, 1.38, 7), matSlate);
+  tail.rotation.x = -1.15;
+  tail.position.set(0, 0.28, -0.52);
+  bodyPivot.add(tailPivot);
+
+  return { tailPivot, eyeMat, legs, rigKind: 'fenglope' };
+}
+
+/** Image 8: Chillet (Cute light-blue & white snow ferret-dragon with zigzag dark-blue ears) */
+function buildChilletFrost(bodyPivot: THREE.Group, headPivot: THREE.Group, isAlpha: boolean): Partial<PalVisualRig> {
+  const matSky = makeToon('#7dd3fc');
+  const matCream = makeToon('#f8fafc');
+  const matNavy = makeToon('#1e40af');
+
+  const body = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.62, 14, 12), matSky);
+  body.scale.set(0.84, 0.72, 1.72);
+  body.position.set(0, 0.68, 0);
+  const belly = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.52, 12, 10), matCream);
+  belly.scale.set(0.76, 0.45, 1.56);
+  belly.position.set(0, 0.48, 0.08);
+
+  const neck = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.24, 0.34, 0.78, 12), matSky);
+  neck.position.set(0, 1.05, 0.78);
+  neck.rotation.x = 0.22;
+  const chestCream = addWithOutline(bodyPivot, new THREE.SphereGeometry(0.26, 10, 10), matCream);
+  chestCream.scale.set(0.85, 1.45, 0.55);
+  chestCream.position.set(0, 0.98, 0.98);
+
+  headPivot.position.set(0, 1.48, 0.96);
+  const head = addWithOutline(headPivot, new THREE.SphereGeometry(0.42, 14, 12), matSky);
+  head.scale.set(1.02, 0.88, 1.05);
+  const muzzle = addWithOutline(headPivot, new THREE.SphereGeometry(0.26, 10, 10), matCream);
+  muzzle.scale.set(1.12, 0.62, 0.95);
+  muzzle.position.set(0, -0.14, 0.28);
+  // Signature dark-blue tipped zigzag ears + cheek tufts (Image 8!)
+  [-1, 1].forEach((side) => {
+    const ear = addWithOutline(headPivot, new THREE.SphereGeometry(0.18, 10, 10), matSky);
+    ear.scale.set(0.75, 1.82, 0.45);
+    ear.position.set(side * 0.32, 0.52, -0.05);
+    ear.rotation.z = -side * 0.38;
+    const earTip = addWithOutline(headPivot, new THREE.ConeGeometry(0.12, 0.32, 6), matNavy);
+    earTip.position.set(side * 0.42, 0.78, -0.05);
+    earTip.rotation.z = -side * 0.38;
+    const cheek = addWithOutline(headPivot, new THREE.ConeGeometry(0.12, 0.28, 6), matCream);
+    cheek.position.set(side * 0.42, -0.06, 0.08);
+    cheek.rotation.z = -side * 1.15;
+  });
+  const eyeMat = attachAnimeEyes(headPivot, 'chillet_frost', isAlpha, 0.36, 0.24, 0.04, 0.3, 0.22);
+
+  const legs: THREE.Object3D[] = [];
+  [
+    [-0.3, 0.58],
+    [0.3, 0.58],
+    [-0.3, -0.58],
+    [0.3, -0.58],
+  ].forEach(([lx, lz]) => {
+    const leg = addWithOutline(bodyPivot, new THREE.CylinderGeometry(0.12, 0.11, 0.42, 8), matSky);
+    leg.position.set(lx, 0.22, lz);
+    legs.push(leg);
+  });
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.66, -0.96);
+  const tail = addWithOutline(tailPivot, new THREE.ConeGeometry(0.28, 1.45, 10), matSky);
+  tail.rotation.x = -Math.PI * 0.45;
+  tail.position.z = -0.68;
+  bodyPivot.add(tailPivot);
+
+  return { tailPivot, eyeMat, legs, rigKind: 'fenglope' };
 }
 
 export function animatePalRig(

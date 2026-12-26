@@ -952,6 +952,10 @@ export default function App() {
             onCondensePal={(t, f) => engineRef.current?.condensePal(t, f)}
             onHealAll={() => engineRef.current?.reviveAllAndHeal()}
             onRevivePal={(uid) => engineRef.current?.feedOrHealPal(uid)}
+            onAssignBreedingParent={(slot, uid) => engineRef.current?.assignBreedingParent(slot, uid)}
+            onLoadBreedingCake={() => engineRef.current?.loadBreedingCake()}
+            onClaimBreedingEgg={() => engineRef.current?.claimBreedingEgg()}
+            onUseShockTonic={() => engineRef.current?.useShockTonic()}
             onOpenFastTravelMap={() => {
               setMapCanFastTravel(true);
               openModal('map');

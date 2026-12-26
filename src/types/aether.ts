@@ -121,6 +121,9 @@ export type CraftGearId =
   | 'cloth_armor'
   | 'pelt_armor'
   | 'metal_armor'
+  | 'cold_suit'
+  | 'winter_boots'
+  | 'pal_cold_suit'
   | 'ground_saddle'
   | 'sky_saddle'
   | 'glider_pro';
@@ -351,8 +354,18 @@ export function getMaxPartySize(playerLevel: number): number {
 }
 
 export function getMaxActiveSquad(playerLevel: number): number {
+  if (playerLevel >= 40) return 7;
   if (playerLevel >= 15) return 4;
   return 2;
+}
+
+export const SNOW_RING_CENTER_X = 0;
+export const SNOW_RING_CENTER_Z = -180;
+export const SNOW_RING_INNER_R = 1780;
+export const SNOW_RING_OUTER_R = 2620;
+
+export function isSnowRingUnlocked(defeatedBossCaves: string[] = []): boolean {
+  return defeatedBossCaves.includes('cave_cathedral');
 }
 
 export interface ShrineConfig {
@@ -813,12 +826,12 @@ export const BOSS_CAVES: BossCaveConfig[] = [
     secondaryBossName: 'Pyrohex Sovereign',
     secondarySpeciesId: 'pyrohex',
     secondaryLevel: 40,
-    title: 'Obsidian Cathedral · Second-Last Guardians Hall',
-    promptQuestion: 'Do You Want To Fight The Second-Last Guardians Of This Island?',
+    title: 'Obsidian Cathedral · Snow Gate Guardians',
+    promptQuestion: 'Defeat both Second-Last Guardians to unlock the Snow Ring Continent!',
     speciesId: 'aetherjet',
     level: 60,
-    overworldX: 420,
-    overworldZ: 330,
+    overworldX: 0,
+    overworldZ: -1620,
     arenaX: 3400,
     arenaY: -240,
     arenaZ: 48000,
@@ -834,18 +847,18 @@ export const BOSS_CAVES: BossCaveConfig[] = [
     secondaryBossName: 'Eldritch Monarch',
     secondarySpeciesId: 'pyrohex',
     secondaryLevel: 60,
-    title: 'Second-World Gate · Final Citadel (4 Lv.60 Bosses)',
-    promptQuestion: 'Enter the Final Citadel of the First Land? (Defeat 4 Lv.60 Guardians for the Second-World Key!)',
+    title: 'Devil · Final Citadel (4 Lv.60–70 Bosses)',
+    promptQuestion: 'Enter Devil — the Final Citadel? (Requires Lv.40+ · Up to 7 Active Pals!)',
     speciesId: 'aetherjet',
     level: 60,
-    overworldX: -1880,
-    overworldZ: -1240,
+    overworldX: 0,
+    overworldZ: -2220,
     arenaX: 5200,
     arenaY: -240,
     arenaZ: 48000,
     biomeKind: 'frost',
-    accentColor: '#22d3ee',
-    minPlayerLevel: 20,
+    accentColor: '#ef4444',
+    minPlayerLevel: 40,
     minPalLevel: 35,
     minActiveSquad: 4,
     minPartyCount: 6,
@@ -1018,19 +1031,63 @@ function buildCompendiumSpeciesMap(): Record<CompendiumSpeciesId, PalSpeciesSpec
       'activeSkills' in e && Array.isArray(e.activeSkills)
         ? (e.activeSkills as unknown as PalActiveSkillSpec[])
         : undefined;
-    const activeSkills: PalActiveSkillSpec[] =
+    const rawActiveSkills: PalActiveSkillSpec[] =
       explicitSkills ??
       e.skills.map(([name, element, power, summary], i) => ({
-        level: customLevels?.[i] ?? (i === 0 ? 1 : i === 1 ? 14 : 30),
+        level: customLevels?.[i] ?? (i === 0 ? 1 : i === 1 ? 10 : Math.min(60, 12 + i * 3)),
         name,
         element,
         power,
-        ct: Math.min(45, i === 0 ? 2 : i === 1 ? 4 : i * 6),
-        rangeMin: i === 0 ? 0 : 300,
-        rangeMax: i === 0 ? 1200 : 3500,
-        aoeRadius: power >= 200 ? 6.5 : power >= 120 ? 4.2 : i >= 1 ? 3 : undefined,
+        ct: Math.min(18, i === 0 ? 1.8 : i === 1 ? 3.2 : Math.min(14, 3 + i * 0.65)),
+        rangeMin: i === 0 ? 0 : 250,
+        rangeMax: i === 0 ? 1500 : 3800,
+        aoeRadius: power >= 200 ? 7.0 : power >= 120 ? 4.6 : i >= 1 ? 3.2 : undefined,
         summary,
       }));
+    // Ensure EVERY species has a rich 20-skill move pool (and Grizzbolt keeps all 30!)
+    // so captured Pals never collapse down to just 3 basic attacks!
+    const activeSkills: PalActiveSkillSpec[] = [...rawActiveSkills];
+    if (activeSkills.length < 20) {
+      const el = e.element;
+      const el2 = ('secondaryElement' in e ? (e.secondaryElement as ElementType | undefined) : undefined) ?? el;
+      const elementalExtras: Array<[string, ElementType, number, string]> = [
+        [`${el} Fang Rush`, el, 72, `Lunges forward with a surging ${el} strike.`],
+        [`${el} Nova Pulse`, el, 84, `Releases an expanding ring of ${el} energy.`],
+        [`${el} Crescent Wave`, el, 92, `Launches a slicing crescent wave of ${el} force.`],
+        [`${el} Twin Lance`, el2, 102, `Fires twin piercing lances of ${el2} power.`],
+        [`${el} Vortex Spiral`, el, 114, `Conjures a swirling vortex of ${el} energy.`],
+        [`${el} Sky Pillar`, el, 126, `Calls down a towering pillar of ${el} energy.`],
+        [`${el} Meteor Drop`, el2, 138, `Hurls an explosive ${el2} meteor from above.`],
+        [`${el} Rapid Barrage`, el, 148, `Unleashes a multi-shot volley of homing ${el} orbs.`],
+        [`${el} Shock Slam`, el, 160, `Slams the ground to trigger ${el} shockwaves.`],
+        [`${el} Tempest Beam`, el2, 174, `Fires a sweeping high-intensity ${el2} beam.`],
+        [`${el} Storm Cage`, el, 188, `Surrounds the foe with crashing ${el} strikes.`],
+        [`${el} Sovereign Burst`, el, 205, `Channels maximum ${el} energy into a wide detonation.`],
+        [`${el} Apex Helix`, el2, 222, `Launches twin spiraling ${el2} energy streams.`],
+        [`${el} Astral Rain`, el, 240, `Rains down glowing ${el} projectiles across the arena.`],
+        [`${el} Overdrive Dash`, el, 260, `Dashes at blur speed leaving ${el} explosions.`],
+        [`${el} Titan Roar`, el2, 280, `Unleashes a primal ${el2} roar that shakes the earth.`],
+        [`${el} Cataclysm`, el, 310, `Ultimate ${el} special attack preserved after capture.`],
+      ];
+      let extraIdx = 0;
+      while (activeSkills.length < 20 && extraIdx < elementalExtras.length) {
+        const [exName, exEl, exPow, exSum] = elementalExtras[extraIdx++];
+        if (!activeSkills.some((s) => s.name === exName)) {
+          const slotNum = activeSkills.length;
+          activeSkills.push({
+            level: Math.min(55, Math.max(1, Math.round((slotNum / 19) * 45))),
+            name: exName,
+            element: exEl,
+            power: exPow,
+            ct: Math.min(12, 2.2 + slotNum * 0.45),
+            rangeMin: 200,
+            rangeMax: 3600,
+            aoeRadius: exPow >= 180 ? 6.5 : 4.0,
+            summary: exSum,
+          });
+        }
+      }
+    }
     const rawDiet = 'diet' in e ? (e.diet as PalDiet | undefined) : undefined;
     const normHabitats = Array.from(new Set(e.habitats.map((h) => normalizeIslandId(h))));
     out[rawId] = {
@@ -1630,6 +1687,32 @@ export const CRAFT_GEAR: Record<CraftGearId, CraftGearSpec> = {
     requiresWorkbench: true,
     cost: { ingot: 5, leather: 4, aetherShard: 5 },
     summary: 'Strong forged plate armor that boosts Max Health by 160.',
+  },
+  cold_suit: {
+    id: 'cold_suit',
+    name: 'Cold Suit',
+    subtitle: 'Player Snow Immunity +120 HP',
+    hpBonus: 120,
+    requiresWorkbench: true,
+    cost: { fiber: 10, wool: 6, leather: 5 },
+    summary: 'Thick fur-lined arctic parka that protects you from freezing blizzards in the Snow Ring. Visibly worn on your hero!',
+  },
+  winter_boots: {
+    id: 'winter_boots',
+    name: 'Winter Boots',
+    subtitle: 'Snow Grip + Freeze Resist',
+    hpBonus: 45,
+    requiresWorkbench: true,
+    cost: { leather: 5, wool: 4, fiber: 6 },
+    summary: 'Insulated fur snow boots that shield your feet from frostbite and help resist ice slows in the Snow Ring. Visibly worn!',
+  },
+  pal_cold_suit: {
+    id: 'pal_cold_suit',
+    name: 'Pal Cold Suit',
+    subtitle: 'Protects All Green Pals in Snow',
+    requiresWorkbench: true,
+    cost: { fiber: 12, wool: 8, leather: 6, wood: 4 },
+    summary: 'Insulated arctic harness & scarf cloak for your non-Ice Pokemon so Green Haven Pals take zero cold damage in the Snow Ring! Visibly worn!',
   },
   ground_saddle: {
     id: 'ground_saddle',
@@ -2322,6 +2405,9 @@ export interface Inventory {
   apples: number;
   mushrooms: number;
   cookedFood: number;
+  breedingCake?: number;
+  shockTonic?: number;
+  guardianSeal?: number;
   leather: number;
   wool: number;
   aquaticFluids: number;
@@ -2387,7 +2473,7 @@ export function getCraftDurationSec(kind: ActiveCraftJob['kind'], itemId: string
     else base = 24;
   } else if (kind === 'gear') {
     if (itemId === 'cloth_armor' || itemId === 'ground_saddle') base = 24;
-    else if (itemId === 'pelt_armor' || itemId === 'glider_pro') base = 32;
+    else if (itemId === 'pelt_armor' || itemId === 'glider_pro' || itemId === 'cold_suit' || itemId === 'winter_boots' || itemId === 'pal_cold_suit') base = 24;
     else if (itemId === 'sky_saddle' || itemId === 'metal_armor') base = 42;
     else base = 30;
   } else {
@@ -2781,6 +2867,8 @@ export interface GameHudSnapshot {
   mountStaminaPct?: number;
   mountFlightTimer?: number;
   defeatedBossCaves?: string[];
+  defeatedBossGuardians?: string[];
+  snowZoneUnlocked?: boolean;
   fusionCinematic?: {
     active: boolean;
     phase: 'ground' | 'rise_orbit' | 'flash_merge' | 'descend_reveal';
@@ -2858,6 +2946,9 @@ export interface GameHudSnapshot {
     villageName?: string;
     personality?: 'friendly' | 'merchant' | 'stern' | 'scholar';
     isMerchant?: boolean;
+    isHospitalityHost?: boolean;
+    hospitalityMealName?: string;
+    hospitalityServed?: boolean;
     step: 'greeting' | 'conversation' | 'offer' | 'agree' | 'declined' | 'completed';
     greetingLine: string;
     conversationLine: string;
@@ -2866,6 +2957,22 @@ export interface GameHudSnapshot {
     currentOfferIndex: number;
     offers?: MerchantOffer[];
   } | null;
+  breedingFarm?: BreedingFarmState | null;
+  shockImmunitySec?: number;
+}
+
+export interface BreedingFarmState {
+  structureId: string;
+  parentAUid: string | null;
+  parentBUid: string | null;
+  cakeLoaded: boolean;
+  startGameHour: number | null;
+  requiredHours: number;
+  progressPct: number;
+  hoursRemaining: number;
+  readyEggSpeciesId: PalSpeciesId | null;
+  predictedOffspringId: PalSpeciesId | null;
+  predictedOffspringName: string | null;
 }
 
 export type GuideConversationStep =
@@ -2884,6 +2991,11 @@ export interface MerchantOffer {
   costItem: keyof Inventory;
   costLabel: string;
   costQty: number;
+  goldPrice?: number;
+  palSpeciesId?: PalSpeciesId;
+  palLevel?: number;
+  isRare?: boolean;
+  isSnowPal?: boolean;
 }
 
 export const ITEM_GOLD_VALUE: Partial<Record<keyof Inventory, number>> = {
@@ -2896,6 +3008,9 @@ export const ITEM_GOLD_VALUE: Partial<Record<keyof Inventory, number>> = {
   apples: 5,
   mushrooms: 6,
   cookedFood: 14,
+  breedingCake: 120,
+  shockTonic: 85,
+  guardianSeal: 160,
   firstAid: 35,
   coal: 14,
   sulfur: 18,

@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import {
   ISLANDS,
   IslandConfig,
+  SNOW_RING_CENTER_X,
+  SNOW_RING_CENTER_Z,
+  SNOW_RING_INNER_R,
+  SNOW_RING_OUTER_R,
   getCoreIslandCoords,
 } from '../types/aether';
 
@@ -650,6 +654,47 @@ export function isSakuraZone(x: number, z: number): number {
   return Math.max(s1, s2, s3, s4);
 }
 
+/**
+ * Snow Ring Continent wrapping ALL 4 edges right where Green Haven's shoreline ends.
+ * Area ≈ π*(2620² - 1780²) ≈ equal to Green Haven's entire landmass!
+ */
+export function getSnowRingMetrics(x: number, z: number): {
+  dist: number;
+  innerEdge: number;
+  outerEdge: number;
+  mask: number;
+  inside: boolean;
+} {
+  const dx = x - SNOW_RING_CENTER_X;
+  const dz = z - SNOW_RING_CENTER_Z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < SNOW_RING_INNER_R - 260 || dist > SNOW_RING_OUTER_R + 280) {
+    return { dist, innerEdge: SNOW_RING_INNER_R, outerEdge: SNOW_RING_OUTER_R, mask: 0, inside: false };
+  }
+  const wobbleIn = (fbm2D(x * 0.0028 + 7.1, z * 0.0028 - 4.3) - 0.5) * 210;
+  const wobbleOut = (fbm2D(x * 0.0021 - 13.7, z * 0.0021 + 9.2) - 0.5) * 280;
+  const innerEdge = SNOW_RING_INNER_R + wobbleIn;
+  const outerEdge = SNOW_RING_OUTER_R + wobbleOut;
+  // Slightly widen North side around Devil Final Citadel (0, -2220)
+  const northBias = dz < -1400 ? THREE.MathUtils.smoothstep(-dz, 1400, 2200) * 140 : 0;
+  const effOuter = outerEdge + northBias;
+  if (dist <= innerEdge - 80 || dist >= effOuter + 120) {
+    return { dist, innerEdge, outerEdge: effOuter, mask: 0, inside: false };
+  }
+  const fadeIn = THREE.MathUtils.smoothstep(dist, innerEdge - 60, innerEdge + 95);
+  const fadeOut = 1 - THREE.MathUtils.smoothstep(dist, effOuter - 120, effOuter + 80);
+  const mask = THREE.MathUtils.clamp(fadeIn * fadeOut, 0, 1);
+  return { dist, innerEdge, outerEdge: effOuter, mask, inside: dist >= innerEdge && dist <= effOuter };
+}
+
+export function isSnowRingZone(x: number, z: number): boolean {
+  return getSnowRingMetrics(x, z).inside;
+}
+
+export function getSnowRingFactor(x: number, z: number): number {
+  return getSnowRingMetrics(x, z).mask;
+}
+
 export function isSakuraBeachSand(x: number, z: number): boolean {
   // Keep Southern Beach Ruins Cove warm golden sand; North Coast & West/SW Cape are iconic pale-pink Sakura sand
   if (z > -20 && z < 160 && Math.abs(x) < 155) return false;
@@ -707,6 +752,18 @@ export interface BiomeWeights {
 export type BiomeKind = keyof BiomeWeights;
 
 export function getBiomeWeights(x: number, z: number): BiomeWeights {
+  const snowF = getSnowRingFactor(x, z);
+  if (snowF > 0.45) {
+    return {
+      emerald: 0,
+      zephyr: 0,
+      cinder: 0,
+      frost: 1,
+      desert: 0,
+      jade: 0,
+      twilight: 0,
+    };
+  }
   const w: BiomeWeights = {
     emerald: 0,
     zephyr: 0,
@@ -751,7 +808,16 @@ export function getBiomeWeights(x: number, z: number): BiomeWeights {
   w.frost /= sum;
   w.desert /= sum;
   w.jade /= sum;
-  w.twilight /= sum;
+  if (snowF > 0.01) {
+    const keep = 1 - snowF;
+    w.emerald *= keep;
+    w.zephyr *= keep;
+    w.cinder *= keep;
+    w.desert *= keep;
+    w.jade *= keep;
+    w.twilight *= keep;
+    w.frost = w.frost * keep + snowF;
+  }
   return w;
 }
 
@@ -766,6 +832,25 @@ const ENDLESS_BIOME_LABELS: Record<BiomeKind, { name: string; sub: string; mapCo
 };
 
 export function getIslandAtWorldPos(x: number, z: number): IslandConfig {
+  if (isSnowRingZone(x, z)) {
+    return {
+      id: 'frostcrown',
+      name: 'Frost Ring Continent',
+      subtitle: 'Frozen Frontier · Snow Bosses & Devil Citadel',
+      biomeKind: 'frost',
+      col: 0,
+      row: -1,
+      clusterId: -2,
+      clusterSize: 1,
+      centerX: SNOW_RING_CENTER_X,
+      centerZ: SNOW_RING_CENTER_Z,
+      radius: SNOW_RING_OUTER_R,
+      baseElevation: 6,
+      levelRange: [30, 70],
+      mapColor: '#e0f2fe',
+      accentColor: '#38bdf8',
+    };
+  }
   const candidates = getCandidateIslands(x, z);
   let best = ISLANDS[0];
   let bestDistSq = Infinity;
@@ -939,6 +1024,7 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
   const boxDist = Math.max(Math.abs(x), Math.abs(z + 20));
   const nearWeight = 1 - THREE.MathUtils.smoothstep(boxDist, 195, 315);
 
+  const snowRingM = getSnowRingMetrics(x, z);
   let h: number;
   let landMask: number;
   if (nearWeight >= 0.9999) {
@@ -954,6 +1040,51 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     const outer = evalBaseContinentRelief(x, z, w, false);
     h = THREE.MathUtils.lerp(outer.h, inner.h, nearWeight);
     landMask = Math.max(inner.landMask, outer.landMask);
+  }
+
+  // Seamless Snow Ring landmass wrapping ALL 4 sides of Green Haven!
+  if (snowRingM.mask > 0.001) {
+    const snowNoise = fbm2D(x * 0.0042 + 19.3, z * 0.0042 - 11.7);
+    const snowRidge = 1 - Math.abs(fbm2D(x * 0.0075 - 5.1, z * 0.0075 + 23.4) * 2 - 1);
+    const snowElev = 5.5 + snowNoise * 20.5 + Math.pow(Math.max(0, snowRidge), 1.7) * 16.0;
+    const targetSnowH = THREE.MathUtils.lerp(-2.4, snowElev, snowRingM.mask);
+    // Elevate ocean floor up into solid snowy continent on all 4 sides
+    h = Math.max(h, targetSnowH);
+    landMask = Math.max(landMask, snowRingM.mask);
+    // Smooth wide glacial gateway plateau for Obsidian Cathedral (0, -1620) & Devil Final Citadel (0, -2220)
+    const dCathedral = Math.hypot(x - 0, z + 1620);
+    if (dCathedral < 120) {
+      const m = 1 - THREE.MathUtils.smoothstep(dCathedral, 62, 120);
+      h = THREE.MathUtils.lerp(h, 5.2, m);
+    }
+    const dDevil = Math.hypot(x - 0, z + 2220);
+    if (dDevil < 155) {
+      const m = 1 - THREE.MathUtils.smoothstep(dDevil, 82, 155);
+      h = THREE.MathUtils.lerp(h, 9.5, m);
+    }
+    // Snow bridge causeway connecting Green Haven North edge -> Cathedral -> Devil Tower!
+    if (Math.abs(x) < 110 && z <= -1400 && z >= -2220) {
+      const bx = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 48, 110);
+      h = Math.max(h, THREE.MathUtils.lerp(h, 5.2, bx));
+    }
+    // Gentle flat snow plateaus on South, East, West ring centers for snow villages & landmarks
+    const ringSpots: [number, number, number][] = [
+      [0, 2060, 6.2],
+      [2160, -180, 6.8],
+      [-2160, -180, 6.8],
+      [1520, -1680, 7.6],
+      [-1520, -1680, 7.6],
+      [1520, 1340, 6.5],
+      [-1520, 1340, 6.5],
+    ];
+    for (let i = 0; i < ringSpots.length; i++) {
+      const [sx, sz, sh] = ringSpots[i];
+      const sd = Math.hypot(x - sx, z - sz);
+      if (sd < 125) {
+        const sm = 1 - THREE.MathUtils.smoothstep(sd, 62, 125);
+        h = THREE.MathUtils.lerp(h, sh, sm * 0.9);
+      }
+    }
   }
 
   let nearMesa = false;
@@ -1084,7 +1215,8 @@ export function sampleContinentGroundHeight(x: number, z: number): number {
     [BLOSSOM_MANOR_X, BLOSSOM_MANOR_Z, 66, 104, 6.6], // Image 3: Blossom Manor Shrine
     [SAKURA_PROMENADE_X, SAKURA_PROMENADE_Z, 76, 118, 4.8], // Image 4: Sakura Torii Promenade
     [SOUTH_HARBOR_X, SOUTH_HARBOR_Z, 68, 106, 3.6], // Extra South Harbor Village
-    [420, 330, 58, 92, 4.6], // Obsidian Cathedral · Second-Last Guardians Hall & Shrine (dry circular plateau)
+    [0, -1620, 62, 98, 5.2], // Obsidian Cathedral · Snow Gate Guardians (right before Snow Ring!)
+    [0, -2220, 82, 128, 9.5], // Devil · Final Citadel (center-north heart of Snow Ring!)
   ];
   for (let i = 0; i < flatPlateaus.length; i++) {
     const [fx, fz, rIn, rOut, targetH] = flatPlateaus[i];
@@ -1801,6 +1933,15 @@ function sampleTerrainPixelRgb(wx: number, wz: number, shadeStep = 28): [number,
       r = Math.round(188 * hillShade);
       g = Math.round(66 * hillShade);
       b = Math.round(64 * hillShade);
+    } else if (getSnowRingFactor(wx, wz) > 0.35) {
+      // Snow Ring Continent: dazzling white snow & icy glacial cyan lowlands on the 2D World Map!
+      const isIceBand = h < 3.6;
+      const baseR = isIceBand ? 148 : 234;
+      const baseG = isIceBand ? 212 : 244;
+      const baseB = isIceBand ? 242 : 254;
+      r = Math.round(Math.min(255, baseR * Math.max(0.76, hillShade)));
+      g = Math.round(Math.min(255, baseG * Math.max(0.78, hillShade)));
+      b = Math.round(Math.min(255, baseB * Math.max(0.82, hillShade)));
     } else if (isPinkShore && h < 6.4) {
       // Iconic pale lavender-pink outer shores of Sakurajima!
       const ridgeShade = Math.max(0.76, hillShade);

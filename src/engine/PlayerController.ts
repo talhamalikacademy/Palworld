@@ -86,6 +86,10 @@ export class PlayerController {
   private slashArcMesh!: THREE.Mesh;
   private weaponMeshes: Record<WeaponId, THREE.Object3D>;
   private torchOffhandGroup = new THREE.Group();
+  private coldSuitGroup = new THREE.Group();
+  private winterBootsMeshes: THREE.Object3D[] = [];
+  private mountRadius = 0.85;
+  private mountVisualHeight = 1.6;
   private torchMainFlame!: THREE.Mesh;
   private torchOffhandFlame!: THREE.Mesh;
   private torchLight: THREE.PointLight;
@@ -743,6 +747,18 @@ export class PlayerController {
         const strap = addPart(shinGroup, laceStrapGeo, matGold);
         strap.position.set(0, -0.22 - ly, 0.03);
       });
+      // Visible Winter Snow Boot fur cuff & insulated tread overlay (shown when Winter Boots crafted!)
+      const matSnowFur = this.toonMat('#f8fafc');
+      const matArcticBlue = this.toonMat('#0284c7');
+      const bootOverlay = new THREE.Group();
+      const furCuff = addPart(bootOverlay, new THREE.TorusGeometry(0.088, 0.026, 6, 12), matSnowFur);
+      furCuff.rotation.x = Math.PI * 0.5;
+      furCuff.position.set(0, -0.18, 0);
+      const warmBoot = addPart(bootOverlay, new THREE.BoxGeometry(0.165, 0.12, 0.275), matArcticBlue);
+      warmBoot.position.set(0, -0.33, 0.048);
+      bootOverlay.visible = false;
+      shinGroup.add(bootOverlay);
+      this.winterBootsMeshes.push(bootOverlay);
       legGroup.add(shinGroup);
     };
 
@@ -754,6 +770,28 @@ export class PlayerController {
     buildLeg(this.rightLeg, this.rightShinGroup, 1);
     this.injuryBandageGroup.visible = false;
     this.bodyPivot.add(this.rightLeg);
+
+    // Visible Player Arctic Cold Suit Parka & White Fur Collar (shown when Cold Suit crafted!)
+    const matParka = this.toonMat('#dc2626');
+    const matParkaTrim = this.toonMat('#f8fafc');
+    const parkaChest = addPart(this.coldSuitGroup, new THREE.BoxGeometry(0.49, 0.58, 0.31), matParka);
+    parkaChest.position.set(0, 1.02, 0);
+    const furCollar = addPart(this.coldSuitGroup, new THREE.TorusGeometry(0.24, 0.075, 8, 16), matParkaTrim);
+    furCollar.rotation.x = Math.PI * 0.5;
+    furCollar.position.set(0, 1.32, 0);
+    const furHem = addPart(this.coldSuitGroup, new THREE.BoxGeometry(0.51, 0.08, 0.33), matParkaTrim);
+    furHem.position.set(0, 0.74, 0);
+    const beltGold = addPart(this.coldSuitGroup, new THREE.BoxGeometry(0.52, 0.06, 0.34), matGold);
+    beltGold.position.set(0, 0.92, 0);
+    this.coldSuitGroup.visible = false;
+    this.bodyPivot.add(this.coldSuitGroup);
+  }
+
+  public setColdGearVisuals(hasSuit: boolean, hasBoots: boolean) {
+    this.coldSuitGroup.visible = hasSuit;
+    for (const b of this.winterBootsMeshes) {
+      b.visible = hasBoots;
+    }
   }
 
   public applyAppearance(appearance: PlayerAppearance) {
@@ -1071,7 +1109,17 @@ export class PlayerController {
   /** Set the measured saddle height of the mount (hips rest cleanly on top of the pal's back). */
   public setMountSeat(seatY: number | null, collisionRadius = 0.85) {
     this.mountSeatY = seatY === null ? PlayerController.DEFAULT_SEAT_Y : THREE.MathUtils.clamp(seatY, 0.95, 8.5);
-    this.mountCollisionRadius = seatY === null ? 0.85 : THREE.MathUtils.clamp(collisionRadius, 0.8, 2.25);
+    this.mountCollisionRadius = seatY === null ? 0.85 : THREE.MathUtils.clamp(collisionRadius, 0.8, 2.8);
+    if (seatY === null) {
+      this.mountVisualHeight = 1.6;
+      this.mountRadius = 0.85;
+    }
+  }
+
+  /** Set the full visual bounding height & radius of a mounted Pal so huge mounts frame head-to-toe with zero clipping! */
+  public setMountBounds(height: number, radius: number) {
+    this.mountVisualHeight = THREE.MathUtils.clamp(height, 1.5, 22);
+    this.mountRadius = THREE.MathUtils.clamp(radius, 0.85, 14);
   }
 
   /** Called when the rider casts a pal power: keep the torso + weapon arm pointed at the crosshair briefly. */
@@ -1151,10 +1199,24 @@ export class PlayerController {
     let dist = anyAim ? 4.4 : this.cameraDistance + (inWideBossArena ? 2.6 : 0);
     let rightShoulder = anyAim ? 0.98 : 0.72;
     let targetH = (this.posture === 'sleep' ? 0.54 : this.posture === 'sit' ? 0.94 : 1.18) + rideLift;
-    // Big mounts: pull the camera back so both the rider on top and the full mount stay clearly framed
-    if (rideLift > 0.15) dist += Math.min(7.2, rideLift * 1.9);
     let orbitYaw = this.cameraYaw;
     let orbitPitch = this.cameraPitch;
+
+    // Dynamic Wide Overhead Framing for GIANT Mounted & Alpha Fusion Pokemon (fixes Image 9 clipping!)
+    let targetFov = 62;
+    if (this.mountedMode !== null) {
+      const giantFactor = Math.max(0, this.mountVisualHeight - 2.6) + Math.max(0, this.mountRadius - 1.4) * 1.15;
+      dist += Math.min(28, rideLift * 2.1 + giantFactor * 2.45);
+      targetH = Math.max(targetH, Math.min(10.5, this.mountVisualHeight * 0.52));
+      if (giantFactor > 1.2) {
+        orbitPitch = Math.max(orbitPitch, Math.min(0.62, 0.28 + giantFactor * 0.045));
+        targetFov = Math.min(76, 62 + giantFactor * 1.8);
+      }
+    }
+    if (Math.abs(camera.fov - targetFov) > 0.15) {
+      camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7.5, dt);
+      camera.updateProjectionMatrix();
+    }
 
     const indoorInfo = physics.isPointIndoors(
       this.position.x,

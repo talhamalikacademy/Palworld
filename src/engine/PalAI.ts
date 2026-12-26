@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getMountedSkillsForPal } from '../data/mountSkills';
+import { MountSkillSpec, getMountedSkillsForPal } from '../data/mountSkills';
 import { resolveFusionStyle } from '../data/fusionStyles';
 import { BossPowerSpec, pickKingBossPower } from '../data/bossPowers';
 import {
@@ -42,6 +42,8 @@ import {
   MUD_ROCK_MOUNTAINS,
   OASIS_SANCTUARY_X,
   OASIS_SANCTUARY_Z,
+  SW_PINE_LAKE_X,
+  SW_PINE_LAKE_Z,
   SLANTED_SPIRE_X,
   SLANTED_SPIRE_Z,
   VOLCANO_X,
@@ -54,7 +56,7 @@ import {
 } from './worldTerrain';
 import { BaseBuilder } from './BaseBuilder';
 import { DynamicEntityCollider, PhysicsWorld } from './PhysicsWorld';
-import { PalExpression, PalVisualRig, animatePalRig, createPalVisualRig, createStrangerVisualRig, measurePalSaddleHeight } from './PalFactory';
+import { PalExpression, PalVisualRig, animatePalRig, createPalVisualRig, createStrangerVisualRig, measurePalSaddleHeight, setPalColdSuit, setPalFreezeCage } from './PalFactory';
 import { soundFX } from '../audio/SoundFX';
 
 export interface ActiveWorldPal {
@@ -74,6 +76,7 @@ export interface ActiveWorldPal {
   isIntroPal?: boolean;
   isDynamicStream?: boolean;
   isBossCaveGuardian?: boolean;
+  guardianKey?: string;
   isFinalCitadelGuard?: boolean;
   finalBossPhase?: 1 | 2 | 3;
   finalBossColorRole?: 'blue' | 'green' | 'red' | 'gold';
@@ -161,6 +164,15 @@ export interface ActiveWorldPal {
   aggroTargetUid?: string;
   aggroLockTimer?: number;
   shockCooldown?: number;
+  shockBatteryTick?: number;
+  skillCursorIdx?: number;
+  blinkCooldown?: number;
+  isVillageGuardian?: boolean;
+  guardianState?: 'perched' | 'dropping' | 'emerging' | 'active';
+  guardianDropTimer?: number;
+  guardianPerchPos?: THREE.Vector3;
+  guardianLandPos?: THREE.Vector3;
+  breedingSpotIndex?: 0 | 1;
   skillCooldowns?: Record<string, number>;
   pendingSkill?: {
     skillName: string;
@@ -1268,6 +1280,7 @@ export class PalAIManager {
     // Red Boss #3 (Lv.65 Crimson Tempest Dragon) drops from the air inside the building!
     const redBoss = this.spawnWildPal('aetherjet', 65, cfg.arenaX, cfg.arenaY + 26, cfg.arenaZ - 36, true);
     redBoss.isBossCaveGuardian = true;
+    redBoss.guardianKey = `${cfg.id}:red`;
     redBoss.finalBossPhase = 2;
     redBoss.aiState = 'aggro';
     redBoss.maxHp = Math.round(redBoss.maxHp * 3.1);
@@ -1287,6 +1300,7 @@ export class PalAIManager {
     if (!gold) {
       gold = this.spawnWildPal('eikthyrdeer', 70, cfg.arenaX, cfg.arenaY + 9.0, cfg.arenaZ - 148, true);
       gold.isBossCaveGuardian = true;
+      gold.guardianKey = `${cfg.id}:gold`;
       gold.finalBossPhase = 3;
       gold.maxHp = Math.round(gold.maxHp * 4.5);
       gold.hp = gold.maxHp;
@@ -1303,71 +1317,97 @@ export class PalAIManager {
     return gold;
   }
 
-  public spawnBossCaveEncounter(cfg: BossCaveConfig) {
+  public spawnBossCaveEncounter(cfg: BossCaveConfig, defeatedGuardians: Set<string> = new Set()) {
     this.clearBossCaveEncounter();
     if (cfg.id === 'cave_final_citadel') {
-      // PHASE 1: First two iconic bosses active immediately (Blue Lv.60 + Green Lv.60)!
-      const blueBoss = this.spawnWildPal('aetherjet', 60, cfg.arenaX - 42, cfg.arenaY + 1.4, cfg.arenaZ - 58, true);
-      blueBoss.isBossCaveGuardian = true;
-      blueBoss.finalBossPhase = 1;
-      blueBoss.aiState = 'aggro';
-      blueBoss.maxHp = Math.round(blueBoss.maxHp * 2.7);
-      blueBoss.hp = blueBoss.maxHp;
-      blueBoss.attack = Math.round(blueBoss.attack * 1.45);
-      blueBoss.cloakCooldown = 11;
-      this.applyFinalBossVisuals(blueBoss, 'blue');
+      const blueDead = defeatedGuardians.has(`${cfg.id}:blue`);
+      const greenDead = defeatedGuardians.has(`${cfg.id}:green`);
+      const redDead = defeatedGuardians.has(`${cfg.id}:red`);
+      const goldDead = defeatedGuardians.has(`${cfg.id}:gold`);
 
-      const greenBoss = this.spawnWildPal('pyrohex', 60, cfg.arenaX + 42, cfg.arenaY + 1.4, cfg.arenaZ - 58, true);
-      greenBoss.isBossCaveGuardian = true;
-      greenBoss.finalBossPhase = 1;
-      greenBoss.aiState = 'aggro';
-      greenBoss.maxHp = Math.round(greenBoss.maxHp * 2.6);
-      greenBoss.hp = greenBoss.maxHp;
-      greenBoss.attack = Math.round(greenBoss.attack * 1.45);
-      greenBoss.cloakCooldown = 14;
-      this.applyFinalBossVisuals(greenBoss, 'green');
+      // PHASE 1: Spawn only surviving Phase 1 bosses (defeated/captured bosses NEVER respawn!)
+      if (!blueDead) {
+        const blueBoss = this.spawnWildPal('aetherjet', 60, cfg.arenaX - 42, cfg.arenaY + 1.4, cfg.arenaZ - 58, true);
+        blueBoss.isBossCaveGuardian = true;
+        blueBoss.guardianKey = `${cfg.id}:blue`;
+        blueBoss.finalBossPhase = 1;
+        blueBoss.aiState = 'aggro';
+        blueBoss.maxHp = Math.round(blueBoss.maxHp * 2.7);
+        blueBoss.hp = blueBoss.maxHp;
+        blueBoss.attack = Math.round(blueBoss.attack * 1.45);
+        blueBoss.cloakCooldown = 11;
+        this.applyFinalBossVisuals(blueBoss, 'blue');
+      }
 
-      // PHASE 3 (Visual Preview): Golden Lv.70 God Boss visibly seated on the Golden Throne Chair!
-      const goldThroneBoss = this.spawnWildPal('eikthyrdeer', 70, cfg.arenaX, cfg.arenaY + 9.0, cfg.arenaZ - 148, true);
-      goldThroneBoss.isBossCaveGuardian = true;
-      goldThroneBoss.finalBossPhase = 3;
-      goldThroneBoss.throneLocked = true;
-      goldThroneBoss.aiState = 'wander';
-      goldThroneBoss.maxHp = Math.round(goldThroneBoss.maxHp * 4.5);
-      goldThroneBoss.hp = goldThroneBoss.maxHp;
-      goldThroneBoss.attack = Math.round(goldThroneBoss.attack * 2.1);
-      this.applyFinalBossVisuals(goldThroneBoss, 'gold');
+      if (!greenDead) {
+        const greenBoss = this.spawnWildPal('pyrohex', 60, cfg.arenaX + 42, cfg.arenaY + 1.4, cfg.arenaZ - 58, true);
+        greenBoss.isBossCaveGuardian = true;
+        greenBoss.guardianKey = `${cfg.id}:green`;
+        greenBoss.finalBossPhase = 1;
+        greenBoss.aiState = 'aggro';
+        greenBoss.maxHp = Math.round(greenBoss.maxHp * 2.6);
+        greenBoss.hp = greenBoss.maxHp;
+        greenBoss.attack = Math.round(greenBoss.attack * 1.45);
+        greenBoss.cloakCooldown = 14;
+        this.applyFinalBossVisuals(greenBoss, 'green');
+      }
+
+      // If Phase 1 already cleared, immediately resume at Phase 2 (if still alive)
+      if (blueDead && greenDead && !redDead) {
+        this.spawnFinalBossPhase2(cfg);
+      }
+
+      // PHASE 3: Golden Lv.70 God Boss visibly seated on the Golden Throne Chair (or awake if Phase 1 & 2 cleared!)
+      if (!goldDead) {
+        const goldThroneBoss = this.spawnWildPal('eikthyrdeer', 70, cfg.arenaX, cfg.arenaY + 9.0, cfg.arenaZ - 148, true);
+        goldThroneBoss.isBossCaveGuardian = true;
+        goldThroneBoss.guardianKey = `${cfg.id}:gold`;
+        goldThroneBoss.finalBossPhase = 3;
+        const wakeNow = blueDead && greenDead && redDead;
+        goldThroneBoss.throneLocked = !wakeNow;
+        goldThroneBoss.aiState = wakeNow ? 'aggro' : 'wander';
+        goldThroneBoss.maxHp = Math.round(goldThroneBoss.maxHp * 4.5);
+        goldThroneBoss.hp = goldThroneBoss.maxHp;
+        goldThroneBoss.attack = Math.round(goldThroneBoss.attack * 2.1);
+        this.applyFinalBossVisuals(goldThroneBoss, 'gold');
+      }
       return;
     }
     if (cfg.secondarySpeciesId && cfg.secondaryLevel) {
-      // Twin Colosseum Guardians (Lv.40 Pyrohex Sovereign left + Lv.60 Aetherjet Titan right — widely spaced!)
+      // Twin Colosseum Guardians (spawn ONLY the guardian(s) NOT yet defeated/captured on this device!)
       const offsetX = cfg.id === 'cave_cathedral' ? 68 : 22;
       const offsetZ = cfg.id === 'cave_cathedral' ? -82 : -48;
-      const leftBoss = this.spawnWildPal(
-        cfg.secondarySpeciesId,
-        cfg.secondaryLevel,
-        cfg.arenaX - offsetX,
-        cfg.arenaY + 1.05,
-        cfg.arenaZ + offsetZ,
-        true
-      );
-      leftBoss.isBossCaveGuardian = true;
-      leftBoss.aiState = 'aggro';
-      leftBoss.maxHp = Math.round(leftBoss.maxHp * 1.65);
-      leftBoss.hp = leftBoss.maxHp;
+      if (!defeatedGuardians.has(`${cfg.id}:left`)) {
+        const leftBoss = this.spawnWildPal(
+          cfg.secondarySpeciesId,
+          cfg.secondaryLevel,
+          cfg.arenaX - offsetX,
+          cfg.arenaY + 1.05,
+          cfg.arenaZ + offsetZ,
+          true
+        );
+        leftBoss.isBossCaveGuardian = true;
+        leftBoss.guardianKey = `${cfg.id}:left`;
+        leftBoss.aiState = 'aggro';
+        leftBoss.maxHp = Math.round(leftBoss.maxHp * 1.65);
+        leftBoss.hp = leftBoss.maxHp;
+      }
 
-      const rightBoss = this.spawnWildPal(
-        cfg.speciesId,
-        cfg.level,
-        cfg.arenaX + offsetX,
-        cfg.arenaY + 1.05,
-        cfg.arenaZ + offsetZ,
-        true
-      );
-      rightBoss.isBossCaveGuardian = true;
-      rightBoss.aiState = 'aggro';
-      rightBoss.maxHp = Math.round(rightBoss.maxHp * 2.1);
-      rightBoss.hp = rightBoss.maxHp;
+      if (!defeatedGuardians.has(`${cfg.id}:right`)) {
+        const rightBoss = this.spawnWildPal(
+          cfg.speciesId,
+          cfg.level,
+          cfg.arenaX + offsetX,
+          cfg.arenaY + 1.05,
+          cfg.arenaZ + offsetZ,
+          true
+        );
+        rightBoss.isBossCaveGuardian = true;
+        rightBoss.guardianKey = `${cfg.id}:right`;
+        rightBoss.aiState = 'aggro';
+        rightBoss.maxHp = Math.round(rightBoss.maxHp * 2.1);
+        rightBoss.hp = rightBoss.maxHp;
+      }
       return;
     }
 
@@ -1504,28 +1544,28 @@ export class PalAIManager {
       emerald: {
         small: isNight
           ? ['lamball', 'chikipi', 'cattiva', 'cremis', 'daedream', 'shadow_cat', 'gloopie', 'vixy', 'green_slime', 'lifmunk']
-          : ['lamball', 'chikipi', 'cattiva', 'cremis', 'vixy', 'green_slime', 'lifmunk', 'celaray'],
+          : ['lamball', 'chikipi', 'cattiva', 'cremis', 'vixy', 'green_slime', 'lifmunk'],
         medium: isNight
-          ? ['melpaca', 'eikthyrdeer', 'dinossom', 'selyne', 'foxparks', 'daedream', 'shadow_cat', 'gloopie', 'tanzee', 'beakon', 'mossanda_lux']
+          ? ['melpaca', 'eikthyrdeer', 'dinossom', 'foxparks', 'daedream', 'shadow_cat', 'gloopie', 'tanzee', 'beakon', 'mossanda_lux']
           : ['melpaca', 'eikthyrdeer', 'dinossom', 'lifmunk', 'foxparks', 'tanzee', 'beakon', 'vanwyrm', 'ragnahawk', 'mossanda_lux'],
         boss: ['mammorest', 'dinossom', 'knocklem', 'kingpaca', 'mossanda_lux'],
       },
       zephyr: {
         small: isNight
-          ? ['fuack', 'pengullet', 'teafant', 'celaray', 'blue_slime', 'gloopie']
-          : ['fuack', 'pengullet', 'teafant', 'celaray', 'blue_slime'],
+          ? ['lamball', 'cattiva', 'lifmunk', 'vixy', 'gloopie']
+          : ['lamball', 'cattiva', 'lifmunk', 'vixy', 'cremis'],
         medium: isNight
-          ? ['croajiro', 'celaray_lux', 'fenglope', 'ragnahawk', 'beakon', 'gloopie', 'mossanda_lux']
-          : ['croajiro', 'celaray_lux', 'fenglope', 'ragnahawk', 'beakon', 'vanwyrm', 'mossanda_lux'],
-        boss: ['penking', 'penking_lux', 'fenglope'],
+          ? ['fenglope', 'ragnahawk', 'beakon', 'gloopie', 'mossanda_lux']
+          : ['fenglope', 'ragnahawk', 'beakon', 'vanwyrm', 'mossanda_lux'],
+        boss: ['fenglope', 'mossanda_lux', 'kingpaca'],
       },
       jade: {
         small: isNight
           ? ['tanzee', 'lifmunk', 'gumoss', 'herbil', 'clovee', 'gloopie']
           : ['tanzee', 'lifmunk', 'gumoss', 'herbil', 'clovee'],
         medium: isNight
-          ? ['gorirat', 'dinossom', 'eikthyrdeer', 'selyne', 'daedream', 'gloopie', 'shadow_cat']
-          : ['gorirat', 'dinossom', 'eikthyrdeer', 'croajiro'],
+          ? ['gorirat', 'dinossom', 'eikthyrdeer', 'daedream', 'gloopie', 'shadow_cat']
+          : ['gorirat', 'dinossom', 'eikthyrdeer', 'tanzee'],
         boss: ['gorirat', 'mammorest', 'knocklem'],
       },
       desert: {
@@ -1548,9 +1588,9 @@ export class PalAIManager {
         boss: ['blazamut', 'jormuntide_ignis', 'vanwyrm'],
       },
       frost: {
-        small: ['pengullet', 'jolthog_cryst', 'mau_cryst', 'lapure'],
-        medium: ['pengullet_lux', 'sibelyx', 'selyne', 'fuack'],
-        boss: ['sibelyx_primo', 'kingpaca_cryst'],
+        small: ['pengullet', 'fuack', 'celaray', 'jolthog_cryst', 'mau_cryst', 'lapure', 'teafant', 'chillet_frost'],
+        medium: ['pengullet_lux', 'croajiro', 'celaray_lux', 'sibelyx', 'selyne', 'azurobe', 'reindrix_frost', 'chillet_frost'],
+        boss: ['frost_whale', 'frost_shadowbeak', 'quivern', 'selyne', 'reindrix_frost', 'cryolinx_frost', 'chillet_frost', 'jormuntide', 'penking', 'sibelyx_primo', 'kingpaca_cryst'],
       },
     };
 
@@ -1753,15 +1793,13 @@ export class PalAIManager {
     this.spawnHerdCluster(world, 'chikipi', 4, -50, 46, 1, 3, 9);
     this.spawnHerdCluster(world, 'cattiva', 3, 68, -64, 2, 4, 8);
     this.spawnHerdCluster(world, 'cremis', 3, -72, -38, 2, 4, 8);
-    // Fish-rich Jade Pond Shoreline Herd
-    this.spawnHerdCluster(world, 'fuack', 3, JADE_POND_X + 26, JADE_POND_Z + 22, 6, 9, 10);
-    this.spawnHerdCluster(world, 'teafant', 2, JADE_POND_X - 24, JADE_POND_Z + 18, 6, 8, 7);
+    // Fish-rich Jade Pond Shoreline Herd (Water/Ice Pals moved to Snow Ring!)
+    this.spawnHerdCluster(world, 'tanzee', 3, JADE_POND_X + 26, JADE_POND_Z + 22, 6, 9, 10);
     // Mushroom Forest Herd
     this.spawnHerdCluster(world, 'tanzee', 3, -76, -120, 6, 9, 10);
     // Highland Ridge & Overworld Herds (neutral until attacked!)
     this.spawnHerdCluster(world, 'eikthyrdeer', 3, -134, -116, 10, 14, 11, true);
     this.spawnHerdCluster(world, 'dinossom', 2, -260, -280, 10, 15, 12, true);
-    this.spawnHerdCluster(world, 'selyne', 2, -370, -470, 11, 15, 10, true);
     this.spawnHerdCluster(world, 'knocklem', 2, 230, -260, 16, 22, 12, true);
     // Twin Titan Bosses inside the Colossal Cavern Hall (-320, 320) — plenty of arena space to fight!
     this.spawnHerdCluster(world, 'gorirat', 2, -320, 320, 16, 20, 22, true);
@@ -1808,6 +1846,28 @@ export class PalAIManager {
     this.spawnWildPal('mammorest', 14, -52, nearMamY, -72, true);
     const gz1Y = Math.max(1.4, world.getGroundHeight(72, -88));
     this.spawnWildPal('grizzbolt', 16, 72, gz1Y, -88, false);
+
+    // LV.60 GRAND VILLAGE GUARDIAN GRIZZBOLT perched atop the Giant Banyan Tree at Amber Pine Lake!
+    const banyanX = SW_PINE_LAKE_X - 104;
+    const banyanZ = SW_PINE_LAKE_Z - 14;
+    const perchY = 26.5;
+    const landX = banyanX + 18;
+    const landZ = banyanZ + 12;
+    const landY = Math.max(1.6, world.getGroundHeight(landX, landZ));
+    const guardian = this.spawnWildPal('grizzbolt', 60, banyanX, perchY, banyanZ, true);
+    guardian.isVillageGuardian = true;
+    guardian.bossTier = 'guardian';
+    guardian.guardianState = 'perched';
+    guardian.guardianPerchPos = new THREE.Vector3(banyanX, perchY, banyanZ);
+    guardian.guardianLandPos = new THREE.Vector3(landX, landY, landZ);
+    guardian.homePos.set(landX, landY, landZ);
+    guardian.maxHp = Math.max(guardian.maxHp, 16500);
+    guardian.hp = guardian.maxHp;
+    guardian.attack = Math.max(guardian.attack, 320);
+    guardian.maxEnergy = 1800;
+    guardian.energy = 1800;
+    guardian.rig.root.scale.setScalar(2.65);
+    guardian.rig.root.position.set(banyanX, perchY, banyanZ);
     const mlY = Math.max(1.4, world.getGroundHeight(-98, -108));
     this.spawnWildPal('mossanda_lux', 15, -98, mlY, -108, false);
     const anY = Math.max(1.4, world.getGroundHeight(132, -165));
@@ -1822,32 +1882,28 @@ export class PalAIManager {
     this.spawnWildPal('lunaris', 12, 54, lnY, -142, false);
     const rpY = Math.max(1.2, world.getGroundHeight(198, -76));
     this.spawnWildPal('reptyro', 19, 198, rpY, -76, true);
-    const azY = Math.max(1.2, world.getGroundHeight(JADE_POND_X - 10, JADE_POND_Z + 6));
-    this.spawnWildPal('azurobe', 19, JADE_POND_X - 10, azY, JADE_POND_Z + 6, true);
-    const jmY = Math.max(1.2, world.getGroundHeight(JADE_POND_X + 18, JADE_POND_Z - 18));
-    this.spawnWildPal('jormuntide', 24, JADE_POND_X + 18, jmY, JADE_POND_Z - 18, true);
     this.spawnAmbientFlyer(world, 'jetragon', 36, 180, -240, 46, 26, 2.2);
-    this.spawnAmbientFlyer(world, 'quivern', 24, -180, -360, 38, 22, 0.9);
     const astY = Math.max(1.4, world.getGroundHeight(-210, -645));
     this.spawnWildPal('astegon', 28, -210, astY, -645, true);
 
     // Winged Sky Wyrm circling Emerald Ridge peak & descending to Jade Pond to drink
     this.spawnSkyDragonPeakToRiver(world, 16, -110, -140, JADE_POND_X + 18, JADE_POND_Z - 14, 26);
 
-    // Western Waterfall Ranch & Turquoise Lagoon Pals (on left side from spawn!)
+    // Western Waterfall Ranch (land Pals remain; Water/Ice relocated to Snow Ring!)
     this.spawnHerdCluster(world, 'lamball', 3, WATERFALL_RANCH_X - 40, WATERFALL_RANCH_Z - 15, 2, 4, 8);
     this.spawnHerdCluster(world, 'chikipi', 3, WATERFALL_RANCH_X - 36, WATERFALL_RANCH_Z - 12, 2, 4, 7);
     this.spawnHerdCluster(world, 'eikthyrdeer', 2, WATERFALL_RANCH_X - 42, WATERFALL_RANCH_Z - 18, 5, 8, 7);
     this.spawnHerdCluster(world, 'cattiva', 2, WATERFALL_RANCH_X - 33, WATERFALL_RANCH_Z - 14, 3, 6, 7);
-    this.spawnHerdCluster(world, 'fuack', 3, WATERFALL_RANCH_X + 12, WATERFALL_RANCH_Z + 18, 4, 7, 8);
-    this.spawnAmbientFlyer(world, 'celaray', 5, WATERFALL_RANCH_X + 4, WATERFALL_RANCH_Z + 2, 24, 15, 0.8);
+
+    // ALL 7 Uploaded Ice Bosses & Relocated Water/Ice Pals across the Snow Ring Continent!
+    this.spawnSnowRingBosses(world);
 
     // Grey Rock & Yellow Mud Mountains — flying Pals perch & sit right outside the caves for easy capture!
     const mudSpeciesPool: [PalSpeciesId, PalSpeciesId, number][] = [
-      ['beakon', 'celaray', 11],
+      ['beakon', 'vanwyrm', 11],
       ['vanwyrm', 'beakon', 15],
       ['ragnahawk', 'vanwyrm', 19],
-      ['quivern', 'jetragon', 24],
+      ['ragnahawk', 'jetragon', 24],
     ];
     MUD_ROCK_MOUNTAINS.forEach((m, idx) => {
       const perch = getMudRockMountainPerchPos(m);
@@ -2105,12 +2161,9 @@ export class PalAIManager {
         this.spawnHerdCluster(world, 'fenglope', 2, -400, 760, 15, 21, 14, true);
         this.spawnAmbientFlyer(world, 'beakon', 22, -1160, -680, 34, 18, 0.8);
         this.spawnHerdCluster(world, 'melpaca', 3, -1160, -660, 14, 20, 14);
-        this.spawnHerdCluster(world, 'selyne', 2, -640, -1160, 20, 26, 14, true);
         this.spawnHerdCluster(world, 'daedream', 3, -620, -1190, 16, 22, 14);
-        this.spawnHerdCluster(world, 'celaray_lux', 3, 220, 880, 14, 20, 16);
-        this.spawnAmbientFlyer(world, 'jormuntide', 26, 240, 910, 36, 19, 2.2);
-        this.spawnHerdCluster(world, 'penking', 2, -320, 1020, 18, 24, 16, true);
-        this.spawnHerdCluster(world, 'pengullet', 4, -300, 1040, 10, 15, 14);
+        this.spawnHerdCluster(world, 'foxparks', 3, 220, 880, 14, 20, 16);
+        this.spawnHerdCluster(world, 'lamball', 3, -320, 1020, 12, 18, 14);
       });
       // Slanted Jagged Monolith Plain & Coastal SW/W/NW Sandstone Water Island Flyers (Images 2 & 3!)
       pushTask(() => this.spawnHerdCluster(world, 'foxparks', 3, SLANTED_SPIRE_X + 18, SLANTED_SPIRE_Z + 44, 8, 13, 12));
@@ -2827,11 +2880,82 @@ export class PalAIManager {
       this.companions[0];
     if (!targetComp) return 0.9;
     const sc = targetComp.rig.root.scale.x || 1;
-    if (targetComp.speciesId === 'mammorest') return THREE.MathUtils.clamp(1.15 * sc, 1.5, 2.25);
+    if (targetComp.speciesId === 'mammorest') return THREE.MathUtils.clamp(1.15 * sc, 1.5, 2.6);
     if (targetComp.speciesId === 'kingpaca' || targetComp.speciesId === 'kingpaca_cryst' || targetComp.speciesId === 'mossanda_lux') {
-      return THREE.MathUtils.clamp(0.85 * sc, 1.1, 1.9);
+      return THREE.MathUtils.clamp(0.85 * sc, 1.1, 2.2);
     }
-    return THREE.MathUtils.clamp(0.72 * sc, 0.85, 1.65);
+    return THREE.MathUtils.clamp(0.75 * sc, 0.85, 2.8);
+  }
+
+  /** Measures the full visual height/width of a mounted Pal rig so the camera pulls back wide & overhead for huge mounts/fusions! */
+  public getMountedVisualBounds(mountedLinkedUid?: string | null): { height: number; radius: number } {
+    const targetComp =
+      (mountedLinkedUid ? this.companions.find((c) => c.linkedPalUid === mountedLinkedUid) : null) ??
+      this.companions.find((c) => c.linkedPalUid === this.mountedCompanionUid) ??
+      this.companions[0];
+    if (!targetComp) return { height: 1.8, radius: 0.9 };
+    const box = new THREE.Box3().setFromObject(targetComp.rig.root);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const height = Number.isFinite(size.y) && size.y > 0.5 ? size.y : 2.0;
+    const radius = Number.isFinite(size.x) ? Math.max(size.x, size.z) * 0.5 : 1.0;
+    return { height, radius };
+  }
+
+  /** Visibly dresses non-Ice/non-Water companion Pals in the crafted Arctic Cold Suit parka/scarf! */
+  public setCompanionsColdSuit(active: boolean) {
+    for (const c of this.companions) {
+      const sp = PAL_SPECIES[c.speciesId];
+      const coldAdapted =
+        sp.element === 'Ice' ||
+        sp.secondaryElement === 'Ice' ||
+        sp.element === 'Water' ||
+        sp.secondaryElement === 'Water';
+      setPalColdSuit(c.rig, active && !coldAdapted);
+    }
+  }
+
+  /** Spawns ALL 7 uploaded Ice Boss & Legendary Pals + relocated Water/Ice herds across the Snow Ring! */
+  private spawnSnowRingBosses(world: Archipelago) {
+    const bosses: { species: PalSpeciesId; lv: number; x: number; z: number; alpha: boolean; flyer?: boolean }[] = [
+      // North (flanking Devil Final Citadel!)
+      { species: 'quivern', lv: 44, x: -340, z: -2060, alpha: true, flyer: true },
+      { species: 'selyne', lv: 46, x: 360, z: -2040, alpha: true },
+      { species: 'frost_shadowbeak', lv: 48, x: -820, z: -1960, alpha: true, flyer: true },
+      { species: 'reindrix_frost', lv: 42, x: 860, z: -1980, alpha: true },
+      // East
+      { species: 'frost_whale', lv: 48, x: 2060, z: -540, alpha: true },
+      { species: 'cryolinx_frost', lv: 46, x: 2120, z: -120, alpha: true },
+      { species: 'chillet_frost', lv: 36, x: 2020, z: 320, alpha: true },
+      // South
+      { species: 'quivern', lv: 45, x: 480, z: 1890, alpha: true, flyer: true },
+      { species: 'frost_whale', lv: 47, x: 0, z: 2060, alpha: true },
+      { species: 'reindrix_frost', lv: 43, x: -520, z: 1920, alpha: true },
+      // West
+      { species: 'frost_shadowbeak', lv: 49, x: -2040, z: -640, alpha: true, flyer: true },
+      { species: 'cryolinx_frost', lv: 46, x: -2100, z: -160, alpha: true },
+      { species: 'chillet_frost', lv: 38, x: -1980, z: 420, alpha: true },
+      { species: 'selyne', lv: 45, x: -1760, z: 980, alpha: true },
+    ];
+    for (const b of bosses) {
+      if (b.flyer) {
+        this.spawnAmbientFlyer(world, b.species, b.lv, b.x, b.z, 34, 18, Math.random() * 6.28);
+      } else {
+        const y = Math.max(2.2, world.getGroundHeight(b.x, b.z));
+        const p = this.spawnWildPal(b.species, b.lv, b.x, y, b.z, b.alpha);
+        p.respawnTimer = 60;
+      }
+    }
+    // Relocated Water & Ice herds around all 4 quadrants of the Snow Ring
+    this.spawnHerdCluster(world, 'pengullet', 4, 240, -1920, 26, 36, 16);
+    this.spawnHerdCluster(world, 'fuack', 4, -260, -1920, 26, 36, 16);
+    this.spawnHerdCluster(world, 'penking', 2, 1980, -320, 32, 42, 16, true);
+    this.spawnHerdCluster(world, 'jormuntide', 1, 2040, 120, 38, 46, 12, true);
+    this.spawnHerdCluster(world, 'azurobe', 2, -2040, -340, 32, 40, 14, true);
+    this.spawnHerdCluster(world, 'celaray', 4, 0, 1980, 24, 34, 18);
+    this.spawnHerdCluster(world, 'chillet_frost', 3, -680, -1840, 28, 36, 14);
+    this.spawnHerdCluster(world, 'reindrix_frost', 2, 720, 1780, 32, 40, 14);
+    this.spawnHerdCluster(world, 'cryolinx_frost', 2, -1620, 1080, 34, 42, 14);
   }
 
   public getWorkerStatuses(): Record<string, string> {
@@ -3644,7 +3768,8 @@ export class PalAIManager {
         comp.bossTier ||
         comp.speciesId === 'pyrohex' ||
         comp.speciesId === 'aetherjet' ||
-        comp.level >= 40
+        comp.speciesId === 'grizzbolt' ||
+        comp.level >= 15
     );
     if (!isBossEligible) return false;
 
@@ -3665,10 +3790,10 @@ export class PalAIManager {
         ? 'geyser_pillar'
         : 'rock_lance';
 
-    const tierMult = comp.bossTier === 'god' ? 3.3 : comp.bossTier === 'guardian' ? 2.75 : 2.3;
+    const tierMult = comp.bossTier === 'god' ? 3.3 : comp.bossTier === 'guardian' ? 2.75 : comp.isAlpha ? 2.3 : 1.75;
     comp.ultimatesUsed = used + 1;
-    comp.bossSpecialCooldown = comp.bossTier === 'god' ? 8.5 : comp.bossTier === 'guardian' ? 9.5 : 11.5;
-    comp.attackCooldown = 0.9;
+    comp.bossSpecialCooldown = comp.bossTier === 'god' ? 6.5 : comp.bossTier === 'guardian' ? 7.0 : comp.isAlpha ? 8.0 : 9.5;
+    comp.attackCooldown = 0.8;
     comp.activeSkillVfxName = `BOSS · ${power.name}`;
     comp.activeSkillVfxTimer = 1.65;
 
@@ -3861,43 +3986,47 @@ export class PalAIManager {
     const skills = fusedSkills.length > 0 ? [...fusedSkills, ...baseSkills] : baseSkills;
     caster.skillCooldowns = caster.skillCooldowns ?? {};
     const isBossCaster = Boolean(
-      caster.isAlpha || caster.isBossCaveGuardian || caster.isCapturedBoss || caster.bossTier || caster.level >= 40
+      caster.isAlpha ||
+        caster.isBossCaveGuardian ||
+        caster.isVillageGuardian ||
+        caster.isCapturedBoss ||
+        caster.bossTier ||
+        caster.speciesId === 'grizzbolt' ||
+        caster.level >= 35
     );
-    const levelUnlocked = skills.filter((sk) => caster.level >= sk.level);
+    const isPlayerCompanion = Boolean(caster.linkedPalUid);
+    // Captured Pals keep ALL their skills (up to 20–30 special skills!) and cycle through every single one!
+    const levelUnlocked = skills.filter((sk) => caster.level >= sk.level || isBossCaster || isPlayerCompanion);
     const poolBase = levelUnlocked.length > 0 ? levelUnlocked : skills;
     const unlocked = poolBase.filter(
       (sk) =>
         (caster.skillCooldowns![sk.name] ?? 0) <= 0 &&
         (isBossCaster ||
-          caster.energy >= Math.min(caster.maxEnergy * 0.7, Math.max(8, Math.round(sk.power * 0.14))))
+          isPlayerCompanion ||
+          caster.energy >= Math.min(caster.maxEnergy * 0.6, Math.max(6, Math.round(sk.power * 0.1))))
     );
     if (unlocked.length === 0) {
-      // Fall back to the strongest skill unlocked by level instead of weak starter skills[0]!
+      // Cycle through strongest skills instead of ever collapsing to skills[0]
       const sortedStrong = [...poolBase].sort((a, b) => b.power - a.power);
-      if (isBossCaster && sortedStrong.length > 1) {
-        const cursorKey = '__bossFallbackIdx';
-        const prev = Number(caster.skillCooldowns[cursorKey] ?? -1);
-        const next = (prev + 1) % Math.min(6, sortedStrong.length);
-        caster.skillCooldowns[cursorKey] = next;
+      if (sortedStrong.length > 1) {
+        const next = ((caster.skillCursorIdx ?? -1) + 1) % sortedStrong.length;
+        caster.skillCursorIdx = next;
         return sortedStrong[next];
       }
       return sortedStrong[0];
     }
     if (unlocked.length === 1) return unlocked[0];
     // Strongly favor casting newly forged fusion skills when off cooldown!
-    if (fusedSkills.length > 0 && Math.random() < 0.72) {
+    if (fusedSkills.length > 0 && Math.random() < 0.45) {
       const readyFused = unlocked.filter((u) => fusedSkills.some((f) => f.name === u.name));
       if (readyFused.length > 0) {
         return readyFused[Math.floor(Math.random() * readyFused.length)];
       }
     }
-    if (isBossCaster) {
-      // Big/Boss & Captured Boss beasts cycle evenly through ALL their unique unlocked skills!
-      const cursorKey = '__bossSkillIdx';
-      const cdMap = (caster.skillCooldowns = caster.skillCooldowns ?? {});
-      const prevIdx = Number(cdMap[cursorKey] ?? -1);
-      const nextIdx = (prevIdx + 1) % unlocked.length;
-      cdMap[cursorKey] = nextIdx;
+    if (isBossCaster || isPlayerCompanion) {
+      // Cycle cleanly through ALL 20-30 unlocked special skills using dedicated integer cursor (never decayed by dt!)
+      const nextIdx = ((caster.skillCursorIdx ?? -1) + 1) % unlocked.length;
+      caster.skillCursorIdx = nextIdx;
       return unlocked[nextIdx];
     }
     const pickIdx = Math.random() < 0.35 ? unlocked.length - 1 : Math.floor(Math.random() * unlocked.length);
@@ -3975,10 +4104,193 @@ export class PalAIManager {
       this.spawnBurst(origin, fStyle.accentHex, 8);
     }
 
-    // 0. Bespoke multi-pattern boss signature movesets for Obsidian Cathedral Guardians (12 unique skills each!)
-    // Bigger, more dramatic energy orbs/projectiles during boss fights & for captured bosses!
     const bossOrbScale =
       caster.bossTier === 'god' || caster.bossTier === 'guardian' ? 1.65 : isBossCaster ? 1.45 : 1.0;
+
+    // 0b. Bespoke Lv.60 Grizzbolt Guardian / Captured Grizzbolt 30-Skill Electric Arsenal + Lightning Blink!
+    if (caster.speciesId === 'grizzbolt' && (isBossCaster || isCasterComp || caster.level >= 20)) {
+      const fxCol = '#facc15';
+      const accentCol = '#38bdf8';
+      const baseOrigin = caster.pos.clone().add(new THREE.Vector3(0, isBossCaster ? 2.2 : 1.4, 0));
+      const baseYaw = Math.atan2(dx, dz);
+
+      // High-speed Lightning Blink / Teleport around target!
+      const shouldBlink =
+        lowerName.includes('blink') ||
+        lowerName.includes('rush') ||
+        lowerName.includes('slash') ||
+        lowerName.includes('raijin') ||
+        lowerName.includes('fang') ||
+        ((caster.blinkCooldown ?? 0) <= 0 && dist > 6.5 && Math.random() < 0.42);
+      if (shouldBlink) {
+        caster.blinkCooldown = 2.6;
+        const oldPos = caster.pos.clone();
+        this.spawnBurst(oldPos.clone().add(new THREE.Vector3(0, 1.4, 0)), fxCol, 18);
+        this.spawnShockwaveRing(oldPos, accentCol, 0.9, 0.35, 16);
+        // Blink to flanking angle near target
+        const flankAng = baseYaw + (Math.random() < 0.5 ? 1 : -1) * (Math.PI * 0.48 + Math.random() * 0.55);
+        const blinkDist = Math.max(5.5, Math.min(11.5, dist * 0.45));
+        caster.pos.x = targetPos.x - Math.sin(flankAng) * blinkDist;
+        caster.pos.z = targetPos.z - Math.cos(flankAng) * blinkDist;
+        caster.yaw = Math.atan2(targetPos.x - caster.pos.x, targetPos.z - caster.pos.z);
+        caster.rig.root.position.copy(caster.pos);
+        caster.rig.root.rotation.y = caster.yaw;
+        this.spawnBurst(caster.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), accentCol, 22);
+        this.spawnShockwaveRing(caster.pos, fxCol, 1.1, 0.4, 18);
+        this.addDamagePopup(caster.pos, '⚡ LIGHTNING BLINK!', '#facc15', 1.12);
+      }
+
+      const newOrigin = caster.pos.clone().add(new THREE.Vector3(0, isBossCaster ? 2.2 : 1.4, 0));
+      const newDir = new THREE.Vector3(targetPos.x - caster.pos.x, 0.08, targetPos.z - caster.pos.z).normalize();
+      const shockDuration = 3.0; // 3 seconds continuous electrocution + visible low-battery drain!
+
+      // Sky-strike / Pillar / Cage / Cataclysm skills
+      if (
+        lowerName.includes('tri-lightning') ||
+        lowerName.includes('skyfall') ||
+        lowerName.includes('thundercloud') ||
+        lowerName.includes('cage') ||
+        lowerName.includes('judgement') ||
+        lowerName.includes('cataclysm') ||
+        lowerName.includes('storm')
+      ) {
+        const bolts = lowerName.includes('cataclysm') || lowerName.includes('thundercloud') ? 4 : 3;
+        for (let bi = 0; bi < bolts; bi++) {
+          const ang = (bi / bolts) * Math.PI * 2 + Math.random() * 0.4;
+          const rad = bi === 0 ? 0.5 : 4.2 + (bi % 2) * 2.5;
+          const strikePos = new THREE.Vector3(
+            targetPos.x + Math.cos(ang) * rad,
+            targetPos.y,
+            targetPos.z + Math.sin(ang) * rad
+          );
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(2.2, 4.8, 24),
+            new THREE.MeshBasicMaterial({
+              color: bi % 2 === 0 ? 0xfacc15 : 0x38bdf8,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.85,
+              depthWrite: false,
+            })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(strikePos.x, strikePos.y + 0.18, strikePos.z);
+          this.group.add(ring);
+          this.pillarTelegraphs.push({
+            mesh: ring,
+            pos: strikePos,
+            timer: 0.45 + bi * 0.16,
+            damage: Math.max(24, Math.round(powerDmg * 0.85)),
+            element: 'Electric',
+            colorHex: bi % 2 === 0 ? 0xfacc15 : 0x38bdf8,
+            aoeRadius: 5.5,
+            fromPlayerTeam: isCasterComp,
+            attackerLevel: caster.level,
+            attackerTier: atkTier,
+            attackerIsAlpha: isBossCaster,
+            style: 'thunderstorm_call',
+          });
+        }
+        this.trimPillarTelegraphs(14);
+        // Also fire an immediate 3s electrocution bolt directly at target
+        this.spawnProjectile(newOrigin, newDir, 44, Math.round(powerDmg * 0.72), 'Electric', isCasterComp, 18, false, caster.level, atkTier, {
+          shape: 'plasma_dart',
+          radius: 0.52 * bossOrbScale,
+          homingDegPerSec: 65,
+          aoeRadius: 4.0,
+          aoeColorHex: fxCol,
+          shockSec: shockDuration,
+          life: 2.6,
+          isAlpha: isBossCaster,
+        });
+        this.spawnBurst(newOrigin, fxCol, 18);
+        soundFX.playAttack(true);
+        return;
+      }
+
+      // Railgun / Beam / Minigun / Barrage / Nova / Slam / EMP skills
+      const isBarrage =
+        lowerName.includes('minigun') ||
+        lowerName.includes('barrage') ||
+        lowerName.includes('chain') ||
+        lowerName.includes('rail') ||
+        lowerName.includes('cannon');
+      const isNova =
+        lowerName.includes('nova') ||
+        lowerName.includes('shockwave') ||
+        lowerName.includes('slam') ||
+        lowerName.includes('emp') ||
+        lowerName.includes('pulse') ||
+        lowerName.includes('roar') ||
+        lowerName.includes('spiral');
+
+      if (isNova) {
+        this.spawnShockwaveRing(caster.pos, fxCol, 1.4, 0.55, 24);
+        this.spawnShockwaveRing(caster.pos, accentCol, 1.1, 0.45, 20);
+        const spokes = 8;
+        for (let si = 0; si < spokes; si++) {
+          const sa = (si / spokes) * Math.PI * 2 + baseYaw;
+          const sv = new THREE.Vector3(Math.cos(sa), 0.04, Math.sin(sa)).normalize();
+          this.spawnProjectile(newOrigin.clone().addScaledVector(sv, 1.6), sv, 34, Math.round(powerDmg * 0.58), 'Electric', isCasterComp, 16, false, caster.level, atkTier, {
+            shape: si % 2 === 0 ? 'plasma_dart' : 'power_bomb',
+            radius: 0.46 * bossOrbScale,
+            aoeRadius: 3.6,
+            aoeColorHex: si % 2 === 0 ? fxCol : accentCol,
+            shockSec: shockDuration,
+            life: 2.2,
+            isAlpha: isBossCaster,
+          });
+        }
+        // Direct homing EMP shock bolt
+        this.spawnProjectile(newOrigin, newDir, 42, Math.round(powerDmg * 0.85), 'Electric', isCasterComp, 20, false, caster.level, atkTier, {
+          shape: 'vortex_lance',
+          radius: 0.55 * bossOrbScale,
+          homingDegPerSec: 80,
+          aoeRadius: 4.5,
+          aoeColorHex: accentCol,
+          shockSec: shockDuration,
+          life: 2.6,
+          isAlpha: isBossCaster,
+        });
+        soundFX.playAttack(true);
+        return;
+      }
+
+      const shotCount = isBarrage ? 6 : 3;
+      const newYaw = Math.atan2(newDir.x, newDir.z);
+      for (let vi = 0; vi < shotCount; vi++) {
+        const spread = (vi - (shotCount - 1) * 0.5) * (isBarrage ? 0.13 : 0.18);
+        const ang = newYaw + spread;
+        const sv = new THREE.Vector3(Math.sin(ang), 0.05, Math.cos(ang)).normalize();
+        this.spawnProjectile(
+          newOrigin.clone().addScaledVector(sv, 1.5),
+          sv,
+          isBarrage ? 48 : 38,
+          Math.max(16, Math.round(powerDmg * (isBarrage ? 0.55 : 0.78))),
+          'Electric',
+          isCasterComp,
+          16,
+          false,
+          caster.level,
+          atkTier,
+          {
+            shape: vi % 2 === 0 ? 'plasma_dart' : 'orb',
+            radius: 0.45 * bossOrbScale,
+            homingDegPerSec: 55,
+            aoeRadius: 3.2,
+            aoeColorHex: vi % 2 === 0 ? fxCol : accentCol,
+            shockSec: shockDuration,
+            life: 2.6,
+            isAlpha: isBossCaster,
+          }
+        );
+      }
+      this.spawnBurst(newOrigin, fxCol, 16);
+      soundFX.playAttack(true);
+      return;
+    }
+
+    // 0. Bespoke multi-pattern boss signature movesets for Obsidian Cathedral Guardians (12 unique skills each!)
     if (caster.speciesId === 'pyrohex' || caster.speciesId === 'aetherjet') {
       const isPyro = caster.speciesId === 'pyrohex';
       const fxCol = isPyro ? '#ff3bbd' : sk.element === 'Electric' ? '#38bdf8' : '#ff4da6';
@@ -5541,6 +5853,20 @@ export class PalAIManager {
   }
 
   private mountedSkillCooldowns = new Map<string, number>();
+  private mountedSkillCycle = new Map<string, number>();
+  private breedingFarmPos: { x: number; y: number; z: number } | null = null;
+  private breedingParentAUid: string | null = null;
+  private breedingParentBUid: string | null = null;
+
+  public setBreedingAssignment(
+    farmPos: { x: number; y: number; z: number } | null,
+    parentAUid: string | null,
+    parentBUid: string | null
+  ) {
+    this.breedingFarmPos = farmPos;
+    this.breedingParentAUid = parentAUid;
+    this.breedingParentBUid = parentBUid;
+  }
 
   public fireMountedSkill(
     skillIdx: number,
@@ -5550,9 +5876,30 @@ export class PalAIManager {
   ): { name: string; pattern: string; dirX: number; dirZ: number; colorHex: string } | null {
     const spec = PAL_SPECIES[pal.speciesId];
     if (!spec) return null;
-    const skills = getMountedSkillsForPal(pal);
-    const sk = skills[skillIdx];
-    if (!sk) return null;
+    const baseMountSkills = getMountedSkillsForPal(pal);
+    const activePool = spec.activeSkills && spec.activeSkills.length > 0 ? spec.activeSkills : [];
+    const baseSk = baseMountSkills[skillIdx] ?? baseMountSkills[0];
+    if (!baseSk) return null;
+    // Rotate through all 20-30 species active skills on each mounted attack so captured Pals unleash their full move pool!
+    let sk = baseSk;
+    if (activePool.length > 3) {
+      const cycleKey = `${pal.uid}_slot_${skillIdx}`;
+      const step = this.mountedSkillCycle.get(cycleKey) ?? 0;
+      const pickedActive = activePool[(skillIdx + step * 3) % activePool.length];
+      this.mountedSkillCycle.set(cycleKey, step + 1);
+      const patterns: MountSkillSpec['pattern'][] = ['rapid_burst', 'beam_volley', 'meteor_rain', 'nova_ring', 'slam_wave', 'dash_charge'];
+      sk = {
+        ...baseSk,
+        id: `${pal.speciesId}_act_${pickedActive.name}`,
+        name: pickedActive.name,
+        element: pickedActive.element,
+        power: Math.max(baseSk.power, pickedActive.power),
+        cooldownSec: Math.min(2.4, Math.max(0.7, pickedActive.ct * 0.45)),
+        pattern: patterns[(skillIdx + step) % patterns.length],
+        colorHex: ELEMENT_COLORS[pickedActive.element] || baseSk.colorHex,
+        summary: pickedActive.summary ?? baseSk.summary,
+      };
+    }
 
     const cdKey = `${pal.uid}_${sk.id}`;
     const now = performance.now() / 1000;
@@ -6884,6 +7231,99 @@ export class PalAIManager {
         continue;
       }
 
+      // LV.60 VILLAGE GUARDIAN GRIZZBOLT: Perched on Giant Banyan Tree -> Lightning Sky-Drop -> Dust Cloud -> Menacing Emergence!
+      if (p.isVillageGuardian && p.guardianState && p.guardianState !== 'active') {
+        const landPos = p.guardianLandPos ?? p.homePos;
+        const distToShield = Math.hypot(playerPos.x - landPos.x, playerPos.z - landPos.z);
+        if (p.guardianState === 'perched') {
+          const perch = p.guardianPerchPos ?? p.pos;
+          p.pos.copy(perch);
+          p.yaw = Math.atan2(playerPos.x - p.pos.x, playerPos.z - p.pos.z);
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          // Cycle cheeky toothy grin, fierce angry glare, and smug expressions while perched on the Giant Tree!
+          const exprCycle = Math.floor(elapsed * 0.45) % 3;
+          const expr = exprCycle === 0 ? 'idle' : exprCycle === 1 ? 'happy' : 'angry';
+          animatePalRig(p.rig, 0, false, false, elapsed, { expression: expr, level: p.level });
+          if (Math.random() < dt * 1.4) {
+            this.spawnBurst(new THREE.Vector3(p.pos.x, p.pos.y + 3.2, p.pos.z), '#facc15', 4);
+          }
+          if (distToShield < 52) {
+            p.guardianState = 'dropping';
+            p.guardianDropTimer = 0;
+            soundFX.playAttack(true);
+            this.addDamagePopup(p.pos, '⚡ THUNDER GUARDIAN DESCENDS!', '#facc15', 1.5, 'LV.60 BOSS');
+          }
+          continue;
+        }
+        if (p.guardianState === 'dropping') {
+          // Plummet from the Giant Banyan Tree at lightning speed with electric trail!
+          const dropSpd = 62;
+          const dxD = landPos.x - p.pos.x;
+          const dyD = landPos.y - p.pos.y;
+          const dzD = landPos.z - p.pos.z;
+          const dRem = Math.hypot(dxD, dyD, dzD);
+          if (dRem > 1.2) {
+            const step = Math.min(dRem, dropSpd * dt);
+            p.pos.x += (dxD / dRem) * step;
+            p.pos.y += (dyD / dRem) * step;
+            p.pos.z += (dzD / dRem) * step;
+            p.yaw = Math.atan2(playerPos.x - p.pos.x, playerPos.z - p.pos.z);
+            p.rig.root.position.copy(p.pos);
+            p.rig.root.rotation.y = p.yaw;
+            this.spawnBurst(p.pos.clone().add(new THREE.Vector3(0, 2.0, 0)), '#facc15', 8);
+            this.spawnBurst(p.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), '#38bdf8', 6);
+            animatePalRig(p.rig, 14, true, false, elapsed * 2.0, { expression: 'charging', level: p.level });
+          } else {
+            // IMPACT! Massive dust & debris cloud eruption + golden lightning shockwaves!
+            p.pos.copy(landPos);
+            p.guardianState = 'emerging';
+            p.guardianDropTimer = 1.85;
+            this.spawnShockwaveRing(landPos, '#facc15', 2.6, 0.9, 32);
+            this.spawnShockwaveRing(landPos, '#d6b88a', 3.4, 1.25, 36);
+            for (let di = 0; di < 10; di++) {
+              const ang = (di / 10) * Math.PI * 2;
+              const dPos = new THREE.Vector3(
+                landPos.x + Math.cos(ang) * (2.5 + (di % 3) * 2.2),
+                landPos.y + 1.2 + (di % 2) * 1.4,
+                landPos.z + Math.sin(ang) * (2.5 + (di % 3) * 2.2)
+              );
+              this.spawnBurst(dPos, di % 3 === 0 ? '#facc15' : '#c2a67d', 12);
+            }
+            this.addDamagePopup(landPos, '💥 BOOM! GRIZZBOLT LV.60!', '#facc15', 1.6, 'VILLAGE GUARDIAN');
+            soundFX.playAttack(true);
+          }
+          continue;
+        }
+        if (p.guardianState === 'emerging') {
+          // Menacing slow stalk forward out of the billowing dust cloud with fierce roaring face!
+          p.guardianDropTimer = Math.max(0, (p.guardianDropTimer ?? 0) - dt);
+          const toPx = playerPos.x - p.pos.x;
+          const toPz = playerPos.z - p.pos.z;
+          const toPD = Math.hypot(toPx, toPz) || 1;
+          p.yaw = Math.atan2(toPx, toPz);
+          p.pos.x += (toPx / toPD) * 2.6 * dt;
+          p.pos.z += (toPz / toPD) * 2.6 * dt;
+          p.pos.y = Math.max(1.4, world.getGroundHeight(p.pos.x, p.pos.z));
+          p.rig.root.position.copy(p.pos);
+          p.rig.root.rotation.y = p.yaw;
+          if (Math.random() < dt * 8) {
+            this.spawnBurst(
+              new THREE.Vector3(p.pos.x + (Math.random() - 0.5) * 6, p.pos.y + 1.6, p.pos.z + (Math.random() - 0.5) * 6),
+              Math.random() < 0.35 ? '#facc15' : '#c2a67d',
+              6
+            );
+          }
+          animatePalRig(p.rig, 2.8, true, false, elapsed, { expression: 'angry', level: p.level });
+          if (p.guardianDropTimer <= 0) {
+            p.guardianState = 'active';
+            p.aiState = 'aggro';
+            p.attackCooldown = 0.4;
+          }
+          continue;
+        }
+      }
+
       // Throttle calm wandering Pals (>26m) to reduce per-frame physics & rig overhead
       const isFarCalm =
         distSq > 26 * 26 &&
@@ -6924,9 +7364,27 @@ export class PalAIManager {
       }
 
       if ((p.shockCooldown ?? 0) > 0) p.shockCooldown = Math.max(0, (p.shockCooldown ?? 0) - dt);
+      if ((p.blinkCooldown ?? 0) > 0) p.blinkCooldown = Math.max(0, (p.blinkCooldown ?? 0) - dt);
       if (p.shockTimer && p.shockTimer > 0) {
         p.shockTimer -= dt;
-        animatePalRig(p.rig, 0, false, false, elapsed, { isStunned: true });
+        // Continuous 3s electric shock drains target's battery/energy visibly!
+        const batteryDrainPerSec = Math.max(18, p.maxEnergy * 0.28);
+        p.energy = Math.max(0, p.energy - batteryDrainPerSec * dt);
+        p.shockBatteryTick = (p.shockBatteryTick ?? 0) - dt;
+        if (p.shockBatteryTick <= 0) {
+          p.shockBatteryTick = 0.65;
+          const batPct = Math.max(0, Math.round((p.energy / Math.max(1, p.maxEnergy)) * 100));
+          this.spawnBurst(_tmpVec.set(p.pos.x, p.pos.y + 1.1, p.pos.z), '#facc15', 8);
+          this.spawnBurst(_tmpVec.set(p.pos.x, p.pos.y + 1.3, p.pos.z), '#38bdf8', 5);
+          this.addDamagePopup(
+            p.pos,
+            batPct <= 25 ? `🪫 LOW BATTERY ${batPct}%` : `⚡ BATTERY ${batPct}%`,
+            batPct <= 25 ? '#ef4444' : '#facc15',
+            0.96,
+            'SHOCKED'
+          );
+        }
+        animatePalRig(p.rig, 0, false, false, elapsed * 2.4, { isStunned: true });
         continue;
       }
 
@@ -6966,13 +7424,15 @@ export class PalAIManager {
         }
       }
       let freezeSpeedMult = 1.0;
-      if (p.freezeTimer && p.freezeTimer > 0) {
-        p.freezeTimer -= dt;
-        freezeSpeedMult = 0.14;
+      const isFrozenNow = Boolean(p.freezeTimer && p.freezeTimer > 0);
+      if (isFrozenNow) {
+        p.freezeTimer = p.freezeTimer! - dt;
+        freezeSpeedMult = 0.08;
         if ((idx + this.aiTick) % 3 === 0) {
           this.spawnBurst(_tmpVec.set(p.pos.x, p.pos.y + 0.75, p.pos.z), '#a5f3fc', 2);
         }
       }
+      setPalFreezeCage(p.rig, isFrozenNow, elapsed);
 
       if ((p.hurtTimer ?? 0) > 0) p.hurtTimer = Math.max(0, p.hurtTimer! - dt);
       if ((p.activeSkillVfxTimer ?? 0) > 0) p.activeSkillVfxTimer = Math.max(0, p.activeSkillVfxTimer! - dt);
@@ -7540,18 +8000,43 @@ export class PalAIManager {
 
       if (c.skillCooldowns) {
         for (const k in c.skillCooldowns) {
+          if (k.startsWith('__')) continue;
           if (c.skillCooldowns[k] > 0) c.skillCooldowns[k] = Math.max(0, c.skillCooldowns[k] - dt);
         }
       }
+      if ((c.blinkCooldown ?? 0) > 0) c.blinkCooldown = Math.max(0, (c.blinkCooldown ?? 0) - dt);
+      if ((c.shockCooldown ?? 0) > 0) c.shockCooldown = Math.max(0, (c.shockCooldown ?? 0) - dt);
       const isBossCompTick = Boolean(
-        c.isCapturedBoss || c.isAlpha || c.bossTier || c.speciesId === 'pyrohex' || c.speciesId === 'aetherjet'
+        c.isCapturedBoss || c.isAlpha || c.bossTier || c.speciesId === 'pyrohex' || c.speciesId === 'aetherjet' || c.speciesId === 'grizzbolt'
       );
       if ((c.bossSpecialCooldown ?? 0) > 0) {
         c.bossSpecialCooldown = Math.max(0, (c.bossSpecialCooldown ?? 0) - dt);
       }
+      if (c.shockTimer && c.shockTimer > 0) {
+        c.shockTimer -= dt;
+        // 3-second continuous electrocution visibly drains companion's battery/energy!
+        const batDrain = Math.max(22, c.maxEnergy * 0.3);
+        c.energy = Math.max(0, c.energy - batDrain * dt);
+        c.shockBatteryTick = (c.shockBatteryTick ?? 0) - dt;
+        if (c.shockBatteryTick <= 0) {
+          c.shockBatteryTick = 0.65;
+          const batPct = Math.max(0, Math.round((c.energy / Math.max(1, c.maxEnergy)) * 100));
+          this.spawnBurst(_tmpVec.set(c.pos.x, c.pos.y + 1.1, c.pos.z), '#facc15', 9);
+          this.spawnBurst(_tmpVec.set(c.pos.x, c.pos.y + 1.35, c.pos.z), '#38bdf8', 6);
+          this.addDamagePopup(
+            c.pos,
+            batPct <= 25 ? `🪫 LOW BATTERY ${batPct}%` : `⚡ BATTERY ${batPct}%`,
+            batPct <= 25 ? '#ef4444' : '#facc15',
+            1.02,
+            'ELECTROCUTED'
+          );
+        }
+        animatePalRig(c.rig, 0, false, false, elapsed * 2.5 + cIdx * 0.7, { isStunned: true });
+        continue;
+      }
       if (!c.pendingSkill && !(c.flurryTimer && c.flurryTimer > 0) && !(c.rollingTimer && c.rollingTimer > 0)) {
-        c.stamina = Math.min(c.maxStamina, c.stamina + (isBossCompTick ? 32 : 16) * dt);
-        const eRegen = c.bossTier === 'god' ? 68 : c.bossTier === 'guardian' ? 56 : isBossCompTick ? 44 : 12;
+        c.stamina = Math.min(c.maxStamina, c.stamina + (isBossCompTick ? 32 : 20) * dt);
+        const eRegen = c.bossTier === 'god' ? 68 : c.bossTier === 'guardian' ? 56 : isBossCompTick ? 46 : 26;
         c.energy = Math.min(c.maxEnergy, c.energy + eRegen * dt);
       }
 
@@ -8163,6 +8648,47 @@ export class PalAIManager {
       }
       let nextWX = w.pos.x;
       let nextWZ = w.pos.z;
+
+      // 0. Assigned Breeding Farm Parents: walk into the 3x Breeding Farm, go to their own straw nest, and sit down!
+      if (
+        this.breedingFarmPos &&
+        w.linkedPalUid &&
+        (w.linkedPalUid === this.breedingParentAUid || w.linkedPalUid === this.breedingParentBUid)
+      ) {
+        const isA = w.linkedPalUid === this.breedingParentAUid;
+        const spotX = this.breedingFarmPos.x + (isA ? -3.4 : 3.4);
+        const spotZ = this.breedingFarmPos.z - 0.4;
+        const bdx = spotX - w.pos.x;
+        const bdz = spotZ - w.pos.z;
+        const bDist = Math.hypot(bdx, bdz);
+        if (bDist > 0.65) {
+          const walkSpd = Math.max(3.8, spec.speed * 0.65);
+          const step = Math.min(bDist, walkSpd * dt);
+          w.pos.x += (bdx / bDist) * step;
+          w.pos.z += (bdz / bDist) * step;
+          w.pos.y = world.getGroundHeight(w.pos.x, w.pos.z);
+          w.yaw = Math.atan2(bdx, bdz);
+          w.workStatus = 'Walking to Breeding Nest';
+          w.rig.root.position.copy(w.pos);
+          w.rig.root.rotation.y = w.yaw;
+          animatePalRig(w.rig, walkSpd, false, false, elapsed + wIdx * 0.6, { expression: 'happy', level: w.level });
+        } else {
+          w.pos.x = spotX;
+          w.pos.z = spotZ;
+          const groundY = Math.max(this.breedingFarmPos.y + 0.25, world.getGroundHeight(spotX, spotZ));
+          // Seated pose lowered gently into the straw nest facing partner across the nest!
+          w.pos.y = groundY - 0.22;
+          w.yaw = isA ? Math.PI * 0.5 : -Math.PI * 0.5;
+          w.workStatus = 'Breeding (Seated)';
+          w.rig.root.position.copy(w.pos);
+          w.rig.root.rotation.y = w.yaw;
+          animatePalRig(w.rig, 0, false, false, elapsed * 0.55 + wIdx, { expression: 'happy', isSleeping: true, level: w.level });
+          if (Math.random() < dt * 0.35) {
+            this.spawnBurst(new THREE.Vector3(w.pos.x, groundY + 1.4, w.pos.z), '#f472b6', 3);
+          }
+        }
+        return;
+      }
 
       // 1. ALL base Pals wake up immediately and defend camp if Raiders, Strangers, or aggro hostiles threaten the base!
       const nearbyRaider = sharedNearbyRaider;
@@ -9038,6 +9564,12 @@ export class PalAIManager {
           }
           hitComp.hp = Math.max(0, hitComp.hp - compDmg);
           hitComp.hurtTimer = 0.55;
+          if (pr.shockSec && hitComp.hp > 0 && (hitComp.shockCooldown ?? 0) <= 0) {
+            hitComp.shockTimer = Math.max(hitComp.shockTimer ?? 0, pr.shockSec);
+            hitComp.shockCooldown = pr.shockSec + 2.5;
+            hitComp.shockBatteryTick = 0;
+            this.addDamagePopup(hitComp.pos, '⚡ ELECTROCUTED (3s)!', '#facc15', 1.15, 'BATTERY DRAIN');
+          }
           const pushScale = SIZE_TIER_STATS[atkTier].knockbackDist * 0.35;
           if (pushScale > 0.2) {
             _tmpVec.set(pr.vel.x, 0, pr.vel.z);

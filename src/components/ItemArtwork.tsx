@@ -212,6 +212,30 @@ export function ItemIcon({ kind, size = 40, className = '' }: ItemIconProps) {
           <polygon points="29,15 25,21 29,21 27,26 33,19 29,19" fill="#fef08a" />
         </g>
       )}
+      {kind === 'gear:cold_suit' && (
+        <g>
+          <path d="M12 11 L19 7 L24 12 L29 7 L36 11 L42 21 L35 25 L35 41 L13 41 L13 25 L6 21 Z" fill="#dc2626" stroke="#450a0a" strokeWidth="1.6" />
+          <ellipse cx="24" cy="11" rx="9" ry="4" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.2" />
+          <rect x="13" y="35" width="22" height="5" rx="1.5" fill="#f8fafc" />
+          <rect x="22" y="15" width="4" height="20" fill="#fef08a" />
+        </g>
+      )}
+      {kind === 'gear:winter_boots' && (
+        <g>
+          <path d="M13 11 L26 11 L26 27 L39 29 L39 39 L13 39 Z" fill="#0284c7" stroke="#082f49" strokeWidth="1.6" />
+          <rect x="11" y="9" width="17" height="6" rx="2.5" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.2" />
+          <rect x="13" y="35" width="26" height="4.5" fill="#1e293b" />
+          <path d="M18 22 L24 22 M18 26 L24 26" stroke="#e0f2fe" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+      )}
+      {kind === 'gear:pal_cold_suit' && (
+        <g>
+          <path d="M9 17 L19 10 L29 10 L39 17 L36 37 L12 37 Z" fill="#ef4444" stroke="#450a0a" strokeWidth="1.5" />
+          <ellipse cx="24" cy="12" rx="10" ry="4" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.1" />
+          <circle cx="24" cy="24" r="5" fill="#f59e0b" stroke="#78350f" strokeWidth="1.2" />
+          <path d="M21 24 L24 20 L27 24 L24 28 Z" fill="#fef08a" />
+        </g>
+      )}
 
       {/* Raw Materials */}
       {kind === 'mat:sticks' && (
